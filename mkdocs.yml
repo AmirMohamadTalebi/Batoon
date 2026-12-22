@@ -47,6 +47,7 @@ nav:
       - فهرست نمونه‌ها: examples/index.md
       - تأیید و لغو سفارش: examples/order-confirmation.md
       - مدیریت و اشتراک فایل با لینک: examples/file-links.md
+      - پرسش دو مرحله‌ای پشتیبانی: examples/state-survey.md
   - مرجع:
       - خلاصهٔ دستورها: api-at-a-glance.md
       - پوشش API بله: api-coverage.md

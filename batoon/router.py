@@ -5,7 +5,7 @@ from typing import Any, Protocol, overload
 from .client import APIError, Bot, NetworkError, _validated_update_batch
 from .filters import MessageFilter
 from .models import CallbackQuery, Message, PreCheckoutQuery, Update
-from .offset_store import _check_next_offset
+from .offset_store import AdvancingOffsetStore, SQLiteOffsetStore, _check_next_offset
 from .route_manifest import CallbackLane, CommandRoute, MessageLane, RouteManifest
 
 MessageHandler = Callable[[Message], Awaitable[None]]
@@ -18,6 +18,17 @@ class OffsetStore(Protocol):
     async def load(self) -> int | None: ...
 
     async def save(self, offset: int) -> None: ...
+
+
+def _polling_writer(store: OffsetStore) -> Callable[[int], Awaitable[None]]:
+    if isinstance(store, AdvancingOffsetStore):
+        cls = type(store)
+        # Existing SQLite subclasses may use save() for their own persistence or hooks.
+        # Resolve inherited overrides as well; only a custom advance() supersedes them.
+        if not (issubclass(cls, SQLiteOffsetStore) and cls.save is not SQLiteOffsetStore.save
+                and cls.advance is SQLiteOffsetStore.advance):
+            return store.advance
+    return store.save
 
 
 class Router:
@@ -263,6 +274,8 @@ async def _poll_loop(
     offset = await offset_store.load() if offset_store is not None else None
     if offset is not None:
         offset = _check_next_offset(offset)
+    # A coincidentally named advance() in a legacy store is not an opt-in.
+    persist = _polling_writer(offset_store) if offset_store is not None else None
     failures = 0
 
     while True:
@@ -295,8 +308,8 @@ async def _poll_loop(
                         raise error from report_error
                 raise
             offset = update_id + 1
-            if offset_store is not None:
-                await offset_store.save(offset)
+            if persist is not None:
+                await persist(offset)
 
 
 def run_polling(

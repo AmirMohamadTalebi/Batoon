@@ -106,12 +106,114 @@ async def main():
 
 `app.run()` و `await app.start()` هنگام خروج یا خطا کلاینت HTTP **متعلق به Bot** را می‌بندند. اگر خودتان کلاینت HTTP را تزریق کرده‌اید، مالکیت و بستن آن با شماست. برای اجرای دستی/وب‌هوک، وقتی کار برنامه به پایان رسید `await app.aclose()` را فراخوانی کنید؛ این متد هم تنها کلاینت متعلق به Bot را می‌بندد. یک Bot با کلاینت بسته‌شده را دوباره به اجرا نگذارید؛ برای شروع جدید App تازه بسازید.
 
+<a id="conversation-state"></a>
+
+## نگه‌داشتن مرحلهٔ گفتگو
+
+اگر کاربر باید کاری را در چند مرحله انجام دهد، `app.state` می‌تواند مرحلهٔ فعلی را بین هندلرها نگه دارد. هیچ پیام یا داده‌ای خودکار ذخیره نمی‌شود؛ خودتان مشخص می‌کنید چه چیزی و چه زمانی نوشته یا پاک شود.
+
+کلید هر وضعیت **جفتِ شناسهٔ عددی گفتگو و کاربر** است. به همین دلیل دو کاربر در یک گروه یا یک کاربر در دو گفتگو وضعیت مشترک ندارند. در هندلر پیام، شناسه‌ها را از `message.chat.id` و `message.sender.id` بگیرید. اگر `message.sender` وجود ندارد (مثل بعضی پیام‌های کانال)، این مسیر را اجرا نکنید. شناسهٔ گروه جایگزین شناسهٔ کاربر نیست.
+
+```python
+import batoon as bt
+
+app = bt.App.from_env()
+
+
+@app.command("topic")
+async def choose_topic(message):
+    sender = message.sender
+    if sender is None:
+        return
+    await app.state.set(message.chat.id, sender.id, "choose_topic")
+    await message.reply("یکی را بفرست: python یا math. برای لغو /cancel را بزن.")
+
+
+@app.on_message(bt.filters.text)
+async def handle_topic(message):
+    sender = message.sender
+    if sender is None:
+        return
+    chat_id = message.chat.id
+    current = await app.state.get(chat_id, sender.id)
+    if current is None or current.state != "choose_topic":
+        return
+    if message.text not in ("python", "math"):
+        return
+    await app.state.set(chat_id, sender.id, "topic_selected", data={"topic": message.text})
+    await message.reply("موضوع انتخاب شد.")
+
+
+@app.command("cancel")
+async def cancel(message):
+    sender = message.sender
+    if sender is not None and await app.state.clear(message.chat.id, sender.id):
+        await message.reply("وضعیت گفتگو پاک شد.")
+
+
+app.run()
+```
+
+| متد | رفتار |
+| --- | --- |
+| `await app.state.get(chat_id, user_id)` | `ConversationState` با `.state` و `.data` یا `None` اگر چیزی ذخیره نشده باشد |
+| `await app.state.set(chat_id, user_id, state, data=...)` | وضعیت قبلی همان جفت را با یک مرحلهٔ غیرخالی و دادهٔ جدید جایگزین می‌کند. اگر داده ندهید، دادهٔ قبلی با دیکشنری خالی جایگزین می‌شود. |
+| `await app.state.clear(chat_id, user_id)` | وضعیت همان جفت را پاک می‌کند. اگر چیزی وجود داشت `True` وگرنه `False` می‌دهد. |
+
+- دادهٔ اختیاری باید دیکشنری با کلیدهای رشته‌ای باشد. مقدارها می‌توانند رشته، عدد متناهی، بولی، `None`، لیست یا دیکشنری‌های مشابه باشند. نام مرحله و همهٔ رشته‌ها و کلیدهای داده باید UTF-8 معتبر باشند. داده‌های دوری، `NaN` و شیءهای پایتون مثل فایل یا `Message` پذیرفته نمی‌شوند. تغییر دادهٔ ورودی یا `.data`ی که از `get` گرفته‌اید، وضعیت ذخیره‌شده را عوض نمی‌کند؛ برای ذخیرهٔ تغییر، دوباره `set` کنید.
+- پیش‌فرض، هر App یک `MemoryStateStore` جدا دارد. این حافظه فقط در همان فرایند است و بعد از ساخت برنامهٔ تازه یا راه‌اندازی مجدد باقی نمی‌ماند. پاک‌سازی خودکار و تاریخ انقضا ندارد؛ وضعیت‌های پایان‌یافته را پاک کنید.
+- هر عملیاتِ حافظه به‌تنهایی انجام می‌شود و آخرین نوشتنِ کامل برنده است. دنبالهٔ `get` و `set` عملیات واحد نیست؛ اگر چند هندلر هم‌زمان یک وضعیت را تغییر می‌دهند و به شرط‌گذاری یا شمارش دقیق نیاز دارید، خودتان هماهنگی یا ذخیره‌ساز مناسب فراهم کنید.
+- برای استفادهٔ پیشرفته، ذخیره‌ساز خودتان را با `App(..., state_store=store)` یا `App.from_env(state_store=store)` بدهید؛ قرارداد آن `bt.StateStore` است. **یک نمونهٔ جدا برای هر بازو استفاده کنید** یا خودتان فضای داده‌ها را جدا کنید. اگر یک ذخیره‌ساز را به چند App بدهید، جفت‌های یکسان بین آنها مشترک می‌شوند؛ Batoon توکن را به کلید اضافه نمی‌کند. توکن، شمارهٔ تلفن و دادهٔ حساس را در وضعیت ذخیره نکنید.
+
+<a id="bound-state"></a>
+
+### استفاده از وضعیت خود پیام
+
+در یک هندلر می‌توانید به‌جای نوشتن شناسه‌ها در هر فراخوانی، با `app.state_for(message)` وضعیت را به گفتگو و فرستندهٔ همان پیام وصل کنید. این متد چیزی از ذخیره‌ساز نمی‌خواند و چیزی نمی‌نویسد؛ فقط `BoundState` می‌سازد. بعد، `await state.get()`، `await state.set("مرحله", data=...)` و `await state.clear()` را هرجا لازم است اجرا کنید.
+
+```python
+@app.command("topic")
+async def choose_topic(message: bt.Message):
+    if message.sender is None:
+        return  # پیام کانال یا مدیر ناشناس ممکن است فرستندهٔ کاربر نداشته باشد.
+    state = app.state_for(message)
+    await state.set("choose_topic")
+    await message.reply("یکی را بفرست: python یا math.")
+```
+
+- فقط `Message` متعلق به **همان شیء Bot** را بدهید. Bot دیگری با توکن یکسان هم همان شیء نیست. اگر فرستندهٔ کاربر یا شناسهٔ معتبر وجود نداشته باشد، `ValueError` می‌گیرید؛ وضعیت گفتگو بدون کاربر یا وضعیت عمومی ساخته نمی‌شود.
+- کلید گفتگو و کاربر همان لحظه مشخص می‌شود. تغییر بعدی دادهٔ خام پیام آن را عوض نمی‌کند. این ابزار جای بررسی مجوز کاربران را نمی‌گیرد؛ آن را روی پیام دریافتیِ معتبرِ بازوی خود به کار ببرید.
+- همان ذخیره‌ساز App استفاده می‌شود، چه حافظه باشد چه SQLite یا ذخیره‌ساز سفارشی. برای callback یا مواردی که هویت کاربر را به‌شکل دیگری تأیید کرده‌اید، فعلاً از `app.state` با شناسه‌های صریح استفاده کنید.
+
+<a id="sqlite-state"></a>
+
+### نگه‌داشتن وضعیت پس از راه‌اندازی مجدد
+
+اگر می‌خواهید کاربر پس از خاموش و روشن شدن برنامه از همان مرحله ادامه دهد، به‌جای حافظه از `SQLiteStateStore` استفاده کنید. همان متدهای `app.state.get`، `set` و `clear` کار می‌کنند.
+
+```python
+from pathlib import Path
+
+import batoon as bt
+
+store = bt.SQLiteStateStore(Path("support-state.sqlite3"), project_key="support-bot")
+app = bt.App.from_env(state_store=store)
+# هندلرها را مثل مثال بالا ثبت کنید، سپس app.run() را اجرا کنید.
+```
+
+- مسیر فایل و `project_key` را برای راه‌اندازی بعدی ثابت نگه دارید. فایل و جدول مخصوص وضعیت در **اولین عملیات** ایجاد می‌شوند، نه هنگام ساختن store. پوشهٔ مقصد باید از قبل وجود داشته باشد. برای هر بازو یک کلید جدا تعیین کنید، حتی اگر فایل مشترک است. کلید نام کوتاه ثابتی برای پروژه است (۱ تا ۶۴ حرف یا رقم انگلیسی، نقطه، خط تیره یا زیرخط؛ شروع با حرف یا رقم). توکن، شمارهٔ تلفن یا شناسهٔ کاربران را به‌عنوان کلید ندهید.
+- وضعیت به جفت شناسهٔ گفتگو و کاربر **در همان پروژه** محدود است. `clear` فقط همان وضعیت را حذف می‌کند. جدول‌های دیگر و موقعیت polling در `SQLiteOffsetStore` دست‌کاری نمی‌شوند. جدول ناسازگار به‌صورت خودکار جایگزین یا مهاجرت داده نمی‌شود.
+- فایل محلی را مثل دادهٔ برنامه محافظت کنید. SQLite آن را برایتان رمزگذاری نمی‌کند. فقط دادهٔ لازم برای مرحلهٔ گفتگو را نگه دارید و دادهٔ حساس را در وضعیت ذخیره نکنید. برای بازیابی بعد از از دست رفتن فایل، پشتیبان‌گیری بر عهدهٔ شماست.
+- هر نوشتن یا حذف یک عملیات مستقل است. آخرین نوشتنِ ثبت‌شده باقی می‌ماند؛ `get` و `set` با هم یک تراکنش نیستند. تماس SQLite در یک رشتهٔ جدا انجام می‌شود. اگر انتظارِ عملیات را لغو کنید، درخواستِ شروع‌شده ممکن است همچنان ثبت شود؛ پیش از تکرارِ عملیات، وضعیت را دوباره بخوانید. [اجرای رشتهٔ جدا در پایتون](https://docs.python.org/3.11/library/asyncio-task.html#asyncio.to_thread) · [حدود لغو عملیات شروع‌شده](https://docs.python.org/3.11/library/concurrent.futures.html#concurrent.futures.Future.cancel)
+
 ## مرجع سریع
 
 | امضا | کاربرد |
 | --- | --- |
-| `App(bot, *, router=None)` | استفاده از کلاینت Bot و Router اختیاری موجود |
-| `App.from_env(variable="BALE_BOT_TOKEN", *, http_client=None, router=None)` | ساخت از محیط، با کلاینت HTTP و Router اختیاری؛ نمونهٔ App برمی‌گرداند |
+| `App(bot, *, router=None, state_store=None)` | استفاده از کلاینت Bot، Router و [ذخیره‌ساز وضعیت](#conversation-state) اختیاری |
+| `App.from_env(variable="BALE_BOT_TOKEN", *, http_client=None, router=None, state_store=None)` | ساخت از محیط، با کلاینت HTTP و Router اختیاری؛ نمونهٔ App برمی‌گرداند |
+| `app.state_for(message)` | [وضعیت متصل به گفتگو و فرستندهٔ پیام](#bound-state)، بدون دسترسی خودکار به ذخیره‌ساز |
+| `app.state` | دسترسی به [وضعیت گفتگو](#conversation-state) |
 | `app.bot` و `app.router` | دسترسی مستقیم به اجزای اصلی |
 | `app.describe_routes(*, include_callback_data=False)` | [گزارش فقط‌خواندنی مسیرها](routing.md#route-manifest)، بدون اجرا |
 | `app.include_router(router)` | کپی مسیرهای یک بخش تنظیم‌شده؛ خطا در صورت تداخل، بدون ثبت ناقص |

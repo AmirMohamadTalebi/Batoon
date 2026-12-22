@@ -5,28 +5,48 @@ import httpx
 
 from .client import Bot
 from .filters import MessageFilter
-from .models import Update
+from .models import Message, Update
 from .route_manifest import RouteManifest
 from .router import (
     CallbackHandler, MessageHandler, OffsetStore, PollingErrorHandler, PreCheckoutHandler, Router,
     _managed_polling, run_polling,
 )
+from .state import BoundState, MemoryStateStore, StateStore
 
 
 class App:
     """Combine a Bot and a Router, while keeping both available for advanced use."""
 
-    def __init__(self, bot: Bot, *, router: Router | None = None) -> None:
+    def __init__(
+        self, bot: Bot, *, router: Router | None = None, state_store: StateStore | None = None,
+    ) -> None:
         self.bot = bot
         self.router = router if router is not None else Router()
+        self.state: StateStore = state_store if state_store is not None else MemoryStateStore()
 
     @classmethod
     def from_env(
         cls, variable: str = "BALE_BOT_TOKEN", *,
         http_client: httpx.AsyncClient | None = None,
-        router: Router | None = None,
+        router: Router | None = None, state_store: StateStore | None = None,
     ) -> Self:
-        return cls(Bot.from_env(variable, http_client=http_client), router=router)
+        bot = Bot.from_env(variable, http_client=http_client)
+        if state_store is None:
+            return cls(bot, router=router)
+        return cls(bot, router=router, state_store=state_store)
+
+    def state_for(self, message: Message) -> BoundState:
+        """Bind state to an owned message's chat and actual sender, without store access."""
+        if not isinstance(message, Message):
+            raise TypeError("state_for expects a Message.")
+        if message._bot is not self.bot:
+            raise ValueError("This Message belongs to a different Bot instance.")
+        if message.raw.get("sender_chat") is not None:
+            raise ValueError("Conversation state requires a user sender, not sender_chat.")
+        sender = message.sender
+        if sender is None or type(message.chat.id) is not int or type(sender.id) is not int:
+            raise ValueError("Conversation state requires integer chat and user sender IDs.")
+        return BoundState(self.state, (message.chat.id, sender.id))
 
     def include_router(self, router: Router) -> None:
         """Copy a configured section into this App's Router."""

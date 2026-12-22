@@ -53,20 +53,24 @@ jobs:
                   "test_setup", "test_album", "test_incoming_data", "test_inbound_media",
                   "test_message_entities", "test_passive_payments", "test_reply_keyboard",
                   "test_invoice_actions", "test_router_composition", "test_route_manifest", "test_pre_checkout_routing",
+                  "test_bound_state", "test_sqlite_state", "test_conversation_state", "test_atomic_offset", "test_keyed_offsets",
               },
               "batoon/album.py": {"test_album"},
-              "batoon/app.py": DOC_EXAMPLES | {"test_app", "test_setup", "test_edited_messages", "test_router_composition", "test_route_manifest", "test_pre_checkout_routing"},
+              "batoon/app.py": DOC_EXAMPLES | {"test_app", "test_setup", "test_edited_messages", "test_router_composition", "test_route_manifest", "test_pre_checkout_routing", "test_bound_state", "test_conversation_state", "test_polling_lifecycle"},
               "batoon/invoices.py": {"test_invoice_actions"},
+              "batoon/state.py": {"test_conversation_state", "test_sqlite_state", "test_bound_state", "test_state_survey_docs"},
+              "batoon/sqlite_state.py": {"test_sqlite_state", "test_bound_state", "test_state_survey_docs"},
               "batoon/route_manifest.py": {"test_route_manifest", "test_router_composition"},
               "batoon/client.py": DOC_EXAMPLES | MEDIA | GROUP_ADMIN | {
                   "test_core.APIClientTests", "test_core.PollingTests", "test_setup",
                   "test_webhook", "test_app.AppRunTests", "test_ask_review",
                   "test_get_updates", "test_retry_after", "test_send_contact_location",
-                  "test_reply_keyboard", "test_passive_payments", "test_invoice_actions",
+                  "test_reply_keyboard", "test_passive_payments", "test_invoice_actions", "test_polling_lifecycle", "test_example_projects_docs",
               },
               "batoon/router.py": DOC_EXAMPLES | {
                   "test_core.PollingTests", "test_core.RouterTests", "test_app",
                   "test_setup", "test_edited_messages", "test_incoming_data", "test_passive_payments", "test_router_composition", "test_route_manifest", "test_pre_checkout_routing",
+                  "test_polling_lifecycle", "test_offset_validation", "test_atomic_offset", "test_keyed_offsets", "test_example_projects_docs",
               },
               "batoon/models.py": DOC_EXAMPLES | {
                   "test_core.APIClientTests", "test_core.RouterTests", "test_app.AppRoutingTests",
@@ -81,7 +85,7 @@ jobs:
                   "test_core.RouterTests", "test_app.AppRoutingTests", "test_edited_messages",
                   "test_inbound_media", "test_incoming_data", "test_first_project_docs",
               },
-              "batoon/offset_store.py": {"test_core.OffsetStoreTests", "test_core.PollingTests"},
+              "batoon/offset_store.py": {"test_core.OffsetStoreTests", "test_core.PollingTests", "test_offset_validation", "test_atomic_offset", "test_keyed_offsets"},
           }
           DOC_FILES = {"README.md", "mkdocs.yml", "requirements-docs.txt"}
           DOC_COVERAGE = {
@@ -90,6 +94,9 @@ jobs:
               "docs/quickstart.md": {"test_docs_examples"},
               "docs/testing.md": {"test_docs_examples"},
               "docs/first-project.md": {"test_first_project_docs"},
+              "docs/examples/order-confirmation.md": {"test_example_projects_docs"},
+              "docs/examples/file-links.md": {"test_example_projects_docs"},
+              "docs/examples/state-survey.md": {"test_state_survey_docs"},
               "docs/media.md": MEDIA,
           }
           NEUTRAL = {"pyproject.toml", ".gitignore", "AGENTS.md"}

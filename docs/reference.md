@@ -163,6 +163,19 @@ if event.callback_query is not None:
 
 در این جدول همهٔ متدها async هستند و به Bot تعلق دارند. عملیات فقط با فراخوانی صریح انجام می‌شود؛ مجوزها، نتایج احتمالی و هشدار تغییر لینک را در [راهنمای کلاینت](client.md) بخوانید.
 
+## ذخیرهٔ وضعیت گفتگو
+
+| نوع و متد | کاربرد |
+| --- | --- |
+| `ConversationState` | نمای مستقل دارای `state` (مرحله) و `data` (دیکشنری JSON). |
+| `StateStore` | قرارداد async متدهای get، set و clear روی جفت شناسهٔ گفتگو و کاربر. |
+| `MemoryStateStore()` | حافظهٔ موقت در process؛ پیش‌فرض برای هر App جداگانه. |
+| `SQLiteStateStore(path, *, project_key)` | فضای پایدار با کلید پروژهٔ جدا؛ داده رمزنگاری نشده است. |
+| `App.state_for(message) -> BoundState` | اتصال فقط‌خواندنی شناسه‌های پیامِ متعلق به همان Bot؛ عملیات get/set/clear همچنان صریح است. |
+| `App(..., state_store=store)` | استفاده از ذخیره‌ساز انتخابی به‌جای حافظهٔ پیش‌فرض. |
+
+[آموزش مرحله‌ای و محدودیت‌ها](app.md#conversation-state).
+
 ## Router و دریافت
 
 | عضو | قرارداد |
@@ -180,7 +193,8 @@ if event.callback_query is not None:
 | `await start_polling(bot, router, *, offset_store=None, timeout=20, on_error=None)` | اجرا در حلقهٔ رویداد موجود |
 | `on_error` | تابع ناهمگام اختیاری با ورودی `(update_id: int, error: Exception)`. [مثال ثبت خطا](updates.md) |
 | `OffsetStore` | پروتکل دارای `async load() -> int \| None` و `async save(offset: int) -> None` |
-| `SQLiteOffsetStore(path)` | پیاده‌سازی آمادهٔ `OffsetStore` برای فایل SQLite محلی. [مثال استفاده در polling](updates.md) |
+| `AdvancingOffsetStore` | کلاس پایهٔ اختیاری برای ذخیره‌سازهای سفارشی با `async advance(next_offset)` اتمی و غیرکاهشی، علاوه بر `load/save`. [راهنما](updates.md) |
+| `SQLiteOffsetStore(path, *, project_key=None)` | پیاده‌سازی آمادهٔ `OffsetStore` برای فایل SQLite محلی. [مثال استفاده در polling](updates.md) |
 
 ## دکمه و کیبورد
 
