@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from enum import Enum
+import json
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Self
 
@@ -768,9 +769,17 @@ class Message:
         return reply_markup
 
     async def _edit(self, method: str, **params: Any) -> dict[str, Any] | bool:
+        markup = params.get("reply_markup")
+        if isinstance(markup, dict):
+            # Cache the detached JSON value sent in this request, not the caller's objects.
+            params["reply_markup"] = json.loads(json.dumps(markup, allow_nan=False))
         result = await self._bot.call(
             method, chat_id=self.chat.id, message_id=self.message_id, **params,
         )
+        if not isinstance(result, (dict, bool)):
+            from .client import ResponseError
+
+            raise ResponseError(f"{method} did not return an object or boolean result.")
         if result is not False and "reply_markup" in params:
             self.raw["reply_markup"] = params["reply_markup"]
         return result
@@ -862,3 +871,34 @@ def _has_mixed_update_types(event: Update | dict[str, Any]) -> bool:
             if value is not None:
                 present.add(name)
     return len(present) > 1
+
+
+def _valid_update_id(value: object) -> bool:
+    return type(value) is int and value >= 0
+
+
+def _raw_update_problem(item: object) -> str | None:
+    """Return only static diagnostics; unknown lanes are intentionally permitted."""
+    if not isinstance(item, dict) or not _valid_update_id(item.get("update_id")):
+        return "an invalid update identifier"
+    if _has_mixed_update_types(item):
+        return "an update with multiple known event types"
+    for key in ("message", "edited_message"):
+        body = item.get(key)
+        if body is None:
+            continue
+        if (not isinstance(body, dict) or type(body.get("message_id")) is not int
+                or not isinstance(body.get("chat"), dict) or type(body["chat"].get("id")) is not int
+                or (body.get("text") is not None and not isinstance(body["text"], str))):
+            return f"an invalid {key}"
+    callback = item.get("callback_query")
+    if callback is not None and (
+        not isinstance(callback, dict) or not isinstance(callback.get("id"), str)
+        or (callback.get("data") is not None and not isinstance(callback["data"], str))
+    ):
+        return "an invalid callback query"
+    if item.get("pre_checkout_query") is not None:
+        query = PreCheckoutQuery._from_optional_dict(item["pre_checkout_query"])
+        if query is None or not query.id.strip():
+            return "an invalid pre-checkout query"
+    return None

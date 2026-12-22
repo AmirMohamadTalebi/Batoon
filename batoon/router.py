@@ -4,7 +4,8 @@ from typing import Any, Protocol, overload
 
 from .client import APIError, Bot, NetworkError, _validated_update_batch, _webhook_info
 from .filters import MessageFilter
-from .models import CallbackQuery, Message, PreCheckoutQuery, Update, _has_mixed_update_types
+from .models import (CallbackQuery, Message, PreCheckoutQuery, Update, _has_mixed_update_types,
+                     _raw_update_problem, _valid_update_id)
 from .offset_store import AdvancingOffsetStore, SQLiteOffsetStore, _check_next_offset
 from .route_manifest import CallbackLane, CommandRoute, MessageLane, RouteManifest
 
@@ -187,15 +188,21 @@ class Router:
     async def dispatch(
         self, bot: Bot, update: Update | dict[str, Any], *, username: str | None = None,
     ) -> None:
-        if _has_mixed_update_types(update):
-            raise ValueError("Update contains multiple known event types.")
         if isinstance(update, dict):
+            problem = _raw_update_problem(update)
+            if problem:
+                raise ValueError(f"Cannot dispatch {problem}.")
             update = Update.from_dict(bot, update)
-        elif any(
-            event is not None and event._bot is not bot
-            for event in (update.message, update.callback_query, update.edited_message)
-        ):
-            raise ValueError("This Update belongs to a different Bot instance.")
+        else:
+            if not isinstance(update, Update) or not _valid_update_id(update.update_id):
+                raise ValueError("Cannot dispatch an invalid update identifier.")
+            if _has_mixed_update_types(update):
+                raise ValueError("Update contains multiple known event types.")
+            if any(
+                event is not None and event._bot is not bot
+                for event in (update.message, update.callback_query, update.edited_message)
+            ):
+                raise ValueError("This Update belongs to a different Bot instance.")
         if update.raw.get("pre_checkout_query") is not None:
             query = update.pre_checkout_query
             if query is None or not query.id.strip() or type(query.update_id) is not int or query.update_id < 0:

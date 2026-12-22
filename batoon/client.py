@@ -12,7 +12,7 @@ from urllib.parse import quote, urlsplit
 import httpx
 
 from .keyboard import InlineKeyboard, ReplyKeyboardMarkup, ReplyKeyboardRemove
-from .models import BotCommand, ChatFullInfo, ChatMember, File, ForumTopic, Message, PreCheckoutQuery, Transaction, Update, WebhookInfo, _has_mixed_update_types
+from .models import BotCommand, ChatFullInfo, ChatMember, File, ForumTopic, Message, Transaction, Update, WebhookInfo, _raw_update_problem
 from .album import AlbumPhoto, AlbumVideo, _prepare_album
 from .invoices import LabeledPrice, _invoice_fields, _text
 
@@ -84,30 +84,9 @@ def _validated_update_batch(result: object) -> list[dict[str, Any]]:
     if not isinstance(result, list):
         raise ResponseError("getUpdates did not return an array of updates.")
     for item in result:
-        if not isinstance(item, dict) or type(item.get("update_id")) is not int or item["update_id"] < 0:
-            raise ResponseError("getUpdates returned an invalid update identifier.")
-        if _has_mixed_update_types(item):
-            raise ResponseError("getUpdates returned an update with multiple known event types.")
-        for key in ("message", "edited_message"):
-            body = item.get(key)
-            if body is None:
-                continue
-            if (
-                not isinstance(body, dict) or type(body.get("message_id")) is not int
-                or not isinstance(body.get("chat"), dict) or type(body["chat"].get("id")) is not int
-                or (body.get("text") is not None and not isinstance(body["text"], str))
-            ):
-                raise ResponseError(f"getUpdates returned an invalid {key}.")
-        callback = item.get("callback_query")
-        if callback is not None and (
-            not isinstance(callback, dict) or not isinstance(callback.get("id"), str)
-            or (callback.get("data") is not None and not isinstance(callback["data"], str))
-        ):
-            raise ResponseError("getUpdates returned an invalid callback query.")
-        if item.get("pre_checkout_query") is not None:
-            query = PreCheckoutQuery._from_optional_dict(item["pre_checkout_query"])
-            if query is None or not query.id.strip():
-                raise ResponseError("getUpdates returned an invalid pre-checkout query.")
+        problem = _raw_update_problem(item)
+        if problem:
+            raise ResponseError(f"getUpdates returned {problem}.")
     return result
 
 
