@@ -1,11 +1,16 @@
 """Offline integration tests of the explicit SQLite project-store bundle."""
+import asyncio
+import json
+import logging
 import sqlite3
 import tempfile
 import unittest
-from contextlib import chdir, closing
+from contextlib import AsyncExitStack, chdir, closing
 from dataclasses import FrozenInstanceError
 from pathlib import Path
 from unittest.mock import patch
+
+import httpx
 
 import batoon as bt
 
@@ -64,6 +69,178 @@ class ProjectStoresTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await b.receipts.status(499), "uncertain")
         self.assertTrue(await b.state.clear(-42, 5))
         self.assertEqual((await a.state.get(-42, 5)).state, "a")
+
+    async def test_polling_and_host_webhook_isolate_two_projects_across_restart(self):
+        class SyntheticHandlerFailure(RuntimeError):
+            pass
+
+        token_a, token_b = "SYNTHETIC-PRIVATE-POLL-TOKEN", "SYNTHETIC-PRIVATE-WEBHOOK-TOKEN"
+        a = bt.ProjectStores.sqlite(self.path, project_key="class")
+        b = bt.ProjectStores.sqlite(self.path, project_key="Class")
+        chat_id, user_id = -42, 5
+        polled, delivered = [], []
+
+        def event(uid):
+            return {"update_id": uid, "message": {
+                "message_id": uid, "chat": {"id": chat_id, "type": "group"},
+                "from": {"id": user_id}, "text": "وضعیت",
+            }}
+
+        def reply(uid, text):
+            return {"chat_id": chat_id, "reply_to_message_id": uid, "text": text}
+
+        def mock_client(token, batch, *, webhook=False):
+            calls, polls = [], 0
+
+            def respond(request):
+                nonlocal polls
+                name = request.url.path.rsplit("/", 1)[-1]
+                self.assertEqual(request.url.path, f"/bot{token}/{name}")
+                self.assertEqual(request.method, "POST")
+                params = json.loads(request.content)
+                calls.append((name, params))
+                if not webhook and name == "getWebhookInfo":
+                    result = {"url": ""}
+                elif not webhook and name == "getMe":
+                    result = {"username": "synthetic"}
+                elif not webhook and name == "getUpdates":
+                    polls += 1
+                    self.assertLessEqual(polls, 2, "polling must terminate without any retry")
+                    if polls == 2:
+                        return httpx.Response(429, json={"ok": False, "error_code": 429})
+                    result = batch
+                elif name == "sendMessage":
+                    result = {"message_id": 100, "chat": {"id": chat_id}, "text": params["text"]}
+                else:
+                    self.fail(f"Unexpected mock API method: {name}")
+                return httpx.Response(200, json={"ok": True, "result": result})
+
+            return httpx.AsyncClient(transport=httpx.MockTransport(respond), trust_env=False), calls
+
+        async def start_and_stop(app, stores):
+            with self.assertRaises(bt.APIError) as caught:
+                await asyncio.wait_for(app.start(offset_store=stores.offsets, timeout=3), 5)
+            self.assertEqual(caught.exception.status_code, 429)
+
+        def webhook_app(http, stores):
+            app = bt.App(bt.Bot(token_b, http_client=http), state_store=stores.state)
+
+            @app.on_message
+            async def process(message):
+                uid = message.update_id
+                delivered.append(uid)
+                # Simulate that an effect can already happen before the host observes a failure.
+                await message.reply("وب‌هوک")
+                if uid == 43:
+                    raise SyntheticHandlerFailure("synthetic uncertain result")
+                await app.state_for(message).set("webhook", data={"update_id": uid})
+
+            return app
+
+        async def host_delivery(app, stores, uid):
+            claim = await stores.receipts.claim(uid)
+            if claim.outcome != "claimed":
+                self.assertIsNone(claim.handle)
+                return claim.outcome
+            self.assertIsNotNone(claim.handle)
+            try:
+                await app.dispatch(event(uid))
+            except Exception as handler_error:
+                try:
+                    await stores.receipts.mark_uncertain(claim.handle)
+                except Exception as receipt_error:
+                    raise handler_error from receipt_error
+                raise
+            await stores.receipts.complete(claim.handle)
+            return "completed"
+
+        logger = logging.getLogger("batoon.test.beta_acceptance")
+        httpx_logger, httpcore_logger = logging.getLogger("httpx"), logging.getLogger("httpcore")
+        for log in (logger, httpx_logger, httpcore_logger):
+            self.addCleanup(log.setLevel, log.level)
+
+        with self.assertLogs(level="DEBUG") as logs:
+            httpx_logger.setLevel(logging.WARNING)
+            httpcore_logger.setLevel(logging.WARNING)
+            logger.setLevel(logging.INFO)
+            logger.info("Starting synthetic two-project acceptance.")
+            async with AsyncExitStack() as clients:
+                http_a, req_a = mock_client(token_a, [event(42)])
+                await clients.enter_async_context(http_a)
+                app_a = bt.App(bt.Bot(token_a, http_client=http_a), state_store=a.state)
+
+                @app_a.on_message
+                async def process_polling(message):
+                    polled.append(message.update_id)
+                    await app_a.state_for(message).set("polling", data={"update_id": message.update_id})
+                    await message.reply("پولینگ")
+
+                await start_and_stop(app_a, a)
+                self.assertEqual(polled, [42])
+                self.assertEqual(await a.state.get(chat_id, user_id),
+                                 bt.ConversationState("polling", {"update_id": 42}))
+                self.assertEqual(await a.offsets.load(), 43)
+                self.assertIsNone(await b.state.get(chat_id, user_id))
+                http_b, req_b = mock_client(token_b, None, webhook=True)
+                await clients.enter_async_context(http_b)
+                app_b = webhook_app(http_b, b)
+                reports = [await host_delivery(app_b, b, uid) for uid in (42, 40, 42)]
+                self.assertEqual(reports, ["completed", "completed", "completed"])
+                self.assertEqual(delivered, [42, 40])
+                self.assertEqual(await b.receipts.status(42), "completed")
+                self.assertEqual(await b.receipts.status(40), "completed")
+                self.assertIsNone(await b.offsets.load())
+                self.assertIsNone(await a.receipts.status(42))
+                self.assertEqual(await b.state.get(chat_id, user_id),
+                                 bt.ConversationState("webhook", {"update_id": 40}))
+
+                # Fresh stores and clients read the same local file after both initial clients close.
+                await http_a.aclose()
+                await http_b.aclose()
+                a = bt.ProjectStores.sqlite(self.path, project_key="class")
+                b = bt.ProjectStores.sqlite(self.path, project_key="Class")
+                reopened_http_a, reopened_req_a = mock_client(token_a, [event(42)])
+                await clients.enter_async_context(reopened_http_a)
+                reopened_a = bt.App(bt.Bot(token_a, http_client=reopened_http_a), state_store=a.state)
+
+                @reopened_a.on_message
+                async def should_not_run(message):
+                    self.fail("stale update below the persisted cursor must not run")
+
+                await start_and_stop(reopened_a, a)
+                reopened_http_b, reopened_req_b = mock_client(token_b, None, webhook=True)
+                await clients.enter_async_context(reopened_http_b)
+                reopened_b = webhook_app(reopened_http_b, b)
+                self.assertEqual(await host_delivery(reopened_b, b, 42), "completed")
+                self.assertEqual(reopened_req_b, [])
+                with self.assertRaisesRegex(SyntheticHandlerFailure, "synthetic uncertain"):
+                    await host_delivery(reopened_b, b, 43)
+                self.assertEqual(await b.receipts.status(43), "uncertain")
+                self.assertEqual(await host_delivery(reopened_b, b, 43), "uncertain")
+                self.assertEqual(delivered, [42, 40, 43])
+
+                self.assertEqual(await a.offsets.load(), 43)
+                self.assertIsNone(await b.offsets.load())
+                self.assertEqual(await a.state.get(chat_id, user_id),
+                                 bt.ConversationState("polling", {"update_id": 42}))
+                self.assertEqual(await b.state.get(chat_id, user_id),
+                                 bt.ConversationState("webhook", {"update_id": 40}))
+                for uid in (40, 42, 43):
+                    self.assertIsNone(await a.receipts.status(uid))
+                self.assertEqual(await b.receipts.status(40), "completed")
+
+        preflight = [("getWebhookInfo", {}), ("getMe", {})]
+        self.assertEqual(req_a, preflight + [
+            ("getUpdates", {"timeout": 3}), ("sendMessage", reply(42, "پولینگ")),
+            ("getUpdates", {"timeout": 3, "offset": 43}),
+        ])
+        self.assertEqual(req_b, [("sendMessage", reply(uid, "وب‌هوک")) for uid in (42, 40)])
+        self.assertEqual(reopened_req_a, preflight + [("getUpdates", {"timeout": 3, "offset": 43})] * 2)
+        self.assertEqual(reopened_req_b, [("sendMessage", reply(43, "وب‌هوک"))])
+        self.assertTrue(all(http.is_closed for http in (http_a, http_b, reopened_http_a, reopened_http_b)))
+        self.assertIn("INFO:batoon.test.beta_acceptance:Starting synthetic two-project acceptance.", logs.output)
+        for token in (token_a, token_b):
+            self.assertNotIn(token, "\n".join(logs.output))
 
     async def test_reopened_bundle_matches_direct_stores_and_persisted_project(self):
         direct_state = bt.SQLiteStateStore(self.path, project_key="example")
