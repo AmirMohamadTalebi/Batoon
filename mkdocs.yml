@@ -28,6 +28,7 @@ nav:
   - خانه: index.md
   - شروع:
       - نصب و اولین ربات: quickstart.md
+      - نصب بدون اینترنت از ZIP: offline-install.md
       - مفاهیم پایه: concepts.md
       - ساخت و اجرای App: app.md
       - اولین پروژه؛ بازوی پشتیبانی: first-project.md

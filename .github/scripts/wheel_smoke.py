@@ -95,8 +95,9 @@ def verify_doctor(python, scratch, env, expected_version):
     print("Verified installed doctor without Bale credentials or network requests.", flush=True)
 
 
-def smoke(scratch, wheelhouse, with_windows_source_smoke, with_type_smoke):
+def smoke(scratch, wheelhouse, with_windows_source_smoke, with_type_smoke, with_offline_bundle_smoke):
     env = clean_environment()
+    local_wheelhouse = wheelhouse
     if wheelhouse is None:
         wheelhouse = scratch / "wheelhouse"
         wheelhouse.mkdir()
@@ -173,6 +174,15 @@ def smoke(scratch, wheelhouse, with_windows_source_smoke, with_type_smoke):
         run("-m", "mypy", "--config-file", str(config), "--no-incremental", "-p", "batoon",
             cwd=consumer)
 
+    if with_offline_bundle_smoke:
+        bundle_command = [
+            sys.executable, str(REPO / ".github" / "scripts" / "offline_bundle_smoke.py"), str(wheel),
+        ]
+        # A caller's local-only preparation mode must also apply to the ZIP builder.
+        if local_wheelhouse is not None:
+            bundle_command += ["--wheelhouse", str(local_wheelhouse)]
+        subprocess.run(bundle_command, cwd=scratch, env=env, check=True, timeout=420)
+
     if with_windows_source_smoke:
         # These are the existing repository tests, separate from the wheel probe.
         for test_file in WINDOWS_SOURCE_SMOKE:
@@ -187,11 +197,13 @@ def main(argv=None):
                         help="also run the existing Windows source smoke tests")
     parser.add_argument("--type-smoke", action="store_true",
                         help="check the installed wheel's consumer typing using the pinned mypy")
+    parser.add_argument("--offline-bundle-smoke", action="store_true",
+                        help="also smoke-test a transfer ZIP from the exact built wheel")
     args = parser.parse_args(argv)
     wheelhouse = args.wheelhouse.resolve() if args.wheelhouse is not None else None
     try:
         with tempfile.TemporaryDirectory(prefix="Batoon wheel smoke ") as directory:
-            smoke(Path(directory), wheelhouse, args.windows_source_smoke, args.type_smoke)
+            smoke(Path(directory), wheelhouse, args.windows_source_smoke, args.type_smoke, args.offline_bundle_smoke)
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         print(f"Batoon wheel smoke failed: {error}", file=sys.stderr)
         return 1
