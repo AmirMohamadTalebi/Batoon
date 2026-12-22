@@ -44,7 +44,19 @@ Router دکمه‌ها را با `begin`، `confirm` و `cancel` تشخیص می
 
 ## ساخت ردیف و ارسال کیبورد
 
-`InlineKeyboard` ردیف‌ها را نگه می‌دارد. `.row(button1, button2)` دکمه‌ها را کنار هم قرار می‌دهد و همان کیبورد را برمی‌گرداند. هر ردیف یک تا چهار دکمه می‌گیرد. عرض دکمه‌ها را کلاینت بله تعیین می‌کند.
+برای دکمهٔ «راهنما» **زیر پیام**، یک `InlineButton` بسازید. اگر می‌خواهید «راهنما» جای صفحه‌کلید عادی گفتگو ظاهر شود و با فشردنش یک **پیام متنی** فرستاده شود، از [کیبورد پاسخ](#reply-keyboard) استفاده کنید:
+
+```python
+import batoon as bt
+
+# زیر همان پیام؛ کلیک به هندلر callback با دادهٔ help می‌رسد.
+inline_menu = bt.InlineKeyboard().row(bt.InlineButton.callback("راهنما", "help"))
+
+# جای صفحه‌کلید گفتگو؛ کلیک یک پیام متنی «راهنما» می‌فرستد.
+reply_menu = bt.ReplyKeyboardMarkup().row("راهنما")
+```
+
+هر ردیف اینلاین یک تا چهار `InlineButton` می‌گیرد. `.row(...)` همان کیبورد را برمی‌گرداند تا بتوانید ردیف بعدی را اضافه کنید. رشتهٔ ساده یا `KeyboardButton` در `InlineKeyboard.row(...)` و `InlineRow(...)` معتبر نیست؛ `TypeError` می‌گیرید و ردیفی به کیبورد اضافه نمی‌شود. رشتهٔ ساده و `KeyboardButton` برای کیبورد پاسخ‌اند. عرض دکمه‌های اینلاین را کلاینت بله تعیین می‌کند.
 
 ## مثال کامل منوی دکمه‌دار
 
@@ -100,9 +112,9 @@ keyboard = bt.InlineKeyboard(links)
 keyboard.row(bt.InlineButton.callback("راهنما", "help"))
 ```
 
-Batoon مدل را موقع ارسال به JSON تبدیل می‌کند.
+اگر ردیف‌ها را هنگام ساخت می‌دهید، `InlineKeyboard(row1, row2)` فقط نمونهٔ `InlineRow` می‌پذیرد؛ مثلاً `InlineKeyboard(button)` خطای `TypeError` می‌دهد. Batoon مدل را موقع ارسال به JSON تبدیل می‌کند.
 
-برای فرستادن فیلد خام API، همچنان می‌توانید یک دیکشنری به `reply_markup` بدهید.
+برای [برداشتن دکمه‌های اینلاین](callbacks.md)، همچنان می‌توانید یک `bt.InlineKeyboard()` خالی یا `None` به `message.edit_reply_markup(...)` بدهید. دیکشنری خام در `reply_markup` هم همچنان پذیرفته می‌شود؛ در این حالت خودتان باید ساختار مورد انتظار بله را رعایت کنید.
 
 <a id="reply-keyboard"></a>
 

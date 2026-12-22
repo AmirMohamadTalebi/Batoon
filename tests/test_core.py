@@ -286,6 +286,46 @@ class KeyboardTests(unittest.TestCase):
             "text": "تأیید", "callback_data": "confirm", "style": "success",
         }]]})
 
+    def test_inline_rows_reject_reply_buttons_and_strings_without_appending(self):
+        valid = bt.InlineButton.callback("تأیید", "confirm")
+        keyboard = bt.InlineKeyboard().row(valid)
+        before = keyboard.to_dict()
+        for bad in (bt.KeyboardButton("پیگیری"), "پیگیری"):
+            with self.subTest(type=type(bad)):
+                with self.assertRaisesRegex(TypeError, "InlineButton"):
+                    bt.InlineRow(bad)
+                with self.assertRaisesRegex(TypeError, "InlineButton"):
+                    keyboard.row(bad)
+                with self.assertRaisesRegex(TypeError, "InlineButton"):
+                    keyboard.row(valid, bad)
+                self.assertEqual(keyboard.to_dict(), before)
+
+        reply_button = bt.KeyboardButton("پیگیری")
+        self.assertEqual(bt.ReplyKeyboardMarkup().row(reply_button, "بازگشت").to_dict(),
+                         {"keyboard": [[{"text": "پیگیری"}, "بازگشت"]]})
+
+    def test_inline_keyboard_requires_inline_rows_and_keeps_subclasses_and_empty_markup(self):
+        class CustomButton(bt.InlineButton):
+            pass
+
+        class CustomRow(bt.InlineRow):
+            pass
+
+        button = CustomButton.callback("تأیید", "confirm")
+        row = CustomRow(button)
+        for bad in (button, [button], "پیگیری", bt.ReplyKeyboardMarkup().row("پیگیری")):
+            with self.subTest(type=type(bad)), self.assertRaisesRegex(TypeError, "InlineRow"):
+                bt.InlineKeyboard(row, bad)
+        keyboard = bt.InlineKeyboard(row)
+        self.assertIs(keyboard.row(button), keyboard)
+        self.assertEqual(keyboard.to_dict(), {"inline_keyboard": [[button.to_dict()]] * 2})
+        self.assertEqual(bt.InlineKeyboard().to_dict(), {"inline_keyboard": []})
+        for buttons in ((), (button,) * 5):
+            with self.assertRaisesRegex(ValueError, "1 to 4"):
+                keyboard.row(*buttons)
+        self.assertEqual(len(keyboard.to_dict()["inline_keyboard"]), 2)
+        self.assertEqual(len(bt.InlineRow(*((button,) * 4)).to_list()), 4)
+
     def test_rejects_invalid_button_actions_and_http_miniapp(self):
         with self.assertRaises(ValueError):
             bt.InlineButton("bad", callback_data="a", url="https://example.invalid")

@@ -74,6 +74,8 @@ class InlineRow:
     buttons: tuple[InlineButton, ...]
 
     def __init__(self, *buttons: InlineButton) -> None:
+        if any(not isinstance(button, InlineButton) for button in buttons):
+            raise TypeError("An inline row accepts only InlineButton objects.")
         if not 1 <= len(buttons) <= self.MAX_BUTTONS:
             raise ValueError(f"An inline row needs 1 to {self.MAX_BUTTONS} buttons.")
         object.__setattr__(self, "buttons", buttons)
@@ -84,6 +86,8 @@ class InlineRow:
 
 class InlineKeyboard:
     def __init__(self, *rows: InlineRow) -> None:
+        if any(not isinstance(row, InlineRow) for row in rows):
+            raise TypeError("An inline keyboard accepts only InlineRow objects.")
         self._rows = list(rows)
 
     def row(self, *buttons: InlineButton) -> Self:
