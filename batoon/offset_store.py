@@ -42,6 +42,9 @@ class SQLiteOffsetStore(AdvancingOffsetStore):
                 raise TypeError("project_key must be a string.")
             if _PROJECT_KEY.fullmatch(project_key) is None:
                 raise ValueError("Invalid polling project_key; use 1–64 ASCII letters, digits, dots, hyphens or underscores, starting with a letter or digit.")
+        # Resolving SQLite's in-memory sentinel would turn it into a real filename.
+        if str(path) == ":memory:":
+            raise ValueError("A persistent SQLite file is required; :memory: is not supported.")
         self._project_key = project_key
         self._path = Path(path).absolute()
 

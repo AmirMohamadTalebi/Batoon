@@ -1,9 +1,10 @@
 """Durable offset checks with a temporary SQLite file and fake Bale responses."""
 import json
+import os
 import sqlite3
 import tempfile
 import unittest
-from contextlib import closing
+from contextlib import chdir, closing
 from pathlib import Path
 from unittest.mock import AsyncMock
 
@@ -13,6 +14,29 @@ import batoon as bt
 
 
 class OffsetValidationTests(unittest.IsolatedAsyncioTestCase):
+    def test_memory_sentinel_is_rejected_before_creating_a_literal_database(self):
+        with tempfile.TemporaryDirectory() as directory, chdir(directory):
+            for value in (":memory:", Path(":memory:")):
+                for key in (None, "synthetic"):
+                    with self.subTest(path=value, key=key), self.assertRaisesRegex(ValueError, "persistent SQLite"):
+                        bt.SQLiteOffsetStore(value, project_key=key)
+            self.assertEqual(list(Path.cwd().iterdir()), [])
+
+    @unittest.skipIf(os.name == "nt", "a colon in a filename is not portable to Windows")
+    async def test_explicit_disk_path_to_old_literal_file_still_works(self):
+        with tempfile.TemporaryDirectory() as directory, chdir(directory):
+            existing = Path.cwd() / ":memory:"
+            legacy = bt.SQLiteOffsetStore(existing)
+            await legacy.save(41)
+            with self.assertRaises(ValueError):
+                bt.SQLiteOffsetStore(":memory:")
+            self.assertEqual(await bt.SQLiteOffsetStore("./:memory:").load(), 41)
+            keyed = bt.SQLiteOffsetStore(existing, project_key="synthetic")
+            self.assertIsNone(await keyed.load())
+            await keyed.advance(7)
+            self.assertEqual(await bt.SQLiteOffsetStore("./:memory:", project_key="synthetic").load(), 7)
+            self.assertEqual(await legacy.load(), 41)
+
     async def test_save_validates_before_sqlite_coercion_or_file_creation(self):
         with tempfile.TemporaryDirectory() as directory:
             db = Path(directory) / "offset.db"

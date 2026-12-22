@@ -24,15 +24,22 @@ class CallbackGroupTests(unittest.IsolatedAsyncioTestCase):
         source, = (block for block in blocks if '@router.callback_group("item")' in block)
         namespace = {"__name__": "__main__"}
         requests = []
+        menus = []
 
-        def answer(request: httpx.Request) -> httpx.Response:
-            self.assertTrue(request.url.path.endswith("/answerCallbackQuery"))
-            requests.append(json.loads(request.content))
-            return httpx.Response(200, json={"ok": True, "result": True})
+        def respond(request: httpx.Request) -> httpx.Response:
+            payload = json.loads(request.content)
+            if request.url.path.endswith("/sendMessage"):
+                menus.append(payload)
+                result = {"message_id": 20, "chat": {"id": 42}, "text": payload["text"]}
+            else:
+                self.assertTrue(request.url.path.endswith("/answerCallbackQuery"))
+                requests.append(payload)
+                result = True
+            return httpx.Response(200, json={"ok": True, "result": result})
 
         with block_external_network():
             exec(compile(source, str(guide), "exec"), namespace)
-            async with httpx.AsyncClient(transport=httpx.MockTransport(answer), trust_env=False) as http:
+            async with httpx.AsyncClient(transport=httpx.MockTransport(respond), trust_env=False) as http:
                 app = bt.App(bt.Bot("SYNTHETIC_DOCS_ONLY", http_client=http))
                 app.include_router(namespace["router"])
 
@@ -44,6 +51,11 @@ class CallbackGroupTests(unittest.IsolatedAsyncioTestCase):
                 async def fallback(callback):
                     await callback.answer("fallback")
 
+                await app.dispatch({"update_id": 10, "message": {
+                    "message_id": 10, "chat": {"id": 42, "type": "private"},
+                    "from": {"id": 42}, "text": "/products",
+                }})
+
                 for index, (data, sender) in enumerate(
                     (("item:17", 42), ("item:17", 99), ("item:17:extra", 42),
                      ("item:18", 42), ("item:", 42)), 1,
@@ -52,6 +64,13 @@ class CallbackGroupTests(unittest.IsolatedAsyncioTestCase):
                     update["callback_query"].update(id=str(index), **{"from": {"id": sender}})
                     await app.dispatch(update)
 
+        self.assertEqual(menus, [{
+            "chat_id": 42, "reply_to_message_id": 10, "text": "یک محصول انتخاب کنید:",
+            "reply_markup": {"inline_keyboard": [[
+                {"text": "دفتر", "callback_data": "item:17"},
+                {"text": "مداد", "callback_data": "item:18"},
+            ]]},
+        }])
         denied = {"text": "این گزینه برای شما در دسترس نیست.", "show_alert": True}
         self.assertEqual(requests, [
             {"callback_query_id": "1", "text": "انتخاب: دفتر"},

@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
-from .models import Message
+from .models import Message, _media_size
 
 
 class MessageFilter:
@@ -114,10 +114,10 @@ class _MediaFilter(MessageFilter):
         media = raw.get(self._field)
         if self._field == "document" and isinstance(raw.get("animation"), dict):
             return None
-        if self._field == "photo" and isinstance(media, list):
+        if self._field == "photo":
             return max(
-                (item for item in media if isinstance(item, dict)),
-                key=lambda item: item.get("width", 0) * item.get("height", 0),
+                message._photo_items(),
+                key=lambda item: item["width"] * item["height"],
                 default=None,
             )
         return media if isinstance(media, dict) else None
@@ -157,7 +157,7 @@ class _MediaFilter(MessageFilter):
             for key, low, high in bounds:
                 if low is None and high is None:
                     continue
-                value = data.get(key)
+                value = _media_size(data) if self._field == "photo" and key == "file_size" else data.get(key)
                 if type(value) is not int or (low is not None and value < low) or (
                     high is not None and value > high
                 ):

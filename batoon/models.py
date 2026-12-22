@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from enum import Enum
 import json
@@ -308,7 +309,7 @@ class PhotoSize:
     def from_dict(cls, data: dict[str, Any]) -> Self:
         return cls(
             data["file_id"], data["file_unique_id"], data["width"],
-            data["height"], data.get("file_size"),
+            data["height"], _media_size(data),
         )
 
 
@@ -542,9 +543,18 @@ class Message:
     def forward_date(self) -> int | None:
         return self.raw.get("forward_date")
 
+    def _photo_items(self) -> Iterator[dict[str, Any]]:
+        photos = self.raw.get("photo")
+        if not isinstance(photos, (list, tuple)):
+            return
+        for item in photos:
+            size = _media_item(item, ints=("width", "height"))
+            if size is not None:
+                yield size
+
     @property
     def photo(self) -> tuple[PhotoSize, ...]:
-        return tuple(PhotoSize.from_dict(size) for size in self.raw.get("photo", ()))
+        return tuple(PhotoSize.from_dict(size) for size in self._photo_items())
 
     @property
     def best_photo(self) -> PhotoSize | None:

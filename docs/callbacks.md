@@ -47,6 +47,11 @@ menu = bt.InlineKeyboard().row(
 )
 
 
+@router.command("products")
+async def show_products(message: bt.Message):
+    await message.reply("یک محصول انتخاب کنید:", reply_markup=menu)
+
+
 @router.callback_group("item")
 async def choose_item(callback: bt.CallbackQuery, value: str):
     sender = callback.sender
@@ -57,6 +62,8 @@ async def choose_item(callback: bt.CallbackQuery, value: str):
         return
     await callback.answer(f"انتخاب: {item}")
 ```
+
+فرمان `/products` منو را می‌فرستد؛ ساختن `menu` به‌تنهایی چیزی در گفتگو نشان نمی‌دهد. برای استفاده در برنامهٔ خود، بعد از تعریف هندلرها، این `router` را با `app.include_router(router)` **پیش از** `app.run()` به App اضافه کنید. اگر یک Router برای محصولات و یکی برای سفارش‌ها دارید، برای هر بخش پیشوند جدا مثل `item:` و `order:` انتخاب کنید تا هر منو به هندلر خودش برسد. برای تمرین بدون بله، [نمونهٔ پشتیبانی آفلاین](first-project.md) را ببینید.
 
 نام گروه باید رشته‌ای ساده، غیرخالی و بدون `:` باشد. نوع نامعتبر `TypeError` می‌دهد؛ نام خالی، فقط دارای فاصله یا دارای دونقطه `ValueError` می‌دهد. فاصلهٔ ابتدا و انتهای نام حذف نمی‌شود؛ بهتر است نامی بدون فاصله انتخاب کنید. `"item"` و `"Item"` دو نام متفاوت‌اند. `"item:"` به هندلر گروه نمی‌رسد، چون بخش بعد از دونقطه خالی است. مثلاً `"item:17:extra"` مقدار کامل `"17:extra"` را به گروه می‌دهد. اگر `@router.callback("item:17")` را هم ثبت کنید، فقط هندلر دقیق اجرا می‌شود.
 
