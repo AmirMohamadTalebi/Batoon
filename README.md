@@ -4,12 +4,25 @@
 
 ## نصب و اولین اجرا
 
-از ریشهٔ مخزن نصب کنید و توکن دریافتی از `@botfather` را در PowerShell تنظیم کنید.
+ترمینال را در ریشهٔ مخزن، یعنی پوشهٔ حاوی `pyproject.toml`، باز کنید. با محیط مجازی نصب کنید تا بسته‌های پروژه با پایتون پروژه‌های دیگر مخلوط نشوند. از پایتونِ داخل `.venv` استفاده می‌کنیم و نیازی به فعال‌سازی محیط نیست.
+
+**ویندوز (PowerShell)**
 
 ```powershell
-python -m pip install -e .
-$env:BALE_BOT_TOKEN = "توکن بازو"
+py -3 --version
+py -3 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -e .
 ```
+
+**لینوکس و macOS (Bash)**
+
+```bash
+python3 --version
+python3 -m venv .venv
+./.venv/bin/python -m pip install -e .
+```
+
+در [راهنمای شروع](docs/quickstart.md) مرحلهٔ ۲ را انجام دهید تا توکن بازوی آزمایشی را با ورودی پنهان در `BALE_BOT_TOKEN` تنظیم کنید. توکن را در کد ننویسید. اگر توکن ندارید، [نمونهٔ آزمایش /start بدون شبکه](docs/testing.md) را اجرا کنید.
 
 کد زیر را در `bot.py` ذخیره کنید.
 
@@ -20,32 +33,47 @@ app = bt.App.from_env()
 
 
 @app.command("start")
-async def start(message):
+async def start(message: bt.Message):
     await message.reply("سلام!")
 
 
 app.run()
 ```
 
-با `python bot.py` اجرا کنید و در بله `/start` بفرستید.
+در همان ترمینال، در PowerShell با `.\.venv\Scripts\python.exe bot.py` یا در Bash با `./.venv/bin/python bot.py` اجرا کنید. در بله `/start` بفرستید و برای توقف **Ctrl+C** بزنید. راه‌حل خطاهای رایج در [راهنمای شروع](docs/quickstart.md) آمده است.
 
 ## مستندات
 
-از [مفاهیم پایه (env، Bot، Router و App)](docs/concepts.md) یا [فهرست راهنما](docs/index.md) شروع کنید. برای باز کردن سایت فارسی با منو و جست‌وجو، از ریشهٔ پروژه اجرا کنید.
+از [مفاهیم پایه (env، Bot، Router و App)](docs/concepts.md) یا [فهرست راهنما](docs/index.md) شروع کنید. برای باز کردن سایت فارسیِ مستندات با منو و جست‌وجو، در ریشهٔ پروژه فرمان‌های متناسب با ترمینال‌تان را اجرا کنید.
+
+**ویندوز (PowerShell)**
 
 ```powershell
-python -m pip install -r requirements-docs.txt
-python -m mkdocs serve
+.\.venv\Scripts\python.exe -m pip install -r requirements-docs.txt
+.\.venv\Scripts\python.exe -m mkdocs serve
+```
+
+**لینوکس و macOS (Bash)**
+
+```bash
+./.venv/bin/python -m pip install -r requirements-docs.txt
+./.venv/bin/python -m mkdocs serve
 ```
 
 سایت محلی روی [localhost:8000](http://127.0.0.1:8000/) باز می‌شود.
 
 ## آزمایش کتابخانه
 
-بدون توکن واقعی اجرا کنید:
+بدون توکن واقعی اجرا کنید. در PowerShell:
+
+```powershell
+.\.venv\Scripts\python.exe -m unittest discover -s tests -v
+```
+
+در Bash:
 
 ```bash
-python -m unittest discover -s tests -v
+./.venv/bin/python -m unittest discover -s tests -v
 ```
 
 [راهنمای آزمایش بدون شبکه](docs/testing.md)

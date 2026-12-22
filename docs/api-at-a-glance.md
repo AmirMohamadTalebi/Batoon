@@ -83,7 +83,9 @@
 | رسیدگی به callback بدون مسیر اختصاصی | `@router.on_callback` |
 | پاسخ به انتخاب کاربر | `await callback.answer("راهنما")` |
 | ویرایش متن پیام زیر دکمه | `await callback.message.edit_text("متن تازه")` پس از بررسی وجود پیام |
-| حذف کیبورد پیام | `await message.edit_reply_markup(None)` |
+| حذف کیبورد اینلاینِ همان پیام | `await message.edit_reply_markup(None)` |
+| نمایش [کیبورد پاسخ](keyboard.md#reply-keyboard) | `await message.reply("منو", reply_markup=bt.ReplyKeyboardMarkup().row("راهنما"))` |
+| بازگرداندن صفحه‌کلید عادی گفتگو | `await message.reply("منو بسته شد", reply_markup=bt.ReplyKeyboardRemove())` |
 
 [نوع‌های دکمه و گزینه‌های بیشتر بله](keyboard.md) · [تطبیق و پاسخ callback](callbacks.md)
 
@@ -92,6 +94,7 @@
 | کار | سینتکس |
 | --- | --- |
 | آپلود عکس، ویدیو یا سند از روی سیستم | `await bot.send_photo(chat_id, Path("cover.jpg"))` یا متدهای `send_video` و `send_document` |
+| ارسال گروهی عکس و ویدیو | `await bot.send_media_group(chat_id, [bt.AlbumPhoto(file_id), bt.AlbumVideo(video_id)])` |
 | ارسال دوبارهٔ فایل موجود در بله | `await bot.send_photo(chat_id, file_id)` یا متد ارسال همان نوع |
 | انتخاب نسخهٔ بزرگ‌تر عکس | `message.best_photo` |
 | ویرایش کپشن رسانهٔ ارسال‌شده | `await message.edit_caption("منقضی شد", reply_markup=None)` |

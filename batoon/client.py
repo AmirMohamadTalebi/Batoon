@@ -9,8 +9,9 @@ from urllib.parse import quote, urlsplit
 
 import httpx
 
-from .keyboard import InlineKeyboard
+from .keyboard import InlineKeyboard, ReplyKeyboardMarkup, ReplyKeyboardRemove
 from .models import BotCommand, ChatFullInfo, ChatMember, File, ForumTopic, Message, WebhookInfo
+from .album import AlbumPhoto, AlbumVideo, _prepare_album
 
 API_BASE_URL = "https://tapi.bale.ai"
 ChatAction = Literal[
@@ -106,7 +107,11 @@ class Bot:
             raise ValueError("Invalid Bale API method name.")
 
         markup = params.get("reply_markup")
-        if isinstance(markup, InlineKeyboard):
+        if isinstance(markup, (ReplyKeyboardMarkup, ReplyKeyboardRemove)):
+            if method.lower() in {"editmessagetext", "editmessagecaption", "editmessagereplymarkup"}:
+                raise ValueError("Reply keyboards must be sent with a new message, not an edit.")
+            params["reply_markup"] = markup.to_dict()
+        elif isinstance(markup, InlineKeyboard):
             params["reply_markup"] = markup.to_dict()
 
         try:
@@ -507,6 +512,26 @@ class Bot:
 
     async def send_video(self, chat_id: int | str, video: Path | str, **params: Any) -> Message:
         return await self._send_media("sendVideo", "video", chat_id, video, params)
+
+    async def send_media_group(
+        self, chat_id: int | str, media: Sequence[AlbumPhoto | AlbumVideo], *,
+        reply_to_message_id: int | None = None,
+    ) -> list[Message]:
+        """Send a photo/video album in one request; return its messages in API order."""
+        with _prepare_album(media) as (entries, files):
+            params: dict[str, Any] = {"chat_id": chat_id, "media": entries}
+            if reply_to_message_id is not None:
+                params["reply_to_message_id"] = reply_to_message_id
+            result = await self._request("sendMediaGroup", params, files=files or None)
+        if not isinstance(result, list) or len(result) != len(entries):
+            raise ResponseError("sendMediaGroup returned an unexpected message list.")
+        messages = []
+        for data in result:
+            message = Message._from_optional_dict(self, data)
+            if message is None:
+                raise ResponseError("sendMediaGroup returned an invalid message.")
+            messages.append(message)
+        return messages
 
     async def send_document(
         self, chat_id: int | str, document: Path | str, **params: Any,

@@ -1,3 +1,4 @@
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import ClassVar, Literal, Self
 from urllib.parse import urlsplit
@@ -91,3 +92,113 @@ class InlineKeyboard:
 
     def to_dict(self) -> dict[str, list[list[_ButtonPayload]]]:
         return {"inline_keyboard": [row.to_list() for row in self._rows]}
+
+
+_ReplyButtonPayload = dict[str, str | bool | dict[str, str]]
+
+
+def _check_reply_button_text(text: str) -> None:
+    if not isinstance(text, str):
+        raise TypeError("Reply keyboard button text must be a string.")
+    if not text.strip():
+        raise ValueError("Reply keyboard button text cannot be empty.")
+
+
+@dataclass(frozen=True, slots=True)
+class KeyboardButton:
+    """A text or special-action button in a Bale reply keyboard."""
+
+    text: str
+    request_contact: bool = False
+    request_location: bool = False
+    web_app_url: str | None = None
+    style: ButtonStyle | None = None
+
+    def __post_init__(self) -> None:
+        _check_reply_button_text(self.text)
+        if not isinstance(self.request_contact, bool) or not isinstance(self.request_location, bool):
+            raise TypeError("Reply keyboard request flags must be boolean.")
+        if self.request_contact + self.request_location + (self.web_app_url is not None) > 1:
+            raise ValueError("A reply keyboard button accepts at most one special action.")
+        if self.style is not None and self.style not in ("primary", "success", "danger"):
+            raise ValueError("Button style must be primary, success, or danger.")
+        if self.web_app_url is not None:
+            if not isinstance(self.web_app_url, str):
+                raise TypeError("A mini app URL must be a string.")
+            try:
+                url = urlsplit(self.web_app_url)
+                valid = (
+                    url.scheme == "https" and bool(url.hostname)
+                    and not any(char.isspace() or ord(char) < 32 or ord(char) == 127 for char in self.web_app_url)
+                )
+                # Reading port also rejects malformed or out-of-range port values.
+                url.port
+            except ValueError:
+                valid = False
+            if not valid:
+                raise ValueError("A mini app requires a valid HTTPS URL.")
+
+    @classmethod
+    def contact(cls, text: str, *, style: ButtonStyle | None = None) -> Self:
+        return cls(text, request_contact=True, style=style)
+
+    @classmethod
+    def location(cls, text: str, *, style: ButtonStyle | None = None) -> Self:
+        return cls(text, request_location=True, style=style)
+
+    @classmethod
+    def web_app(cls, text: str, url: str, *, style: ButtonStyle | None = None) -> Self:
+        return cls(text, web_app_url=url, style=style)
+
+    def to_dict(self) -> _ReplyButtonPayload:
+        payload: _ReplyButtonPayload = {"text": self.text}
+        if self.request_contact:
+            payload["request_contact"] = True
+        if self.request_location:
+            payload["request_location"] = True
+        if self.web_app_url is not None:
+            payload["web_app"] = {"url": self.web_app_url}
+        if self.style is not None:
+            payload["style"] = self.style
+        return payload
+
+
+_ReplyButton = str | KeyboardButton
+
+
+class ReplyKeyboardMarkup:
+    """Build a custom keyboard displayed instead of the conversation keyboard."""
+
+    def __init__(self, *rows: Sequence[_ReplyButton]) -> None:
+        self._rows: list[tuple[_ReplyButton, ...]] = []
+        for row in rows:
+            if isinstance(row, (str, bytes, bytearray)) or not isinstance(row, Sequence):
+                raise TypeError("A reply keyboard row must be a sequence of buttons.")
+            self.row(*row)
+
+    def row(self, *buttons: _ReplyButton) -> Self:
+        if not buttons:
+            raise ValueError("A reply keyboard row needs at least one button.")
+        for button in buttons:
+            if not isinstance(button, KeyboardButton):
+                _check_reply_button_text(button)
+        self._rows.append(buttons)
+        return self
+
+    def to_dict(self) -> dict[str, list[list[str | _ReplyButtonPayload]]]:
+        if not self._rows:
+            raise ValueError("A reply keyboard needs at least one row.")
+        return {
+            "keyboard": [
+                [button.to_dict() if isinstance(button, KeyboardButton) else button for button in row]
+                for row in self._rows
+            ],
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class ReplyKeyboardRemove:
+    """Request that the client restore the normal conversation keyboard."""
+
+    def to_dict(self) -> dict[str, Literal[True]]:
+        return {"remove_keyboard": True}

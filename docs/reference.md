@@ -42,6 +42,10 @@
 
 `await bot.set_my_settings(can_join_groups=..., has_topics_enabled=..., allows_users_to_create_topics=...)` نتیجهٔ بولی می‌دهد. هر گزینه یک `bool` اختیاری می‌پذیرد. [مثال تنظیم عضویت و تاپیک](client.md)
 
+## آلبوم عکس و ویدیو
+
+`AlbumPhoto(media: str | Path, caption=None)` و `AlbumVideo(media: str | Path, caption=None, width=None, height=None, duration=None, thumbnail=None)` مدل ورودی آلبوم هستند. برای فایل محلی `Path` و برای شناسه یا URL رشته بدهید. `await bot.send_media_group(chat_id, media, *, reply_to_message_id=None)` فهرست مدل‌های Message را برمی‌گرداند. [مثال، محدودیت‌ها و جزئیات ارسال آلبوم](media.md).
+
 ## مدل‌ها
 
 | مدل | فیلدها و رفتار |
@@ -150,6 +154,10 @@ if event.callback_query is not None:
 | `InlineKeyboard(*rows)` | کیبورد خالی یا با ردیف‌های آماده |
 | `keyboard.row(*buttons)` | افزودن یک ردیف و برگرداندن همان کیبورد |
 | `keyboard.to_dict()` | قالب `reply_markup` برای وب‌سرویس بله |
+| `ReplyKeyboardMarkup(*rows)` | سازندهٔ [کیبورد پاسخ گفتگو](keyboard.md#reply-keyboard)؛ هر ردیف دنباله‌ای از رشته یا `KeyboardButton` است. |
+| `reply_keyboard.row(*buttons)` | افزودن یک ردیف غیرخالی و برگرداندن همان کیبورد |
+| `KeyboardButton(text, ...)` | دکمهٔ تایپ‌دار کیبورد پاسخ؛ سازنده‌های `.contact()`، `.location()` و `.web_app()` برای رفتار ویژه |
+| `ReplyKeyboardRemove()` | بازگرداندن صفحه‌کلید عادی با `reply_markup` یک پیام تازه، نه ویرایش پیام قدیمی |
 
 امضاها و مثال‌های Bot و خطاها در [مرجع کلاینت](client.md) و نمونهٔ انتها‌به‌انتها در [راهنمای کیبورد](keyboard.md) آمده‌اند.
 
