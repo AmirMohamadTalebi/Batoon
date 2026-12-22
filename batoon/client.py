@@ -654,9 +654,64 @@ class Bot:
     ) -> Message:
         return await self._send_media("sendDocument", "document", chat_id, document, params)
 
+    async def send_audio(
+        self, chat_id: int | str, audio: Path | str, *, caption: str | None = None,
+        reply_to_message_id: int | None = None, reply_markup: _ReplyMarkup | None = None,
+        message_thread_id: int | None = None,
+    ) -> Message:
+        """Send an MP3 or M4A file that Bale shows in the audio player."""
+        return await self._send_documented_media(
+            "sendAudio", "audio", chat_id, audio, caption=caption,
+            reply_to_message_id=reply_to_message_id, reply_markup=reply_markup,
+            message_thread_id=message_thread_id,
+        )
+
+    async def send_voice(
+        self, chat_id: int | str, voice: Path | str, *, caption: str | None = None,
+        reply_to_message_id: int | None = None, reply_markup: _ReplyMarkup | None = None,
+        message_thread_id: int | None = None,
+    ) -> Message:
+        """Send a file as a voice message."""
+        return await self._send_documented_media(
+            "sendVoice", "voice", chat_id, voice, caption=caption,
+            reply_to_message_id=reply_to_message_id, reply_markup=reply_markup,
+            message_thread_id=message_thread_id,
+        )
+
+    async def send_animation(
+        self, chat_id: int | str, animation: Path | str, *,
+        reply_to_message_id: int | None = None, reply_markup: _ReplyMarkup | None = None,
+        message_thread_id: int | None = None,
+    ) -> Message:
+        """Send a GIF or a silent H.264/MPEG-4 AVC animation."""
+        return await self._send_documented_media(
+            "sendAnimation", "animation", chat_id, animation,
+            reply_to_message_id=reply_to_message_id, reply_markup=reply_markup,
+            message_thread_id=message_thread_id,
+        )
+
+    async def send_sticker(self, chat_id: int | str, sticker: Path | str) -> Message:
+        """Send a static or animated sticker from a local file, file ID, or URL."""
+        return await self._send_media("sendSticker", "sticker", chat_id, sticker, {}, validate_message=True)
+
+    async def _send_documented_media(
+        self, method: str, field: str, chat_id: int | str, media: Path | str, *,
+        reply_to_message_id: int | None, reply_markup: _ReplyMarkup | None,
+        message_thread_id: int | None, caption: str | None = None,
+    ) -> Message:
+        params = {
+            "caption": caption, "reply_to_message_id": reply_to_message_id,
+            "reply_markup": reply_markup, "message_thread_id": message_thread_id,
+        }
+        return await self._send_media(
+            method, field, chat_id, media,
+            {key: value for key, value in params.items() if value is not None},
+            validate_message=True,
+        )
+
     async def _send_media(
         self, method: str, field: str, chat_id: int | str,
-        media: Path | str, params: dict[str, Any],
+        media: Path | str, params: dict[str, Any], *, validate_message: bool = False,
     ) -> Message:
         params["chat_id"] = chat_id
         if isinstance(media, Path):
@@ -666,4 +721,9 @@ class Bot:
             result = await self.call(method, **params, **{field: media})
         else:
             raise TypeError("Media must be a pathlib.Path or a string.")
+        if validate_message:
+            message = Message._from_optional_dict(self, result)
+            if message is None:
+                raise ResponseError(f"{method} did not return a message.")
+            return message
         return Message.from_dict(self, result)

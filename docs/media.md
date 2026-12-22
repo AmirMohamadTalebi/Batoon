@@ -70,6 +70,35 @@ bt.run_polling(bt.Bot(os.environ["BALE_BOT_TOKEN"]), router)
 
 اگر متادیتای ویدیو یا سند در پیام موجود باشد، به‌ترتیب از `message.video` و `message.document` قابل دسترسی است. پارامترهایی مثل `caption` و `reply_markup` را هم می‌توان به متد ارسال داد. اگر مسیر محلی پیدا نشود، پایتون `FileNotFoundError` می‌دهد.
 
+<a id="audio-voice-animation"></a>
+
+## ارسال فایل صوتی، پیام صوتی و انیمیشن
+
+| می‌خواهید چه چیزی بفرستید؟ | متد | شکل نمایش در بله |
+| --- | --- | --- |
+| آهنگ یا پادکست MP3 یا M4A | `await bot.send_audio(chat_id, audio)` | فایل در پخش‌کنندهٔ صوت |
+| پیام صوتی | `await bot.send_voice(chat_id, voice)` | پیام از نوع ویس |
+| GIF یا ویدئوی H.264/MPEG-4 AVC بدون صدا | `await bot.send_animation(chat_id, animation)` | انیمیشن |
+
+برای **فایل روی سیستم**، از `Path` استفاده کنید. اگر فایل روی بله است، شناسهٔ فایل را به شکل رشته بدهید. نشانی عمومی HTTP یا HTTPS را هم می‌توانید به شکل رشته بدهید. در این حالت سرور بله فایل را دریافت می‌کند، نه Batoon. هر سه متد پس از موفقیت یک `Message` برمی‌گردانند؛ شناسهٔ پیام در `sent.message_id` است.
+
+```python
+from pathlib import Path
+
+# داخل یک تابع async که bot و chat_id در اختیارش هستند:
+sent = await bot.send_audio(chat_id, Path("lesson.mp3"), caption="درس اول")
+await bot.send_voice(chat_id, "VOICE_FILE_ID")  # شناسهٔ واقعی فایل همین بازو را بدهید.
+await bot.send_animation(chat_id, Path("demo.gif"))
+```
+
+- `caption=None` فقط در `send_audio` و `send_voice` وجود دارد. مرجع فعلی بله برای این دو کپشن حداکثر ۴۰۹۶ نویسه ذکر می‌کند. `send_animation` طبق مستندات بله کپشن ندارد؛ توضیح را در پیامی جداگانه بفرستید.
+- برای هر سه، `reply_to_message_id=None`، `message_thread_id=None` و `reply_markup=None` اختیاری‌اند و با اسم داده می‌شوند. اولی شناسهٔ پیامِ مورد پاسخ است و دومی شناسهٔ تاپیک گروه یا تالار. برای سومی می‌توانید [کیبورد اینلاین، کیبورد پاسخ، حذف کیبورد](keyboard.md) یا یک دیکشنری معتبر بله بدهید.
+- برای نمایش ویس از طریق نشانی اینترنتی، بله نوع محتوای `audio/ogg` و حداکثر ۱ مگابایت را مشخص کرده است. در همین روش، فایل‌های بزرگ‌تر تا ۲۰ مگابایت به‌شکل فایل عادی فرستاده می‌شوند. [محدودیت‌های ارسال با نشانی اینترنتی](https://docs.bale.ai/#sending-by-url)
+- طبق مستندات فعلی بله، سقف هر فایل ۵۰ مگابایت است. Batoon قالب و حجم فایل را از پیش بررسی نمی‌کند و فایل را تبدیل نمی‌کند؛ پذیرش فایل و نحوهٔ نمایش با بله است.
+- برای پارامترهای پیشرفته ابتدا مرجع بله را ببینید. متدهای بالا فقط گزینه‌های مستند خودشان را می‌پذیرند. اگر قرارداد رسمی عوض شد، برای درخواست JSON خام می‌توانید از [`bot.call()`](client.md#raw-api-call) با شناسهٔ فایل یا نشانی استفاده کنید. `bot.call()` فایل محلی را آپلود نمی‌کند.
+
+[قرارداد رسمی فایل صوتی](https://docs.bale.ai/#sendaudio) · [پیام صوتی](https://docs.bale.ai/#sendvoice) · [انیمیشن](https://docs.bale.ai/#sendanimation)
+
 ## ویرایش کپشن رسید پس از یک روز
 
 فرض کنید مدیر فروشگاه عکس رسید را برای بازو می‌فرستد. بازو با `file_id` عکس را برای مشتری می‌فرستد و کپشن همان پیام را پس از انقضا تغییر می‌دهد.
@@ -131,6 +160,53 @@ print([item.message_id for item in sent])
 - فهرست خالی در کتابخانه رد می‌شود. مرجع بله تعداد حداقل یا حداکثر مشخصی ذکر نکرده؛ این کتابخانه محدودیت عددی دیگری تحمیل نمی‌کند. سند، صوت و انیمیشن در این متد نیستند؛ برای یک سند از `send_document` استفاده کنید.
 
 [قرارداد رسمی ارسال آلبوم](https://docs.bale.ai/#sendmediagroup) · [فیلدهای عکس](https://docs.bale.ai/#inputmediaphoto) · [فیلدهای ویدیو](https://docs.bale.ai/#inputmediavideo)
+
+<a id="send-sticker"></a>
+
+## ارسال استیکر
+
+با `await bot.send_sticker(chat_id, sticker)` یک استیکر ثابت یا متحرک (مانند TGS) بفرستید. خروجی `Message` است و شناسهٔ پیام را می‌توانید از `sent.message_id` بخوانید.
+
+```python
+from pathlib import Path
+
+# داخل تابع async که bot و chat_id در اختیارش هستند:
+sent = await bot.send_sticker(chat_id, Path("hello.tgs"))  # فایل محلی
+await bot.send_sticker(chat_id, "STICKER_FILE_ID")         # شناسهٔ فایل همین بازو
+```
+
+- برای فایل محلی `Path` بدهید. برای ارسال مجدد، `file_id` را بدهید، نه `file_unique_id`. طبق راهنمای عمومی بله نشانی عمومی HTTP یا HTTPS را نیز می‌توانید به‌شکل رشته بدهید. در این حالت بله فایل را دریافت می‌کند؛ نوع محتوای فایل (MIME) باید درست باشد و بله موفقیت همهٔ حالت‌ها را تضمین نمی‌کند. اگر نشانی پذیرفته نشد، از فایل محلی یا شناسهٔ فایل استفاده کنید.
+- بله برای `sendSticker` فقط `chat_id` و `sticker` را مستند کرده است. اگر متن یا کیبورد لازم دارید، آن را با `bot.send_message(chat_id, text, reply_markup=keyboard)` در پیامی جدا بفرستید. این متد بستهٔ استیکر نمی‌سازد و قالب فایل را تبدیل نمی‌کند.
+
+[قرارداد رسمی استیکر](https://docs.bale.ai/#sendsticker) · [شرایط ارسال با نشانی اینترنتی](https://docs.bale.ai/#sending-by-url)
+
+## خواندن فایل صوتی، پیام صوتی، انیمیشن و استیکر دریافتی
+
+`message.audio` در بله **فایل صوتی** است، اما `message.voice` **پیام صوتی** است؛ برای هرکدام فیلتر خودش را انتخاب کنید. ویژگی‌ها اطلاعات فایل را می‌خوانند و خودشان چیزی دانلود نمی‌کنند.
+
+| ویژگی پیام | اطلاعات لازم | اطلاعات اختیاری (در صورت نبود: `None`) |
+| --- | --- | --- |
+| `message.audio` → `Audio` | `file_id`، `file_unique_id`، `duration` به ثانیه | `title`، `file_name`، `mime_type`، `file_size` |
+| `message.voice` → `Voice` | `file_id`، `file_unique_id` | مرجع بله فیلد دیگری برای این نوع تعریف نکرده است |
+| `message.animation` → `Animation` | دو شناسهٔ فایل، `width` و `height` به پیکسل، `duration` به ثانیه | `thumbnail` از نوع `PhotoSize`، `file_name`، `mime_type`، `file_size` |
+| `message.sticker` → `Sticker` | دو شناسهٔ فایل، `width`، `height` و `type` (مثلاً `regular` یا `mask`) | `file_size` |
+
+```python
+import batoon as bt
+
+# داخل برنامه‌ای که app را ساخته‌اید:
+@app.on_message(bt.filters.audio)
+async def audio_info(message):
+    audio = message.audio
+    if audio is not None:
+        await message.reply(f"مدت فایل صوتی: {audio.duration} ثانیه")
+```
+
+اگر نوع رسانه در پیام نیست یا فیلدهای اصلی آن ناقص است، ویژگی متناظر `None` خواهد بود. فیلترهای قبلی همچنان دادهٔ خام را بررسی می‌کنند. بله برای سازگاری ممکن است انیمیشن را **همراه با** `document` بفرستد: در آن صورت `message.document` همچنان قابل خواندن است، ولی برای هندلر انیمیشن از `filters.animation` استفاده کنید؛ `filters.document` آن را یک سند جداگانه حساب نمی‌کند. فیلدهای ناشناخته هم در `message.raw` باقی می‌مانند.
+
+**شناسه و حریم خصوصی:** برای دانلود یا ارسال مجدد از `file_id` همان بازو استفاده کنید. `file_unique_id` برای تشخیص فایل یکسان است و برای دانلود یا ارسال کافی نیست. عنوان، نام فایل، شناسه‌ها یا محتوای رسانهٔ خصوصی را در لاگ یا پیام عمومی نگذارید. `file_size` برحسب بایت است و می‌تواند از سقف عدد صحیح ۳۲‌بیتی بزرگ‌تر باشد؛ در پایتون آن را به صورت `int` نگه دارید، نه عدد اعشاری یا عدد ۳۲‌بیتی. مقدار `None` یعنی حجم اعلام نشده است، نه صفر.
+
+مرجع رسمی: [Audio](https://docs.bale.ai/#audio)، [Voice](https://docs.bale.ai/#voice)، [Animation](https://docs.bale.ai/#animation) و [Sticker](https://docs.bale.ai/#sticker).
 
 ## بررسی حجم فایل پیش از دانلود
 

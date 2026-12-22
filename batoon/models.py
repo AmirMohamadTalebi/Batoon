@@ -275,6 +275,89 @@ class Video:
         )
 
 
+def _media_item(raw: object, *, ints: tuple[str, ...] = (), strings: tuple[str, ...] = ()) -> dict[str, Any] | None:
+    if not isinstance(raw, dict):
+        return None
+    if any(not isinstance(raw.get(key), str) for key in ("file_id", "file_unique_id", *strings)):
+        return None
+    if any(type(raw.get(key)) is not int or raw[key] < 0 for key in ints):
+        return None
+    return raw
+
+
+def _media_size(raw: dict[str, Any]) -> int | None:
+    size = raw.get("file_size")
+    return size if type(size) is int and size >= 0 else None
+
+
+def _media_text(raw: dict[str, Any], key: str) -> str | None:
+    value = raw.get(key)
+    return value if isinstance(value, str) else None
+
+
+@dataclass(frozen=True, slots=True)
+class Audio:
+    file_id: str = field(repr=False)
+    file_unique_id: str = field(repr=False)
+    duration: int
+    title: str | None = field(default=None, repr=False)
+    file_name: str | None = field(default=None, repr=False)
+    mime_type: str | None = None
+    file_size: int | None = None
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> Self:
+        return cls(data["file_id"], data["file_unique_id"], data["duration"], _media_text(data, "title"),
+                   _media_text(data, "file_name"), _media_text(data, "mime_type"), _media_size(data))
+
+
+@dataclass(frozen=True, slots=True)
+class Voice:
+    file_id: str = field(repr=False)
+    file_unique_id: str = field(repr=False)
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> Self:
+        return cls(data["file_id"], data["file_unique_id"])
+
+
+@dataclass(frozen=True, slots=True)
+class Animation:
+    file_id: str = field(repr=False)
+    file_unique_id: str = field(repr=False)
+    width: int
+    height: int
+    duration: int
+    thumbnail: PhotoSize | None = field(default=None, repr=False)
+    file_name: str | None = field(default=None, repr=False)
+    mime_type: str | None = None
+    file_size: int | None = None
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> Self:
+        thumb = _media_item(data.get("thumbnail"), ints=("width", "height"))
+        thumbnail = (PhotoSize(thumb["file_id"], thumb["file_unique_id"], thumb["width"],
+                               thumb["height"], _media_size(thumb)) if thumb is not None else None)
+        return cls(data["file_id"], data["file_unique_id"], data["width"], data["height"],
+                   data["duration"], thumbnail, _media_text(data, "file_name"), _media_text(data, "mime_type"),
+                   _media_size(data))
+
+
+@dataclass(frozen=True, slots=True)
+class Sticker:
+    file_id: str = field(repr=False)
+    file_unique_id: str = field(repr=False)
+    type: str
+    width: int
+    height: int
+    file_size: int | None = None
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> Self:
+        return cls(data["file_id"], data["file_unique_id"], data["type"], data["width"],
+                   data["height"], _media_size(data))
+
+
 @dataclass(frozen=True, slots=True)
 class Message:
     message_id: int
@@ -352,6 +435,26 @@ class Message:
     def document(self) -> Document | None:
         data = self.raw.get("document")
         return Document.from_dict(data) if isinstance(data, dict) else None
+
+    @property
+    def audio(self) -> Audio | None:
+        data = _media_item(self.raw.get("audio"), ints=("duration",))
+        return Audio.from_dict(data) if data is not None else None
+
+    @property
+    def voice(self) -> Voice | None:
+        data = _media_item(self.raw.get("voice"))
+        return Voice.from_dict(data) if data is not None else None
+
+    @property
+    def animation(self) -> Animation | None:
+        data = _media_item(self.raw.get("animation"), ints=("width", "height", "duration"))
+        return Animation.from_dict(data) if data is not None else None
+
+    @property
+    def sticker(self) -> Sticker | None:
+        data = _media_item(self.raw.get("sticker"), ints=("width", "height"), strings=("type",))
+        return Sticker.from_dict(data) if data is not None else None
 
     @property
     def contact(self) -> Contact | None:

@@ -1,0 +1,133 @@
+"""Documented audio, voice, and animation transport, with no live Bale calls."""
+import json
+import tempfile
+import unittest
+from email import policy
+from email.parser import BytesParser
+from pathlib import Path
+
+import httpx
+
+import batoon as bt
+
+
+class CommonMediaSendTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.calls = []
+        self.response = {"ok": True, "result": {"message_id": 19, "chat": {"id": 42}}}
+        self.status_code = 200
+
+        async def handle(request: httpx.Request) -> httpx.Response:
+            self.assertEqual(request.method, "POST")
+            content_type = request.headers["content-type"]
+            content = await request.aread()
+            method = request.url.path.rsplit("/", 1)[-1]
+            if content_type == "application/json":
+                self.calls.append((method, json.loads(content)))
+            else:
+                header = f"Content-Type: {content_type}\r\n\r\n".encode()
+                parts = BytesParser(policy=policy.default).parsebytes(header + content)
+                self.calls.append((method, {
+                    part.get_param("name", header="content-disposition"): (
+                        (part.get_filename(), part.get_payload(decode=True))
+                        if part.get_filename() else part.get_payload(decode=True)
+                    )
+                    for part in parts.iter_parts()
+                }))
+            return httpx.Response(self.status_code, json=self.response)
+
+        client = httpx.AsyncClient(transport=httpx.MockTransport(handle))
+        self.addAsyncCleanup(client.aclose)
+        self.bot = bt.Bot("synthetic-token", http_client=client)
+
+    async def test_audio_file_id_omits_optional_fields_and_returns_message(self):
+        sent = await self.bot.send_audio(42, "AUDIO_FILE_ID")
+        self.assertIsInstance(sent, bt.Message)
+        self.assertEqual(sent.message_id, 19)
+        self.assertEqual(self.calls, [("sendAudio", {"chat_id": 42, "audio": "AUDIO_FILE_ID"})])
+
+    async def test_audio_url_passes_all_documented_options_and_inline_keys(self):
+        keyboard = bt.InlineKeyboard().row(bt.InlineButton.callback("راهنما", "help"))
+        await self.bot.send_audio(
+            "@example", "https://example.com/lesson.mp3", caption="درس اول",
+            reply_to_message_id=5, reply_markup=keyboard, message_thread_id=6,
+        )
+        self.assertEqual(self.calls, [("sendAudio", {
+            "chat_id": "@example", "audio": "https://example.com/lesson.mp3",
+            "caption": "درس اول", "reply_to_message_id": 5,
+            "reply_markup": keyboard.to_dict(), "message_thread_id": 6,
+        })])
+
+    async def test_voice_upload_with_typed_reply_menu_and_topic(self):
+        keyboard = bt.ReplyKeyboardMarkup().row("ادامه")
+        with tempfile.TemporaryDirectory() as directory:
+            media = Path(directory) / "voice.ogg"
+            media.write_bytes(b"synthetic voice")
+            sent = await self.bot.send_voice(
+                42, media, caption="پیام اول", reply_to_message_id=5,
+                reply_markup=keyboard, message_thread_id=6,
+            )
+        self.assertIsInstance(sent, bt.Message)
+        self.assertEqual(len(self.calls), 1)
+        method, fields = self.calls[0]
+        self.assertEqual(method, "sendVoice")
+        self.assertEqual(json.loads(fields.pop("reply_markup")), {"keyboard": [["ادامه"]]})
+        self.assertEqual(fields, {
+            "chat_id": b"42", "voice": ("voice.ogg", b"synthetic voice"),
+            "caption": "پیام اول".encode(), "reply_to_message_id": b"5",
+            "message_thread_id": b"6",
+        })
+
+    async def test_animation_file_upload_uses_animation_field_and_can_clear_menu(self):
+        with tempfile.TemporaryDirectory() as directory:
+            media = Path(directory) / "demo.gif"
+            media.write_bytes(b"synthetic GIF")
+            sent = await self.bot.send_animation(42, media, reply_markup=bt.ReplyKeyboardRemove())
+        self.assertIsInstance(sent, bt.Message)
+        self.assertEqual(len(self.calls), 1)
+        method, fields = self.calls[0]
+        self.assertEqual(method, "sendAnimation")
+        self.assertEqual(json.loads(fields.pop("reply_markup")), {"remove_keyboard": True})
+        self.assertEqual(fields, {"chat_id": b"42", "animation": ("demo.gif", b"synthetic GIF")})
+
+    async def test_animation_url_passed_through_with_raw_markup(self):
+        keyboard = {"keyboard": [["راهنما"]]}
+        url = "http://example.com/demo.gif"
+        await self.bot.send_animation(
+            42, url, reply_to_message_id=5, reply_markup=keyboard, message_thread_id=6,
+        )
+        self.assertEqual(self.calls, [("sendAnimation", {
+            "chat_id": 42, "animation": url, "reply_to_message_id": 5,
+            "reply_markup": keyboard, "message_thread_id": 6,
+        })])
+        self.assertEqual(keyboard, {"keyboard": [["راهنما"]]})
+
+    async def test_voice_model_can_reply_and_empty_caption_is_preserved(self):
+        sent = await self.bot.send_voice(42, "VOICE_FILE_ID", caption="")
+        await sent.reply("پایان")
+        self.assertEqual(self.calls, [
+            ("sendVoice", {"chat_id": 42, "voice": "VOICE_FILE_ID", "caption": ""}),
+            ("sendMessage", {"chat_id": 42, "text": "پایان", "reply_to_message_id": 19}),
+        ])
+
+    async def test_invalid_media_missing_file_and_undocumented_options_do_not_send(self):
+        with self.assertRaises(TypeError):
+            await self.bot.send_audio(42, 5)
+        with tempfile.TemporaryDirectory() as directory, self.assertRaises(FileNotFoundError):
+            await self.bot.send_audio(42, Path(directory) / "missing.mp3")
+        with self.assertRaises(TypeError):
+            await self.bot.send_animation(42, "GIF_ID", caption="not documented")
+        with self.assertRaises(TypeError):
+            await self.bot.send_audio(42, "AUDIO_ID", performer="not documented")
+        self.assertEqual(self.calls, [])
+
+    async def test_malformed_result_and_api_error_surface_without_retry(self):
+        self.response = {"ok": True, "result": {"message_id": True, "chat": {"id": 42}}}
+        with self.assertRaisesRegex(bt.ResponseError, "sendAudio did not return a message"):
+            await self.bot.send_audio(42, "AUDIO_FILE_ID")
+        self.response = {"ok": False, "error_code": 400, "description": "Synthetic bad request"}
+        self.status_code = 400
+        with self.assertRaises(bt.APIError) as error:
+            await self.bot.send_voice(42, "VOICE_FILE_ID")
+        self.assertEqual(error.exception.error_code, 400)
+        self.assertEqual(len(self.calls), 2)

@@ -104,6 +104,8 @@
 | --- | --- |
 | آپلود عکس، ویدیو یا سند از روی سیستم | `await bot.send_photo(chat_id, Path("cover.jpg"))` یا متدهای `send_video` و `send_document` |
 | ارسال گروهی عکس و ویدیو | `await bot.send_media_group(chat_id, [bt.AlbumPhoto(file_id), bt.AlbumVideo(video_id)])` |
+| ارسال [فایل صوتی، پیام صوتی یا انیمیشن](media.md#audio-voice-animation) | `await bot.send_audio(chat_id, audio)`، `await bot.send_voice(chat_id, voice)`، `await bot.send_animation(chat_id, animation)` |
+| ارسال [استیکر](media.md#send-sticker) | `await bot.send_sticker(chat_id, sticker)` |
 | ارسال دوبارهٔ فایل موجود در بله | `await bot.send_photo(chat_id, file_id)` یا متد ارسال همان نوع |
 | انتخاب نسخهٔ بزرگ‌تر عکس | `message.best_photo` |
 | ویرایش کپشن رسانهٔ ارسال‌شده | `await message.edit_caption("منقضی شد", reply_markup=None)` |

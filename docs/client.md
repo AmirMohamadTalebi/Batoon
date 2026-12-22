@@ -453,6 +453,8 @@ sent = await bot.send_location(chat_id, 35.70, 51.40, horizontal_accuracy=30)
 
 [قرارداد رسمی sendContact](https://docs.bale.ai/#sendcontact) · [قرارداد رسمی sendLocation](https://docs.bale.ai/#sendlocation)
 
+<a id="raw-api-call"></a>
+
 ## متدهای دیگر بله
 
 برای ارسال عکس، ویدیو و سند از `send_photo`، `send_video` و `send_document` استفاده کنید. هر سه متد `Message` برمی‌گردانند. [مثال آپلود و ارسال مجدد](media.md)
