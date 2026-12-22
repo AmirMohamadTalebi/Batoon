@@ -131,6 +131,25 @@ class FilterSpec:
         object.__setattr__(self, "_json", json.dumps(valid, ensure_ascii=False, separators=(",", ":")))
 
     @classmethod
+    def text_exact(cls, value: str, *, ignore_case: bool = False) -> Self:
+        """Describe an exact text match."""
+        return cls({"schema_version": 1, "filter": {
+            "op": "text_exact", "value": value, "ignore_case": ignore_case,
+        }})
+
+    @classmethod
+    def text_contains(cls, value: str, *, ignore_case: bool = False) -> Self:
+        """Describe a substring match."""
+        return cls({"schema_version": 1, "filter": {
+            "op": "text_contains", "value": value, "ignore_case": ignore_case,
+        }})
+
+    @classmethod
+    def chat_type(cls, value: str) -> Self:
+        """Describe a chat type match (private, group or channel)."""
+        return cls({"schema_version": 1, "filter": {"op": "chat_type", "value": value}})
+
+    @classmethod
     def from_dict(cls, document: dict[str, Any]) -> Self:
         return cls(document)
 

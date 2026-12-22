@@ -90,6 +90,20 @@ class WorkflowSpec:
         }
 
     @classmethod
+    def from_rules(cls, *rules: tuple[FilterSpec, ActionSpec]) -> Self:
+        """Build an ordered preview from one to sixteen (filter, action) pairs."""
+        if not 1 <= len(rules) <= _MAX_RULES:
+            raise ValueError("Workflow requires 1 to 16 ordered rules.")
+        for pair in rules:
+            if (type(pair) is not tuple or len(pair) != 2
+                    or type(pair[0]) is not FilterSpec or type(pair[1]) is not ActionSpec):
+                raise ValueError("Each workflow rule must be a (FilterSpec, ActionSpec) tuple.")
+        return cls({"schema_version": 1, "rules": [
+            {"filter": condition.to_dict(), "action": action.to_dict()}
+            for condition, action in rules
+        ]})
+
+    @classmethod
     def from_dict(cls, document: dict[str, Any]) -> Self:
         return cls(document)
 
