@@ -191,7 +191,8 @@ if event.callback_query is not None:
 | `Router.on_message(filter)` | دکوراتور پیام با [شرط متن یا رسانه](filters.md) |
 | `Router.on_edited_message` یا `Router.on_edited_message(filter)` | دکوراتور عمومی یا شرطی [پیام ویرایش‌شده](routing.md#edited-messages) |
 | `Router.callback(data)` | دکوراتور هندلر CallbackQuery برای تطبیق دقیق داده |
-| `Router.on_callback` | دکوراتور عمومی برای callbackهایی که مسیر اختصاصی ندارند |
+| `Router.callback_group(namespace)` | دکوراتور [گروه callback](callbacks.md#callback-groups) با ورودی `(callback, value: str)`؛ بعد از کلید دقیق و قبل از هندلر عمومی |
+| `Router.on_callback` | دکوراتور عمومی برای callbackهایی که با کلید دقیق یا گروه تطبیق ندارند |
 | `await router.dispatch(bot, update, username=None)` | قبول دیکشنری خام یا Update |
 | `run_polling(bot, router, *, offset_store=None, timeout=20, on_error=None)` | اجرای مستقل |
 | `await start_polling(bot, router, *, offset_store=None, timeout=20, on_error=None)` | اجرا در حلقهٔ رویداد موجود |

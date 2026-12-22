@@ -1,10 +1,187 @@
 """Read-only, privacy-preserving route summaries for local tooling."""
 import json
+from pathlib import Path
+import re
 import unittest
 from dataclasses import FrozenInstanceError
 from unittest.mock import AsyncMock
 
+import httpx
+
 import batoon as bt
+from test_offline_network import block_external_network
+
+
+def callback_update(data, *, update_id=1):
+    return {"update_id": update_id, "callback_query": {"id": "synthetic", "data": data}}
+
+
+class CallbackGroupTests(unittest.IsolatedAsyncioTestCase):
+    async def test_documented_product_menu_uses_guarded_callback_routes(self):
+        guide = Path(__file__).resolve().parents[1] / "docs" / "callbacks.md"
+        blocks = re.findall(r"^```python[ \t]*\n(.*?)^```[ \t]*$", guide.read_text(encoding="utf-8"),
+                            re.M | re.S)
+        source, = (block for block in blocks if '@router.callback_group("item")' in block)
+        namespace = {"__name__": "__main__"}
+        requests = []
+
+        def answer(request: httpx.Request) -> httpx.Response:
+            self.assertTrue(request.url.path.endswith("/answerCallbackQuery"))
+            requests.append(json.loads(request.content))
+            return httpx.Response(200, json={"ok": True, "result": True})
+
+        with block_external_network():
+            exec(compile(source, str(guide), "exec"), namespace)
+            async with httpx.AsyncClient(transport=httpx.MockTransport(answer), trust_env=False) as http:
+                app = bt.App(bt.Bot("SYNTHETIC_DOCS_ONLY", http_client=http))
+                app.include_router(namespace["router"])
+
+                @app.callback("item:18")
+                async def exact(callback):
+                    await callback.answer("exact")
+
+                @app.on_callback
+                async def fallback(callback):
+                    await callback.answer("fallback")
+
+                for index, (data, sender) in enumerate(
+                    (("item:17", 42), ("item:17", 99), ("item:17:extra", 42),
+                     ("item:18", 42), ("item:", 42)), 1,
+                ):
+                    update = callback_update(data, update_id=index)
+                    update["callback_query"].update(id=str(index), **{"from": {"id": sender}})
+                    await app.dispatch(update)
+
+        denied = {"text": "این گزینه برای شما در دسترس نیست.", "show_alert": True}
+        self.assertEqual(requests, [
+            {"callback_query_id": "1", "text": "انتخاب: دفتر"},
+            {"callback_query_id": "2", **denied},
+            {"callback_query_id": "3", **denied},
+            {"callback_query_id": "4", "text": "exact"},
+            {"callback_query_id": "5", "text": "fallback"},
+        ])
+
+    async def test_app_routes_exact_then_group_then_fallback_without_implicit_io(self):
+        bot = AsyncMock(spec=bt.Bot)
+        app = bt.App(bot)
+        seen = []
+
+        @app.callback_group("item")
+        async def item(callback, value):
+            seen.append(("group", callback.data, value))
+
+        @app.callback("item:17:override")
+        async def exact(callback):
+            seen.append(("exact", callback.data))
+
+        @app.on_callback
+        async def fallback(callback):
+            seen.append(("fallback", callback.data))
+
+        inputs = ("item:17", "item:fa:۱۲", "item:17:override", "item:", "item",
+                  "itemized:1", "Item:17", None, ":no-group", "item::", "item: ")
+        for i, data in enumerate(inputs):
+            await app.dispatch(callback_update(data, update_id=i))
+        self.assertEqual(seen, [
+            ("group", "item:17", "17"), ("group", "item:fa:۱۲", "fa:۱۲"),
+            ("exact", "item:17:override"), ("fallback", "item:"), ("fallback", "item"),
+            ("fallback", "itemized:1"), ("fallback", "Item:17"), ("fallback", None),
+            ("fallback", ":no-group"), ("group", "item::", ":"),
+            ("group", "item: ", " "),
+        ])
+        self.assertFalse(bot.mock_calls)
+
+    async def test_direct_replacement_and_composed_snapshot_keep_distinct_case(self):
+        bot = AsyncMock(spec=bt.Bot)
+        root, child = bt.Router(), bt.Router()
+        previous, replacement, post_merge, upper, exact = (AsyncMock() for _ in range(5))
+        self.assertIs(child.callback_group("item")(previous), previous)
+        child.callback_group("item")(replacement)
+        root.callback_group("Item")(upper)
+        child.callback("Item:exact")(exact)
+        root.include_router(child)
+        child.callback_group("item")(post_merge)
+        for data in ("item:17", "Item:17", "ITEM:17", "Item:exact"):
+            await root.dispatch(bot, callback_update(data))
+        await child.dispatch(bot, callback_update("item:19"))
+        previous.assert_not_called()
+        self.assertEqual(replacement.await_args.args[1], "17")
+        self.assertEqual(upper.await_args.args[1], "17")
+        self.assertEqual(post_merge.await_args.args[1], "19")
+        self.assertEqual(exact.await_args.args[0].data, "Item:exact")
+        exact.assert_awaited_once()
+        for handler in (replacement, upper, post_merge):
+            handler.assert_awaited_once()
+        self.assertEqual(root.describe_routes().callbacks.group_count, 2)
+        self.assertFalse(bot.mock_calls)
+
+    async def test_duplicate_group_failure_does_not_copy_other_routes_or_expose_names(self):
+        bot = AsyncMock(spec=bt.Bot)
+        root, child = bt.Router(), bt.Router()
+        group_secret = "synthetic-hidden-namespace"
+        existing, incoming = AsyncMock(), AsyncMock()
+        root.callback_group(group_secret)(existing)
+        child.callback_group(group_secret)(incoming)
+        child.callback_group("extra")(incoming)
+        child.callback("extra:exact")(incoming)
+        child.command("extra")(incoming)
+        child.on_callback(incoming)
+        snapshot = root.describe_routes(include_callback_data=True)
+        with self.assertRaisesRegex(ValueError, "Duplicate callback group") as raised:
+            root.include_router(child)
+        self.assertNotIn(group_secret, str(raised.exception))
+        self.assertEqual(root.describe_routes(include_callback_data=True), snapshot)
+        for data in (group_secret + ":1", "extra:exact", "extra:otherwise"):
+            await root.dispatch(bot, callback_update(data))
+        existing.assert_awaited_once()
+        incoming.assert_not_called()
+
+    async def test_group_registration_validates_namespace_and_bad_updates_do_not_dispatch(self):
+        class StringSubclass(str):
+            pass
+
+        bot = AsyncMock(spec=bt.Bot)
+        app = bt.App(bot)
+        for bad in (True, None, StringSubclass("item")):
+            with self.subTest(namespace=bad), self.assertRaisesRegex(TypeError, "namespace"):
+                app.callback_group(bad)
+        for bad in ("", "  \n", "item:part"):
+            with self.subTest(namespace=bad), self.assertRaisesRegex(ValueError, "namespace"):
+                app.callback_group(bad)
+        self.assertEqual(app.describe_routes().callbacks.group_count, 0)
+        group, fallback = AsyncMock(), AsyncMock()
+        app.callback_group(" item ")(group)
+        app.on_callback(fallback)
+        await app.dispatch(callback_update(" item :literal"))
+        self.assertEqual(group.await_args.args[1], "literal")
+        with self.assertRaisesRegex(ValueError, "invalid callback query"):
+            await app.dispatch(callback_update(["not", "text"]))
+        group.assert_awaited_once()
+        fallback.assert_not_called()
+
+    def test_manifest_counts_only_groups_and_exports_no_group_names_even_by_opt_in(self):
+        app = bt.App(AsyncMock(spec=bt.Bot))
+        before = app.describe_routes(include_callback_data=True)
+        handler = AsyncMock()
+        names = ("synthetic-namespace-one", "synthetic-namespace-two")
+        for namespace in (*names, *names):
+            app.callback_group(namespace)(handler)
+        app.callback("exact-visible-only-by-opt-in")(handler)
+        app.on_callback(handler)
+        self.assertEqual(before.to_dict()["callbacks"], {"count": 0, "has_fallback": False, "data": []})
+        default = app.describe_routes()
+        opted = app.describe_routes(include_callback_data=True)
+        self.assertEqual(default.callbacks, bt.CallbackLane(1, True, group_count=2))
+        self.assertEqual(default.to_dict()["callbacks"], {"count": 1, "has_fallback": True, "group_count": 2})
+        self.assertEqual(opted.callbacks.data, ("exact-visible-only-by-opt-in",))
+        self.assertEqual(opted.to_dict()["callbacks"], {
+            "count": 1, "has_fallback": True, "group_count": 2,
+            "data": ["exact-visible-only-by-opt-in"],
+        })
+        for model in (default, opted):
+            for name in names:
+                self.assertNotIn(name, repr(model) + json.dumps(model.to_dict()))
+        handler.assert_not_called()
 
 
 class RouteManifestTests(unittest.IsolatedAsyncioTestCase):

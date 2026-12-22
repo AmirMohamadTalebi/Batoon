@@ -47,7 +47,7 @@ async def other_callback(callback):
 
 `/help` و `/support` به همان تابع می‌رسند. برای یک نام، رشته بدهید؛ برای چند نام، tuple یا list. [مثال نام‌های جایگزین و خطای ثبت](routing.md#command-aliases).
 
-مثل Router، فرمان تطبیق‌یافته در اولویت است؛ سپس اولین فیلتر منطبق و در صورت نبود آن هندلر عمومی پیام بررسی می‌شود. برای callback نیز تطبیق دقیق داده بر هندلر عمومی اولویت دارد. [مسیریابی](routing.md)، [فیلترهای پیام](filters.md) و [callback](callbacks.md) جزئیات را توضیح می‌دهند.
+مثل Router، فرمان تطبیق‌یافته در اولویت است؛ سپس اولین فیلتر منطبق و در صورت نبود آن هندلر عمومی پیام بررسی می‌شود. برای callback، ترتیب بررسی این است: کلید دقیق، [گروهِ دکمه](callbacks.md#callback-groups)، سپس هندلر عمومی. مثلاً `@app.callback_group("item")` برای دادهٔ `"item:17"`، خودِ callback و مقدار رشته‌ای `"17"` را به هندلر می‌دهد. [مسیریابی](routing.md)، [فیلترهای پیام](filters.md) و [callback](callbacks.md) جزئیات را توضیح می‌دهند.
 
 ### رسیدگی به پیام ویرایش‌شده
 
@@ -255,6 +255,7 @@ app.run(offset_store=stores.offsets)
 | `app.on_message` یا `app.on_message(filter)` | ثبت هندلر عمومی یا شرطی پیام |
 | `app.on_edited_message` یا `app.on_edited_message(filter)` | ثبت هندلر عمومی یا شرطی برای پیام ویرایش‌شده |
 | `app.callback(data)` | ثبت هندلر callback مشخص |
+| `app.callback_group(namespace)` | ثبت [هندلر گروه](callbacks.md#callback-groups) با ورودی `(callback, value)`؛ بعد از تطبیق دقیق |
 | `app.on_callback` | ثبت هندلر عمومی callback |
 | `app.run(*, offset_store=None, timeout=20, on_error=None)` | اجرای مستقل polling |
 | `await app.start(*, offset_store=None, timeout=20, on_error=None)` | اجرای polling در محیط async |

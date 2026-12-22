@@ -20,10 +20,11 @@ class MessageLane:
 
 @dataclass(frozen=True, slots=True)
 class CallbackLane:
-    """Callback metadata; exact data is present only on opt-in snapshots."""
+    """Exact callback metadata and optional group count; group names are not included."""
     count: int
     has_fallback: bool
     data: tuple[str, ...] | None = field(default=None, repr=False)
+    group_count: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -41,6 +42,8 @@ class RouteManifest:
             "count": self.callbacks.count,
             "has_fallback": self.callbacks.has_fallback,
         }
+        if self.callbacks.group_count > 0:
+            callbacks["group_count"] = self.callbacks.group_count
         if self.callbacks.data is not None:
             callbacks["data"] = list(self.callbacks.data)
         return {

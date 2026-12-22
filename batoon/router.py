@@ -11,6 +11,7 @@ from .route_manifest import CallbackLane, CommandRoute, MessageLane, RouteManife
 
 MessageHandler = Callable[[Message], Awaitable[None]]
 CallbackHandler = Callable[[CallbackQuery], Awaitable[None]]
+CallbackGroupHandler = Callable[[CallbackQuery, str], Awaitable[None]]
 PreCheckoutHandler = Callable[[PreCheckoutQuery], Awaitable[None]]
 PollingErrorHandler = Callable[[int, Exception], Awaitable[None]]
 
@@ -43,6 +44,7 @@ class Router:
         self._pre_checkout: PreCheckoutHandler | None = None
         self._callback: CallbackHandler | None = None
         self._callbacks_by_data: dict[str, CallbackHandler] = {}
+        self._callback_groups: dict[str, CallbackGroupHandler] = {}
         self._router_sources = {object()}
 
     def include_router(self, other: "Router") -> None:
@@ -61,6 +63,9 @@ class Router:
         collisions = self._callbacks_by_data.keys() & other._callbacks_by_data.keys()
         if collisions:
             raise ValueError(f"Duplicate callback data ({len(collisions)} conflicting keys).")
+        collisions = self._callback_groups.keys() & other._callback_groups.keys()
+        if collisions:
+            raise ValueError(f"Duplicate callback group ({len(collisions)} conflicting namespaces).")
         if self._pre_checkout is not None and other._pre_checkout is not None:
             raise ValueError("Duplicate on_pre_checkout_query handler.")
         for name, current, incoming in (
@@ -74,6 +79,7 @@ class Router:
         self._commands.update(other._commands)
         self._command_alias_of.update(other._command_alias_of)
         self._callbacks_by_data.update(other._callbacks_by_data)
+        self._callback_groups.update(other._callback_groups)
         self._filtered_messages.extend(other._filtered_messages)
         self._filtered_edited_messages.extend(other._filtered_edited_messages)
         if other._message is not None:
@@ -105,6 +111,7 @@ class Router:
             callbacks=CallbackLane(
                 len(self._callbacks_by_data), self._callback is not None,
                 tuple(self._callbacks_by_data) if include_callback_data else None,
+                group_count=len(self._callback_groups),
             ),
         )
 
@@ -193,6 +200,21 @@ class Router:
 
         return register
 
+    def callback_group(
+        self, namespace: str,
+    ) -> Callable[[CallbackGroupHandler], CallbackGroupHandler]:
+        """Register a handler for literal namespace:value data, after exact routes."""
+        if type(namespace) is not str:
+            raise TypeError("Callback group namespace must be a string.")
+        if not namespace.strip() or ":" in namespace:
+            raise ValueError("Callback group namespace must be nonblank and cannot contain ':'.")
+
+        def register(handler: CallbackGroupHandler) -> CallbackGroupHandler:
+            self._callback_groups[namespace] = handler
+            return handler
+
+        return register
+
     async def dispatch(
         self, bot: Bot, update: Update | dict[str, Any], *, username: str | None = None,
     ) -> None:
@@ -241,11 +263,21 @@ class Router:
                 await handler(message)
         elif update.callback_query is not None:
             callback = update.callback_query
-            callback_handler = self._callback
-            if callback.data is not None:
-                callback_handler = self._callbacks_by_data.get(callback.data, callback_handler)
-            if callback_handler is not None:
-                await callback_handler(callback)
+            data = callback.data
+            if data is not None:
+                exact_handler = self._callbacks_by_data.get(data)
+                if exact_handler is not None:
+                    await exact_handler(callback)
+                    return
+                if self._callback_groups and isinstance(data, str):
+                    namespace, separator, value = str.partition(data, ":")
+                    if separator and value:
+                        group_handler = self._callback_groups.get(namespace)
+                        if group_handler is not None:
+                            await group_handler(callback, value)
+                            return
+            if self._callback is not None:
+                await self._callback(callback)
         elif update.edited_message is not None:
             edited = update.edited_message
             edited_handler = next(

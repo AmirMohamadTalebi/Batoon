@@ -8,7 +8,8 @@ from .filters import MessageFilter
 from .models import CallbackQuery, Chat, Message, Update, User
 from .route_manifest import RouteManifest
 from .router import (
-    CallbackHandler, MessageHandler, OffsetStore, PollingErrorHandler, PreCheckoutHandler, Router,
+    CallbackGroupHandler, CallbackHandler, MessageHandler, OffsetStore, PollingErrorHandler,
+    PreCheckoutHandler, Router,
     _managed_polling, run_polling,
 )
 from .state import BoundState, MemoryStateStore, StateStore
@@ -110,6 +111,12 @@ class App:
 
     def callback(self, data: str) -> Callable[[CallbackHandler], CallbackHandler]:
         return self.router.callback(data)
+
+    def callback_group(
+        self, namespace: str,
+    ) -> Callable[[CallbackGroupHandler], CallbackGroupHandler]:
+        """Register a handler for literal namespace:value data, after exact routes."""
+        return self.router.callback_group(namespace)
 
     def on_pre_checkout_query(self, handler: PreCheckoutHandler) -> PreCheckoutHandler:
         """Register a pre-checkout handler, without implicitly making a financial decision."""

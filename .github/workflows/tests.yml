@@ -98,6 +98,9 @@ jobs:
           DOC_COVERAGE = {
               "README.md": {"test_docs_examples"},
               "docs/app.md": {"test_docs_examples"},
+              "docs/callbacks.md": {"test_route_manifest"},
+              "docs/routing.md": {"test_route_manifest"},
+              "docs/reference.md": {"test_route_manifest"},
               "docs/quickstart.md": {"test_docs_examples", "test_cli"},
               "docs/testing.md": {"test_docs_examples"},
               "docs/first-project.md": {"test_first_project_docs"},
