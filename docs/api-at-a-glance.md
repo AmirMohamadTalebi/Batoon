@@ -27,6 +27,9 @@
 | ادامهٔ polling از موقعیت ذخیره‌شده | `bt.run_polling(bot, router, offset_store=bt.SQLiteOffsetStore("updates.sqlite3"))` |
 | ثبت خطای آپدیت همراه شناسهٔ آن | `bt.run_polling(bot, router, on_error=log_update_error)` |
 | اجرا در برنامهٔ async | `await bt.start_polling(bot, router)` |
+| ثبت URL وب‌هوک | `await bot.set_webhook("https://example.com/bale")` |
+| بررسی وضعیت وب‌هوک | `(await bot.get_webhook_info()).is_active` |
+| غیرفعال کردن صریح وب‌هوک | `await bot.delete_webhook()` |
 | تحویل آپدیت وب‌هوک به Router | `await router.dispatch(bot, payload)` |
 | گرفتن فرمان | `@router.command("start")` |
 | ثبت و خواندن منوی فرمان‌ها | `await bot.set_my_commands([bt.BotCommand("stats", "تعداد اعضا")])` و `await bot.get_my_commands()` |

@@ -16,6 +16,16 @@ class _MarkupDefault(Enum):
 
 
 @dataclass(frozen=True, slots=True)
+class WebhookInfo:
+    """Status returned by the Bale getWebhookInfo method."""
+    url: str
+
+    @property
+    def is_active(self) -> bool:
+        return bool(self.url)
+
+
+@dataclass(frozen=True, slots=True)
 class ForumTopic:
     message_thread_id: int
     name: str

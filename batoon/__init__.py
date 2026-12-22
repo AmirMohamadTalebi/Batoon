@@ -7,7 +7,7 @@ from .client import (
 from .keyboard import ButtonStyle, InlineButton, InlineKeyboard, InlineRow
 from .models import (
     BotCommand, CallbackQuery, Chat, ChatFullInfo, ChatMember, ChatPhoto, Document, File,
-    ForumTopic, ForumTopicCreated, Message, PhotoSize, Update, User, Video,
+    ForumTopic, ForumTopicCreated, Message, PhotoSize, Update, User, Video, WebhookInfo,
 )
 from .offset_store import SQLiteOffsetStore
 from .router import OffsetStore, Router, run_polling, start_polling
@@ -18,5 +18,5 @@ __all__ = [
     "File", "FileTooLargeError", "FileUnavailableError", "ForumTopic", "ForumTopicCreated", "InlineKeyboard",
     "InlineRow", "Message", "NetworkError", "OffsetStore",
     "PhotoSize", "ResponseError", "Router", "SQLiteOffsetStore", "Update", "User",
-    "Video", "filters", "run_polling", "start_polling",
+    "Video", "WebhookInfo", "filters", "run_polling", "start_polling",
 ]

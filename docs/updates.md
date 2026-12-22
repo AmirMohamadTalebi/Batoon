@@ -92,21 +92,54 @@ bt.run_polling(bot, router, on_error=log_update_error)
 
 ## Webhook
 
-در سرور وب، بدنهٔ JSON درخواست را به Router بدهید. این تابع نمونه را در مسیر POST سرور خود فراخوانی کنید.
+وب‌هوک یعنی بله هر آپدیت را با درخواست HTTPS از نوع POST به مسیر برنامهٔ شما می‌فرستد. برخلاف polling، لازم نیست برنامه هر بار برای گرفتن آپدیت از بله پرس‌وجو کند. [تعریف وب‌هوک در مستندات بله](https://docs.bale.ai/#setwebhook).
+
+### راه‌اندازی
+
+۱. ابتدا در سرویس وب خود یک مسیر HTTPS بسازید که POST می‌پذیرد. Batoon خودش سرور وب، TLS یا احراز هویت این مسیر را راه‌اندازی نمی‌کند. اعتبار درخواست ورودی را در برنامهٔ میزبان بررسی کنید و سپس بدنهٔ JSON آن را به App یا Router بدهید:
 
 ```python
+# app نمونهٔ bt.App است. این تابع را پس از بررسی درخواست ورودی اجرا کنید.
 async def handle_webhook(payload: dict):
-    await router.dispatch(bot, payload, username="MyBot")
+    await app.dispatch(payload, username="MyBot")
 ```
 
-ثبت، بررسی و حذف webhook از طریق کلاینت در دسترس است.
+بدون App هم می‌توانید `await router.dispatch(bot, payload, username="MyBot")` را به کار ببرید. تصمیم دربارهٔ کد پاسخ HTTP، مدیریت خطا و رسیدگی به تحویل تکراری بر عهدهٔ برنامهٔ میزبان است. برای تشخیص تکرار، شناسهٔ `update_id` را ذخیره کنید.
+
+۲. پس از آماده‌شدن مسیر، اگر polling بازوی شما فعال است آن را متوقف کنید. سپس یک بار، نه به ازای هر پیام، نشانی وب‌هوک را ثبت و نتیجه را بررسی کنید:
 
 ```python
-await bot.call("setWebhook", url="https://example.com/bale")
-info = await bot.call("getWebhookInfo")
-print(info["url"])
-# برای تغییر صریح از webhook به polling
-await bot.call("deleteWebhook")
+import asyncio
+
+import batoon as bt
+
+
+async def main():
+    async with bt.Bot.from_env() as bot:
+        # نشانی نمونه را با نشانی واقعی مسیر برنامهٔ خودتان جایگزین کنید.
+        if not await bot.set_webhook("https://example.com/bale"):
+            raise RuntimeError("Webhook registration was not confirmed.")
+        info = await bot.get_webhook_info()
+        print("وب‌هوک فعال است:", info.is_active)
+
+
+asyncio.run(main())
 ```
 
-ساخت مسیر HTTP، مدیریت دسترسی و کد پاسخ بر عهدهٔ برنامهٔ میزبان است. برای تشخیص تحویل تکراری، می‌توانید از `update_id` استفاده کنید. اگر webhook فعال باشد، Batoon هنگام شروع polling خطا می‌دهد.
+۳. اگر لازم است تنها وضعیت را ببینید، `await bot.get_webhook_info()` را به کار ببرید و `info.is_active` را بررسی کنید. مقدار `info.url` برای وب‌هوک غیرفعال رشتهٔ خالی است. این متد وضعیت را تغییر نمی‌دهد. اگر نشانی شامل یک مسیر یا پارامتر محرمانه است، کل URL را در لاگ چاپ نکنید.
+
+### غیرفعال‌سازی و بازگشت به polling
+
+اگر واقعاً می‌خواهید از وب‌هوک به polling برگردید، نخست `await bot.delete_webhook()` را اجرا کنید. در صورت موفقیت، با `get_webhook_info()` بررسی کنید که `is_active` برابر `False` باشد و بعد polling را آغاز کنید. این فراخوانی خودش polling را آغاز نمی‌کند. `set_webhook("")` نیز طبق قرارداد بله وب‌هوک را غیرفعال می‌کند؛ برای خوانایی، متد `delete_webhook()` را ترجیح دهید.
+
+### متدها و خطاها
+
+| متد | ورودی و نتیجه |
+| --- | --- |
+| `await bot.set_webhook(url: str) -> bool` | نشانی HTTPS با درگاه پیش‌فرض ۴۴۳ یا درگاه صریح ۴۴۳ یا ۸۸. مقدار `True` یعنی API ثبت را تأیید کرده است. |
+| `await bot.get_webhook_info() -> WebhookInfo` | بدون پارامتر؛ وضعیت با `url: str` و `is_active: bool`. |
+| `await bot.delete_webhook() -> bool` | بدون پارامتر؛ مقدار `True` یعنی API غیرفعال‌سازی را تأیید کرده است. |
+
+نشانی نامعتبر پیش از ارسال درخواست خطای `ValueError` می‌دهد؛ اگر ورودی رشته نباشد، خطا `TypeError` است. شکست ارتباط `NetworkError`، رد درخواست توسط بله `APIError` و پاسخ خلاف قالب مستند `ResponseError` است. وضعیت فعال فقط یعنی API نشانی تنظیم‌شده‌ای دارد؛ در دسترس بودن مسیر و دریافت موفق آپدیت را جداگانه بررسی کنید.
+
+Polling و وب‌هوک برای یک بازو هم‌زمان قابل استفاده نیستند. Batoon همچنان هنگام شروع polling با وب‌هوک فعال خطا می‌دهد و بدون دستور شما آن را حذف نمی‌کند. فراخوانی‌های خام `bot.call(...)` همچنان در دسترس‌اند.

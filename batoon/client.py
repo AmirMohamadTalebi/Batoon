@@ -5,12 +5,12 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 from types import TracebackType
 from typing import Any, BinaryIO, Literal, Self
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 import httpx
 
 from .keyboard import InlineKeyboard
-from .models import BotCommand, ChatFullInfo, ChatMember, File, ForumTopic, Message
+from .models import BotCommand, ChatFullInfo, ChatMember, File, ForumTopic, Message, WebhookInfo
 
 API_BASE_URL = "https://tapi.bale.ai"
 ChatAction = Literal[
@@ -163,6 +163,43 @@ class Bot:
 
     async def get_me(self) -> dict[str, Any]:
         return await self.call("getMe")
+
+    async def set_webhook(self, url: str) -> bool:
+        """Set the webhook URL; an empty string unsets it."""
+        if not isinstance(url, str):
+            raise TypeError("Webhook URL must be a string.")
+        if url:
+            try:
+                parsed = urlsplit(url)
+                valid = (
+                    parsed.scheme == "https"
+                    and bool(parsed.hostname)
+                    and parsed.port in (None, 443, 88)
+                    and not any(char.isspace() for char in url)
+                )
+            except ValueError:
+                valid = False
+            if not valid:
+                raise ValueError("Webhook URL must use HTTPS on port 443 or 88.")
+        result = await self.call("setWebhook", url=url)
+        if not isinstance(result, bool):
+            raise ResponseError("setWebhook did not return a boolean result.")
+        return result
+
+    async def get_webhook_info(self) -> WebhookInfo:
+        """Return the webhook status without changing delivery mode."""
+        result = await self.call("getWebhookInfo")
+        url = result.get("url") if isinstance(result, dict) else None
+        if not isinstance(url, str):
+            raise ResponseError("getWebhookInfo did not return a webhook URL string.")
+        return WebhookInfo(url=url)
+
+    async def delete_webhook(self) -> bool:
+        """Remove the webhook explicitly; do not start polling."""
+        result = await self.call("deleteWebhook")
+        if not isinstance(result, bool):
+            raise ResponseError("deleteWebhook did not return a boolean result.")
+        return result
 
     async def set_my_settings(
         self, *,

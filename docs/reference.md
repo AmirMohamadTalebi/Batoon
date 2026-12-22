@@ -16,6 +16,16 @@
 
 [مثال‌ها و پارامترهای ساخت کلاینت](client.md).
 
+## مدیریت وب‌هوک
+
+| امضا | خروجی و رفتار |
+| --- | --- |
+| `await bot.set_webhook(url: str) -> bool` | ثبت نشانی HTTPS (درگاه ۴۴۳ یا ۸۸)؛ رشتهٔ خالی وب‌هوک را غیرفعال می‌کند. |
+| `await bot.get_webhook_info() -> WebhookInfo` | وضعیت بدون هیچ تغییر؛ `url: str` و ویژگی فقط‌خواندنی `is_active: bool`. |
+| `await bot.delete_webhook() -> bool` | غیرفعال‌سازی صریح وب‌هوک، بدون اجرای خودکار polling. |
+
+[راهنمای وب‌هوک و روش جابه‌جایی بین حالت‌ها](updates.md#webhook).
+
 ## نام، معرفی و عکس پروفایل بازو
 
 `await bot.set_my_name(name)` مقدار `bool` و `await bot.get_my_name()` نام نمایشی بازو را به‌صورت `str` برمی‌گرداند. [مثال تنظیم نام بازو](client.md)
