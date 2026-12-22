@@ -1,0 +1,109 @@
+"""Ordered local previews of a bounded list of declarative v1 message rules."""
+import json
+from dataclasses import dataclass, field
+from typing import Any, Self, cast
+
+from .action_spec import ActionSpec
+from .filter_spec import FilterSpec
+from .models import Message
+
+
+_MAX_RULES = 16
+_MAX_JSON_BYTES = 512 * 1024
+
+
+def _fields(raw: object, a: str, b: str) -> dict[str, Any]:
+    if (type(raw) is not dict or len(raw) != 2 or any(type(k) is not str for k in raw)
+            or raw.keys() != {a, b}):
+        raise ValueError("Missing or unsupported workflow fields.")
+    return raw
+
+
+def _json_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    obj = {}
+    for k, v in pairs:
+        if k in obj:
+            raise ValueError("Duplicate workflow document field.")
+        obj[k] = v
+    return obj
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class _ChatFixture:
+    type: str
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class _MessageFixture:
+    text: str | None
+    chat: _ChatFixture
+
+    @classmethod
+    def parse(cls, raw: object) -> Self:
+        obj = _fields(raw, "text", "chat_type")
+        chat_type, text = obj["chat_type"], obj["text"]
+        if type(chat_type) is not str or chat_type not in ("private", "group", "channel"):
+            raise ValueError("Unsupported synthetic chat type.")
+        if text is not None and (type(text) is not str or len(text) > 4096
+                                 or any(0xD800 <= ord(c) <= 0xDFFF for c in text)):
+            raise ValueError("Invalid synthetic message text.")
+        return cls(text, _ChatFixture(chat_type))
+
+
+@dataclass(frozen=True, slots=True, init=False)
+class WorkflowSpec:
+    """Immutable dual-spec rules. Preview is symbolic; this object has no run method."""
+    _rules: tuple[tuple[FilterSpec, ActionSpec], ...] = field(repr=False)
+
+    def __init__(self, document: object):
+        root = _fields(document, "schema_version", "rules")
+        if type(root["schema_version"]) is not int or root["schema_version"] != 1:
+            raise ValueError("Unsupported workflow schema version.")
+        rows = root["rules"]
+        if type(rows) is not list or not 1 <= len(rows) <= _MAX_RULES:
+            raise ValueError("Workflow requires 1 to 16 ordered rules.")
+        parsed = []
+        for raw in rows:
+            row = _fields(raw, "filter", "action")
+            condition = FilterSpec.from_dict(row["filter"])
+            action = ActionSpec.from_dict(row["action"])
+            parsed.append((condition, action))
+        object.__setattr__(self, "_rules", tuple(parsed))
+        if len(self.to_json().encode("utf-8")) > _MAX_JSON_BYTES:
+            raise ValueError("Workflow exceeds the 512 KiB size limit.")
+
+    @classmethod
+    def from_dict(cls, document: dict[str, Any]) -> Self:
+        return cls(document)
+
+    @classmethod
+    def from_json(cls, text: str) -> Self:
+        if type(text) is not str or len(text) > _MAX_JSON_BYTES:
+            raise ValueError("Expected a workflow JSON string no larger than 512 KiB.")
+        try:
+            if len(text.encode("utf-8")) > _MAX_JSON_BYTES:
+                raise ValueError
+            doc = json.loads(text, object_pairs_hook=_json_object)
+        except (ValueError, RecursionError):
+            pass
+        else:
+            return cls(doc)
+        raise ValueError("Invalid or oversized workflow JSON.")
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"schema_version": 1, "rules": [
+            {"filter": f.to_dict(), "action": a.to_dict()} for f, a in self._rules
+        ]}
+
+    def to_json(self) -> str:
+        return json.dumps(self.to_dict(), ensure_ascii=False, separators=(",", ":"))
+
+    def preview(self, fixture: dict[str, Any]) -> dict[str, Any]:
+        """First matching rule (1-based), or no action; never invoke an application handler."""
+        sample = _MessageFixture.parse(fixture)
+        for position, (condition, action) in enumerate(self._rules, 1):
+            # FilterSpec v1 compiles only text/chat.type predicates. Supply these two
+            # attributes, deliberately NOT a real Message with a Bot, IDs or methods.
+            if condition.compile().matches(cast(Message, sample)):
+                return {"matched_rule": position, "action": action.preview()}
+        return {"matched_rule": None, "action": None}

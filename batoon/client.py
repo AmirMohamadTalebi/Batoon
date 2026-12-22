@@ -211,7 +211,8 @@ class Bot:
             error_code = payload.get("error_code")
             description = payload.get("description")
             # These methods can echo private links or financial identifiers in free-form errors.
-            if method.lower() in {"createchatinvitelink", "revokechatinvitelink", "exportchatinvitelink",
+            if method.lower() in {"setwebhook", "getwebhookinfo", "deletewebhook",
+                                  "createchatinvitelink", "revokechatinvitelink", "exportchatinvitelink",
                                   "inquiretransaction", "sendinvoice", "createinvoicelink", "answerprecheckoutquery"}:
                 description = None
             parameters = payload.get("parameters")

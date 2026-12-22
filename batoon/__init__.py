@@ -2,6 +2,7 @@ from . import filters
 from .album import AlbumPhoto, AlbumVideo
 from .action_spec import ActionSpec
 from .filter_spec import FilterSpec
+from .workflow_spec import WorkflowSpec
 from .app import App
 from .client import (
     APIError, BatoonError, Bot, ChatAction, FileTooLargeError, FileUnavailableError,
@@ -32,7 +33,7 @@ from .webhook_receipts import SQLiteWebhookReceiptStore, WebhookClaim, WebhookRe
 __all__ = [
     "ProjectStores",
     "SQLiteWebhookReceiptStore", "WebhookClaim", "WebhookReceiptHandle", "WebhookReceiptStatus",
-    "ActionSpec", "FilterSpec", "CallbackLane", "CommandRoute", "MessageLane", "RouteManifest",
+    "WorkflowSpec", "ActionSpec", "FilterSpec", "CallbackLane", "CommandRoute", "MessageLane", "RouteManifest",
     "LabeledPrice",
     "AlbumPhoto", "AlbumVideo",
     "APIError", "App", "BatoonError", "Bot", "BotCommand", "ButtonStyle", "CallbackQuery", "Chat", "ChatAction",

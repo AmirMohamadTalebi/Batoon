@@ -38,6 +38,7 @@ nav:
       - فیلترهای پیام: filters.md
       - تعریف فیلتر با JSON: filter-spec.md
       - پیش‌نمایش پاسخ متنی: action-spec.md
+      - پیش‌نمایش چند قانون: workflow-spec.md
       - ارسال عکس، ویدیو و فایل: media.md
   - دکمه‌ها و تعامل:
       - انواع دکمه و ساخت کیبورد: keyboard.md

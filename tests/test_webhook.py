@@ -124,3 +124,42 @@ class WebhookTests(unittest.IsolatedAsyncioTestCase):
                     await bot.get_webhook_info()
                 with self.assertRaises(bt.NetworkError):
                     await bot.delete_webhook()
+
+    async def test_webhook_status_hides_url_in_repr_but_preserves_value_and_raw_result(self):
+        url = "https://example.invalid/hooks/private-marker?test=query-marker"
+        for value in (url, ""):
+            def respond(request):
+                return httpx.Response(200, json={"ok": True, "result": {"url": value}})
+            async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+                bot = bt.Bot("SYNTHETIC", http_client=http)
+                info = await bot.get_webhook_info()
+                self.assertEqual(info.url, value)
+                self.assertEqual(info.is_active, bool(value))
+                self.assertEqual(info, bt.WebhookInfo(value))
+                for visible in (str(info), repr(info), repr([info])):
+                    self.assertNotIn("private-marker", visible)
+                    self.assertNotIn("query-marker", visible)
+                self.assertEqual(await bot.call("getWebhookInfo"), {"url": value})
+
+    async def test_webhook_api_error_suppresses_description_for_wrappers_and_mixed_case_raw_calls(self):
+        marker = "synthetic-private-endpoint"
+        endpoint = "https://example.invalid/" + marker
+        calls = []
+        def respond(request):
+            calls.append(request.url.path.rsplit("/", 1)[-1])
+            return httpx.Response(429, json={"ok": False, "error_code": 400,
+                "description": "could not use " + endpoint, "parameters": {"retry_after": 6}})
+        async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+            bot = bt.Bot("SYNTHETIC", http_client=http)
+            for action in (lambda: bot.set_webhook(endpoint), bot.get_webhook_info, bot.delete_webhook,
+                           lambda: bot.call("sEtWebHook", url=endpoint),
+                           lambda: bot.call("GETwebHOOKinfo"), lambda: bot.call("deleteWEBHOOK")):
+                with self.assertRaises(bt.APIError) as caught:
+                    await action()
+                error = caught.exception
+                self.assertEqual((error.status_code, error.error_code, error.retry_after), (429, 400, 6))
+                for visible in (error.description, str(error), repr(error)):
+                    self.assertNotIn(marker, visible)
+                    self.assertNotIn("could not use", visible)
+        self.assertEqual(calls, ["setWebhook", "getWebhookInfo", "deleteWebhook",
+                                 "sEtWebHook", "GETwebHOOKinfo", "deleteWEBHOOK"])

@@ -18,7 +18,7 @@ class _MarkupDefault(Enum):
 @dataclass(frozen=True, slots=True)
 class WebhookInfo:
     """Status returned by the Bale getWebhookInfo method."""
-    url: str
+    url: str = field(repr=False)
 
     @property
     def is_active(self) -> bool:
