@@ -1,14 +1,18 @@
 """Offline tests of the complete-file contract; no real token or network."""
 import asyncio
+from contextlib import chdir
 import gzip
 import json
+import re
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import httpx
 
 import batoon as bt
+from test_offline_network import block_external_network
 
 
 class CompleteDownloadTests(unittest.IsolatedAsyncioTestCase):
@@ -22,6 +26,49 @@ class CompleteDownloadTests(unittest.IsolatedAsyncioTestCase):
             return response
 
         return httpx.AsyncClient(transport=httpx.MockTransport(transport))
+
+    async def test_documented_download_handler_asks_to_resend_and_processes_next_file(self):
+        guide = Path(__file__).resolve().parents[1] / "docs" / "media.md"
+        section = guide.read_text(encoding="utf-8").split("## دانلود مستقیم از پیام", 1)[1]
+        source = re.search(r"^```python[ \t]*\n(.*?)^```[ \t]*$", section, re.M | re.S)
+        self.assertIsNotNone(source, "The direct-download section needs a runnable example.")
+        replies = []
+
+        def transport(request):
+            if request.method == "GET":
+                if request.url.path.endswith("/missing.bin"):
+                    return httpx.Response(404)
+                self.assertTrue(request.url.path.endswith("/good.bin"))
+                return httpx.Response(200, content=b"synthetic")
+            data = json.loads(request.content)
+            if request.url.path.endswith("/getFile"):
+                result = {"file_path": f"files/{data['file_id']}.bin"}
+            else:
+                self.assertTrue(request.url.path.endswith("/sendMessage"))
+                replies.append(data["text"])
+                result = {"message_id": 10, "chat": {"id": 42}, "text": data["text"]}
+            return httpx.Response(200, json={"ok": True, "result": result})
+
+        with tempfile.TemporaryDirectory() as root, chdir(root), block_external_network():
+            async with httpx.AsyncClient(transport=httpx.MockTransport(transport), trust_env=False) as http:
+                bot = bt.Bot("SYNTHETIC_ONLY", http_client=http)
+                namespace = {"__name__": "__main__"}
+                with patch.object(bt, "run_polling") as poll, patch.object(bt, "Bot", return_value=bot), \
+                     patch.dict("os.environ", {"BALE_BOT_TOKEN": "SYNTHETIC_ONLY"}, clear=True):
+                    exec(compile(source[1], str(guide), "exec"), namespace)
+                router = namespace["router"]
+                poll.assert_called_once_with(bot, router)
+
+                for uid, file_id in ((1, "missing"), (2, "good")):
+                    await router.dispatch(bot, {"update_id": uid, "message": {
+                        "message_id": uid, "chat": {"id": 42, "type": "private"},
+                        "document": {"file_id": file_id, "file_unique_id": "synthetic"},
+                    }})
+                self.assertEqual(replies, [
+                    "فایل در دسترس نیست. لطفاً دوباره بفرستید.", "ذخیره شد: 42_2.bin",
+                ])
+                self.assertEqual(list(Path("downloads").iterdir()), [Path("downloads/42_2.bin")])
+                self.assertEqual(Path("downloads/42_2.bin").read_bytes(), b"synthetic")
 
     async def test_incomplete_success_status_never_publishes_file(self):
         # 206 carries part of a real representation, not the whole file.

@@ -25,6 +25,35 @@ def _check_web_app_url(value: str) -> None:
         raise ValueError("A mini app requires a valid HTTPS URL.")
 
 
+def _check_callback_data(data: str) -> None:
+    if not isinstance(data, str):
+        raise TypeError("Inline callback data must be a string.")
+    if not 1 <= str.__len__(data) <= 64:
+        raise ValueError("Inline callback data must contain 1 to 64 UTF-8 bytes.")
+    try:
+        byte_size = len(str.encode(data, "utf-8"))
+    except UnicodeEncodeError:
+        byte_size = None
+    if byte_size is None:
+        raise ValueError("Inline callback data must contain valid UTF-8 text.")
+    if byte_size > 64:
+        raise ValueError("Inline callback data must contain 1 to 64 UTF-8 bytes.")
+
+
+def _check_copy_text(value: str) -> None:
+    if not isinstance(value, str):
+        raise TypeError("Copy text must be a string.")
+    if not 1 <= str.__len__(value) <= 256:
+        raise ValueError("Copy text must contain between 1 and 256 characters.")
+    try:
+        str.encode(value, "utf-8")
+    except UnicodeEncodeError:
+        pass
+    else:
+        return
+    raise ValueError("Copy text must contain valid Unicode.")
+
+
 @dataclass(frozen=True, slots=True)
 class InlineButton:
     text: str
@@ -41,13 +70,17 @@ class InlineButton:
             raise ValueError("An inline button needs exactly one action.")
         if self.style is not None and self.style not in ("primary", "success", "danger"):
             raise ValueError("Button style must be primary, success, or danger.")
-        if self.copy_value is not None and not 1 <= len(self.copy_value) <= 256:
-            raise ValueError("Copy text must contain between 1 and 256 characters.")
+        if self.callback_data is not None:
+            _check_callback_data(self.callback_data)
+        if self.copy_value is not None:
+            _check_copy_text(self.copy_value)
         if self.web_app_url is not None:
             _check_web_app_url(self.web_app_url)
 
     @classmethod
     def callback(cls, text: str, data: str, *, style: ButtonStyle | None = None) -> Self:
+        if data is None:
+            raise TypeError("Inline callback data must be a string.")
         return cls(text, callback_data=data, style=style)
 
     @classmethod
@@ -56,6 +89,8 @@ class InlineButton:
 
     @classmethod
     def copy_text(cls, text: str, value: str, *, style: ButtonStyle | None = None) -> Self:
+        if value is None:
+            raise TypeError("Copy text must be a string.")
         return cls(text, copy_value=value, style=style)
 
     @classmethod

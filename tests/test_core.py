@@ -326,6 +326,55 @@ class KeyboardTests(unittest.TestCase):
         self.assertEqual(len(keyboard.to_dict()["inline_keyboard"]), 2)
         self.assertEqual(len(bt.InlineRow(*((button,) * 4)).to_list()), 4)
 
+    def test_inline_callback_data_validates_utf8_bytes_without_altering_text(self):
+        def direct(label, data):
+            return bt.InlineButton(label, callback_data=data)
+
+        for make in (bt.InlineButton.callback, direct):
+            for data in ("x", "x" * 64, "ش" * 32, "🦊" * 16, "item:fa:۱۲", " "):
+                with self.subTest(data=data):
+                    self.assertEqual(make("راهنما", data).to_dict(), {"text": "راهنما", "callback_data": data})
+            for data in ("", "x" * 65, "ش" * 33, "🦊" * 16 + "x"):
+                with self.subTest(data=data), self.assertRaisesRegex(ValueError, "1 to 64 UTF-8 bytes"):
+                    make("راهنما", data)
+            for data in (True, 42, b"item:42"):
+                with self.subTest(data=data), self.assertRaisesRegex(TypeError, "must be a string"):
+                    make("راهنما", data)
+            with self.assertRaisesRegex(ValueError, "valid UTF-8 text") as caught:
+                make("راهنما", "synthetic-private\ud800")
+            self.assertNotIn("synthetic-private", str(caught.exception))
+            self.assertIsNone(caught.exception.__context__)
+
+        with self.assertRaisesRegex(TypeError, "must be a string"):
+            bt.InlineButton.callback("راهنما", None)
+        direct_link = bt.InlineButton("پیوند", url="https://example.invalid", callback_data=None)
+        self.assertEqual(direct_link.to_dict(), {"text": "پیوند", "url": "https://example.invalid"})
+
+    def test_inline_copy_text_validates_strings_and_counts_characters_not_bytes(self):
+        def direct(label, value):
+            return bt.InlineButton(label, copy_value=value)
+
+        for make in (bt.InlineButton.copy_text, direct):
+            for value in ("x", "a" * 256, "ش" * 256, "🦊" * 256, " e\u0301 فارسی "):
+                with self.subTest(value=value):
+                    self.assertEqual(make("کپی", value).to_dict(),
+                                     {"text": "کپی", "copy_text": {"text": value}})
+            for value in ("", "a" * 257, "🦊" * 257):
+                with self.subTest(value=value), self.assertRaisesRegex(ValueError, "1 and 256 characters"):
+                    make("کپی", value)
+            for value in (True, 42, b"a", ["نمونه"], ("نمونه",)):
+                with self.subTest(type=type(value)), self.assertRaisesRegex(TypeError, "must be a string"):
+                    make("کپی", value)
+            with self.assertRaisesRegex(ValueError, "valid Unicode") as caught:
+                make("کپی", "synthetic-private\ud800")
+            self.assertNotIn("synthetic-private", str(caught.exception))
+            self.assertIsNone(caught.exception.__context__)
+
+        with self.assertRaisesRegex(TypeError, "must be a string"):
+            bt.InlineButton.copy_text("کپی", None)
+        direct_callback = bt.InlineButton("راهنما", callback_data="help", copy_value=None)
+        self.assertEqual(direct_callback.to_dict(), {"text": "راهنما", "callback_data": "help"})
+
     def test_rejects_invalid_button_actions_and_http_miniapp(self):
         with self.assertRaises(ValueError):
             bt.InlineButton("bad", callback_data="a", url="https://example.invalid")

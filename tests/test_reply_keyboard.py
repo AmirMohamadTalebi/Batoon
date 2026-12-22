@@ -198,6 +198,56 @@ class ReplyKeyboardTransportTests(unittest.IsolatedAsyncioTestCase):
         ])
         self.assertEqual(raw, {"keyboard": [["دکمه خام"]]})
 
+    async def test_inline_callback_bytes_preserve_wire_value_and_raw_escape_hatch(self):
+        calls = []
+
+        def handle(request: httpx.Request) -> httpx.Response:
+            calls.append(json.loads(request.content)["reply_markup"])
+            return httpx.Response(200, json={"ok": True, "result": {"message_id": 7, "chat": {"id": 42}}})
+
+        invalid_data = "ش" * 33
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as http:
+            bot = bt.Bot("synthetic-token", http_client=http)
+            with self.assertRaisesRegex(ValueError, "UTF-8 bytes"):
+                await bot.send_text(42, "آزمون", reply_markup=bt.InlineKeyboard().row(
+                    bt.InlineButton.callback("راهنما", invalid_data),
+                ))
+            self.assertEqual(calls, [])
+            data = "🦊" * 16
+            inline = bt.InlineKeyboard().row(bt.InlineButton.callback("راهنما", data))
+            await bot.send_text(42, "آزمون", reply_markup=inline)
+            raw = {"inline_keyboard": [[{"text": "خام", "callback_data": invalid_data}]]}
+            await bot.send_text(42, "آزمون خام", reply_markup=raw)
+        self.assertEqual(calls, [
+            {"inline_keyboard": [[{"text": "راهنما", "callback_data": data}]]},
+            {"inline_keyboard": [[{"text": "خام", "callback_data": invalid_data}]]},
+        ])
+
+    async def test_inline_copy_text_preserves_valid_and_raw_payloads_only(self):
+        calls = []
+
+        def handle(request: httpx.Request) -> httpx.Response:
+            calls.append(json.loads(request.content)["reply_markup"])
+            return httpx.Response(200, json={"ok": True, "result": {"message_id": 7, "chat": {"id": 42}}})
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as http:
+            bot = bt.Bot("synthetic-token", http_client=http)
+            bad_value = ["نمونه"]
+            with self.assertRaisesRegex(TypeError, "must be a string"):
+                await bot.send_text(42, "آزمون", reply_markup=bt.InlineKeyboard().row(
+                    bt.InlineButton.copy_text("کپی", bad_value),
+                ))
+            self.assertEqual(calls, [])
+            value = "🦊" * 256
+            inline = bt.InlineKeyboard().row(bt.InlineButton.copy_text("کپی", value))
+            await bot.send_text(42, "آزمون", reply_markup=inline)
+            raw = {"inline_keyboard": [[{"text": "خام", "copy_text": {"text": bad_value}}]]}
+            await bot.send_text(42, "آزمون خام", reply_markup=raw)
+        self.assertEqual(calls, [
+            {"inline_keyboard": [[{"text": "کپی", "copy_text": {"text": value}}]]},
+            {"inline_keyboard": [[{"text": "خام", "copy_text": {"text": bad_value}}]]},
+        ])
+
     async def test_raw_mini_app_markup_bypasses_typed_url_validation(self):
         raw_url = "https://example.invalid:bad/demonstration only"
         raw = {"inline_keyboard": [[{"text": "خام", "web_app": {"url": raw_url}}]]}
