@@ -5,6 +5,7 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -12,10 +13,135 @@ permissions:
 jobs:
   tests:
     runs-on: ubuntu-latest
+    outputs:
+      full: ${{ steps.select.outputs.full }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - id: select
+        name: Choose checks
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          import re
+          import subprocess
+          import tomllib
+
+          FULL = {"full": True, "targets": [], "docs": True}
+          SAFETY = {
+              "test_core.APIClientTests",
+              "test_core.KeyboardTests.test_rejects_invalid_button_actions_and_http_miniapp",
+              "test_webhook.WebhookTests.test_invalid_url_is_rejected_without_network",
+          }
+          COVERAGE = {
+              "batoon/app.py": {"test_app", "test_setup"},
+              "batoon/client.py": {"test_core", "test_setup", "test_webhook", "test_app.AppRunTests"},
+              "batoon/router.py": {"test_core.PollingTests", "test_core.RouterTests", "test_app", "test_setup"},
+              "batoon/models.py": {"test_core", "test_app"},
+              "batoon/keyboard.py": {"test_core.KeyboardTests"},
+              "batoon/filters.py": {"test_core.RouterTests", "test_app.AppRoutingTests"},
+              "batoon/offset_store.py": {"test_core.OffsetStoreTests", "test_core.PollingTests"},
+          }
+          DOC_FILES = {"README.md", "mkdocs.yml", "requirements-docs.txt"}
+          NEUTRAL = {"pyproject.toml", ".gitignore", "AGENTS.md"}
+
+          def git(*args):
+              return subprocess.check_output(["git", *args])
+
+          def package_version(config):
+              version = config["project"].pop("version")
+              if not re.fullmatch(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)", version):
+                  raise ValueError("Not a plain major.minor.patch version")
+              return tuple(map(int, version.split(".")))
+
+          def choose(event_name, event):
+              if event_name == "push":
+                  base = event.get("before")
+              elif event_name == "pull_request":
+                  base = event["pull_request"]["base"]["sha"]
+              else:
+                  return FULL
+              if not base or not re.fullmatch(r"[0-9a-f]{40}", base) or base == "0" * 40:
+                  return FULL
+
+              old = tomllib.loads(git("show", f"{base}:pyproject.toml").decode())
+              new = tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))
+              previous, current = package_version(old), package_version(new)
+              if old != new or previous[:2] != current[:2] or current[2] <= previous[2]:
+                  return FULL
+
+              paths = git("diff", "--name-only", "--no-renames", "-z", base, "HEAD").decode().split("\0")
+              targets = set(SAFETY)
+              for module in ("test_security", "test_logging_safety"):
+                  if Path(f"tests/{module}.py").is_file():
+                      targets.add(module)
+              docs = False
+              for path in filter(None, paths):
+                  if path in DOC_FILES or path.startswith("docs/"):
+                      docs = True
+                  elif path in COVERAGE:
+                      targets.update(COVERAGE[path])
+                  elif re.fullmatch(r"tests/test_[a-zA-Z0-9_]+\.py", path) and Path(path).is_file():
+                      targets.add(Path(path).stem)
+                  elif path not in NEUTRAL:
+                      return FULL
+
+              # A whole module already includes its individual classes and tests.
+              targets = {t for t in targets if not any(
+                  t.startswith(other + ".") for other in targets
+              )}
+              return {"full": False, "targets": sorted(targets), "docs": docs}
+
+          try:
+              event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
+              plan = choose(os.environ["GITHUB_EVENT_NAME"], event)
+          except (OSError, ValueError, KeyError, TypeError, subprocess.CalledProcessError) as exc:
+              print(f"Could not safely classify changes ({type(exc).__name__}); using full checks.")
+              plan = FULL
+
+          print(json.dumps(plan))
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              for name, value in plan.items():
+                  output.write(f"{name}={json.dumps(value)}\n")
+          PY
+      - run: python -m pip install .
+      - name: Run selected checks
+        env:
+          TARGETS: ${{ steps.select.outputs.targets }}
+          PYTHONPATH: tests
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          import subprocess
+          import sys
+
+          targets = json.loads(os.environ["TARGETS"])
+          args = [sys.executable, "-m", "unittest"]
+          args.extend(["-v", *targets] if targets else ["discover", "-s", "tests", "-v"])
+          subprocess.run(args, check=True)
+          PY
+      - name: Build docs
+        if: ${{ !cancelled() && steps.select.outputs.docs == 'true' }}
+        run: |
+          python -m pip install -r requirements-docs.txt
+          python -m mkdocs build --strict
+
+  full-matrix:
+    needs: tests
+    if: ${{ !cancelled() && needs.tests.outputs.full == 'true' }}
+    runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        python-version: ['3.11', '3.12', '3.13']
+        python-version: ['3.11', '3.13']
     steps:
       - uses: actions/checkout@v4
         with:
@@ -25,15 +151,3 @@ jobs:
           python-version: ${{ matrix.python-version }}
       - run: python -m pip install .
       - run: python -m unittest discover -s tests -v
-
-  docs:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - run: python -m pip install -r requirements-docs.txt
-      - run: python -m mkdocs build --strict

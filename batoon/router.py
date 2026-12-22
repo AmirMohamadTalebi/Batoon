@@ -71,6 +71,11 @@ class Router:
     ) -> None:
         if isinstance(update, dict):
             update = Update.from_dict(bot, update)
+        elif any(
+            event is not None and event._bot is not bot
+            for event in (update.message, update.callback_query)
+        ):
+            raise ValueError("This Update belongs to a different Bot instance.")
         message = update.message
         if message is not None:
             handler = None

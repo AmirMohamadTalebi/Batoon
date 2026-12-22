@@ -260,6 +260,7 @@ class Message:
     text: str | None
     raw: dict[str, Any] = field(repr=False)
     _bot: Bot = field(repr=False, compare=False)
+    update_id: int | None = field(default=None, kw_only=True, compare=False, repr=False)
 
     def _command_parts(self) -> tuple[str, str] | None:
         if not isinstance(self.text, str) or not self.text.startswith("/"):
@@ -363,8 +364,10 @@ class Message:
         return await self._bot.download_file(document.file_id, destination, max_size=max_size)
 
     @classmethod
-    def from_dict(cls, bot: Bot, data: dict[str, Any]) -> Self:
-        return cls(data["message_id"], Chat.from_dict(data["chat"]), data.get("text"), data, bot)
+    def from_dict(
+        cls, bot: Bot, data: dict[str, Any], *, update_id: int | None = None,
+    ) -> Self:
+        return cls(data["message_id"], Chat.from_dict(data["chat"]), data.get("text"), data, bot, update_id=update_id)
 
     @classmethod
     def _from_optional_dict(cls, bot: Bot, data: object) -> Self | None:
@@ -475,6 +478,7 @@ class CallbackQuery:
     data: str | None
     raw: dict[str, Any] = field(repr=False)
     _bot: Bot = field(repr=False, compare=False)
+    update_id: int | None = field(default=None, kw_only=True, compare=False, repr=False)
 
     @property
     def sender(self) -> User | None:
@@ -486,8 +490,10 @@ class CallbackQuery:
         return Message._from_optional_dict(self._bot, self.raw.get("message"))
 
     @classmethod
-    def from_dict(cls, bot: Bot, data: dict[str, Any]) -> Self:
-        return cls(data["id"], data.get("data"), data, bot)
+    def from_dict(
+        cls, bot: Bot, data: dict[str, Any], *, update_id: int | None = None,
+    ) -> Self:
+        return cls(data["id"], data.get("data"), data, bot, update_id=update_id)
 
     async def answer(self, text: str | None = None, *, show_alert: bool = False) -> bool:
         params: dict[str, Any] = {"callback_query_id": self.id}
@@ -507,11 +513,15 @@ class Update:
 
     @classmethod
     def from_dict(cls, bot: Bot, data: dict[str, Any]) -> Self:
+        update_id = data["update_id"]
         message_data = data.get("message")
-        message = Message.from_dict(bot, message_data) if isinstance(message_data, dict) else None
+        message = (
+            Message.from_dict(bot, message_data, update_id=update_id)
+            if isinstance(message_data, dict) else None
+        )
         callback_data = data.get("callback_query")
         callback = (
-            CallbackQuery.from_dict(bot, callback_data)
+            CallbackQuery.from_dict(bot, callback_data, update_id=update_id)
             if isinstance(callback_data, dict) else None
         )
-        return cls(data["update_id"], message, data, callback)
+        return cls(update_id, message, data, callback)

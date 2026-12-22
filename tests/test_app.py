@@ -55,6 +55,55 @@ class AppRoutingTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNot(first.router, second.router)
         handler.assert_not_awaited()
 
+    async def test_dispatch_rejects_other_bot_before_any_handler(self):
+        a, b = AsyncMock(spec=bt.Bot), AsyncMock(spec=bt.Bot)
+        app = bt.App(b)
+        handler = AsyncMock()
+        app.on_message(handler)
+        app.on_callback(handler)
+        for data in (message(70, "hello"), {"update_id": 71, "callback_query": {"id": "c"}}):
+            update = bt.Update.from_dict(a, data)
+            for dispatch in (app.dispatch, lambda event: app.router.dispatch(b, event)):
+                with self.subTest(update_id=update.update_id, dispatch=dispatch):
+                    with self.assertRaisesRegex(ValueError, "different Bot"):
+                        await dispatch(update)
+        handler.assert_not_awaited()
+        self.assertFalse(a.mock_calls)
+        self.assertFalse(b.mock_calls)
+
+    async def test_event_origin_and_same_bot_dispatch(self):
+        bot = AsyncMock(spec=bt.Bot)
+        app = bt.App(bot)
+        seen = []
+        bot.send_message.return_value = message(90, "outbound")["message"]
+        bot.call.return_value = True
+
+        @app.on_message
+        async def greet(msg):
+            seen.append(("message", msg.update_id))
+            self.assertIsNone((await msg.reply("hi")).update_id)
+
+        @app.on_callback
+        async def clicked(query):
+            seen.append(("callback", query.update_id))
+            self.assertIsNone(query.message.update_id)
+            await query.answer()
+
+        data = message(70, "hi")
+        data["message"]["message_id"] = 3
+        callback = {"update_id": 71, "callback_query": {"id": "c", "message": data["message"]}}
+        for payload in (data, callback):
+            await app.dispatch(payload)
+            await app.dispatch(bt.Update.from_dict(bot, payload))
+        self.assertEqual(seen, [("message", 70)] * 2 + [("callback", 71)] * 2)
+        self.assertEqual(bot.send_message.await_count, 2)
+        self.assertEqual(bot.call.await_count, 2)
+        independent = bt.Message.from_dict(bot, data["message"])
+        self.assertIsNone(independent.update_id)
+        # Existing positional model constructors remain valid.
+        self.assertIsNone(bt.Message(3, independent.chat, "hi", data["message"], bot).update_id)
+        self.assertIsNone(bt.CallbackQuery("c", None, {}, bot).update_id)
+
     async def test_explicit_close_and_injected_http_client_ownership(self):
         async with httpx.AsyncClient(transport=httpx.MockTransport(
             lambda request: httpx.Response(200, json={"ok": True, "result": {"id": 1}})
