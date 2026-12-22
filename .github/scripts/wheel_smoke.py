@@ -17,6 +17,7 @@ WINDOWS_SOURCE_SMOKE = (
     "test_cli.py", "test_setup.py", "test_first_project_docs.py", "test_state_survey_docs.py",
     "test_file_download.py", "test_callback_state.py", "test_offline_network.py",
     "test_send_text.py", "test_workflow_capabilities.py",
+    "test_state_transition.py", "test_service_messages.py", "test_incoming_data.py",
 )
 
 PROBE = """\

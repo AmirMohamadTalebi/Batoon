@@ -14,8 +14,17 @@ from test_offline_network import block_external_network
 
 class SpecAuthoringTests(unittest.TestCase):
     def test_documented_workflow_preview_matches_its_output_offline(self):
+        self.assert_workflow_example_output()
+
+    def test_documented_workflow_overlap_differs_by_fixture_offline(self):
+        self.assert_workflow_example_output('<a id="matching-rules"></a>')
+
+    def assert_workflow_example_output(self, section=None):
         guide = Path(__file__).resolve().parents[1] / "docs" / "workflow-spec.md"
         markdown = guide.read_text(encoding="utf-8")
+        if section is not None:
+            _, marker, markdown = markdown.partition(section)
+            self.assertTrue(marker, f"Missing example section: {section}")
         fence = re.compile(r"^```(?P<language>[a-z]+)[ \t]*\n(?P<body>.*?)^```[ \t]*$", re.M | re.S)
         blocks = iter(fence.finditer(markdown))
         example = next((block for block in blocks if block["language"] == "python"), None)

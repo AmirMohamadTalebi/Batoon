@@ -50,6 +50,25 @@ class WorkflowSpecTests(unittest.TestCase):
             result = spec.preview(sample("Straße","group"))
             self.assertEqual((result["matched_rule"],result["action"]["text"]), (1,"first"))
 
+    def test_matching_rules_reports_all_positions_without_previewing_any_actions(self):
+        spec = bt.WorkflowSpec.from_rules(
+            (bt.FilterSpec.text_contains("سلام"), bt.ActionSpec.reply_text("عمومی")),
+            (bt.FilterSpec.chat_type("private"), bt.ActionSpec.reply_text("خصوصی")),
+            (bt.FilterSpec.text_exact("سلام 👋"), bt.ActionSpec.reply_text("ویژه")),
+            (bt.FilterSpec.chat_type("group"), bt.ActionSpec.reply_text("گروه")),
+        )
+        fixture = sample("سلام 👋", "group")
+        self.assertEqual(spec.preview(fixture)["matched_rule"], 1)
+        self.assertEqual(spec.preview(fixture)["action"]["text"], "عمومی")
+        with patch.object(bt.ActionSpec, "preview", side_effect=AssertionError("action touched")):
+            self.assertEqual(spec.matching_rules(fixture), (1, 3, 4))
+            self.assertEqual(spec.matching_rules(sample("سلام 👋")), (1, 2, 3))
+            self.assertEqual(spec.matching_rules(sample(None, "group")), (4,))
+            self.assertEqual(spec.matching_rules(sample(None, "channel")), ())
+            self.assertEqual(
+                bt.WorkflowSpec.from_json(spec.to_json()).matching_rules(fixture), (1, 3, 4),
+            )
+
     def test_immutable_roundtrip_fresh_nested_output_and_no_input_echo_in_repr(self):
         item = workflow(rule({"op":"text_exact","value":"private-condition"}, "private-answer"))
         spec = bt.WorkflowSpec(item)
@@ -83,8 +102,9 @@ class WorkflowSpecTests(unittest.TestCase):
                    {"update_id":2,"message":{"message_id":7}})
         with patch.object(bt.FilterSpec,"compile",side_effect=unexpected):
             for bad in invalid:
-                with self.assertRaises(ValueError):
-                    spec.preview(bad)
+                for inspect in (spec.preview, spec.matching_rules):
+                    with self.subTest(method=inspect.__name__), self.assertRaises(ValueError):
+                        inspect(bad)
 
     def test_bounded_closed_schema_nested_versions_and_json_duplicate_rejection(self):
         leaf = rule({"op":"chat_type","value":"private"}, "hello")

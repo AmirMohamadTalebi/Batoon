@@ -545,7 +545,8 @@ class Message:
 
     @property
     def sender(self) -> User | None:
-        if self.sender_chat is not None:
+        # A malformed sender chat is not evidence that the fallback user sent the message.
+        if self.raw.get("sender_chat") is not None:
             return None
         data = _entity_data(self.raw.get("from"))
         return User.from_dict(data) if data is not None else None

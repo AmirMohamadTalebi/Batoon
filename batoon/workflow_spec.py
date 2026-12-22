@@ -1,5 +1,6 @@
 """Ordered local previews of a bounded list of declarative v1 message rules."""
 import json
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from typing import Any, Self, cast
 
@@ -129,12 +130,21 @@ class WorkflowSpec:
     def to_json(self) -> str:
         return json.dumps(self.to_dict(), ensure_ascii=False, separators=(",", ":"))
 
-    def preview(self, fixture: dict[str, Any]) -> dict[str, Any]:
-        """First matching rule (1-based), or no action; never invoke an application handler."""
-        sample = _MessageFixture.parse(fixture)
+    def _matching_rules(self, sample: _MessageFixture) -> Iterator[tuple[int, ActionSpec]]:
         for position, (condition, action) in enumerate(self._rules, 1):
             # FilterSpec v1 compiles only text/chat.type predicates. Supply these two
             # attributes, deliberately NOT a real Message with a Bot, IDs or methods.
             if condition.compile().matches(cast(Message, sample)):
-                return {"matched_rule": position, "action": action.preview()}
-        return {"matched_rule": None, "action": None}
+                yield position, action
+
+    def preview(self, fixture: dict[str, Any]) -> dict[str, Any]:
+        """First matching rule (1-based), or no action; never invoke an application handler."""
+        match = next(self._matching_rules(_MessageFixture.parse(fixture)), None)
+        if match is None:
+            return {"matched_rule": None, "action": None}
+        position, action = match
+        return {"matched_rule": position, "action": action.preview()}
+
+    def matching_rules(self, fixture: dict[str, Any]) -> tuple[int, ...]:
+        """Return all 1-based matching positions for one synthetic sample, without actions."""
+        return tuple(position for position, _ in self._matching_rules(_MessageFixture.parse(fixture)))

@@ -461,6 +461,8 @@ async def whoami(message: bt.Message):
 
 کانال یا مدیر ناشناس می‌تواند از طرف یک گفتگو پیام بفرستد. در آن حالت `message.sender_chat` اطلاعات گفتگو را دارد و `message.sender` برابر `None` است. این کار مانع استفادهٔ اشتباهی از حساب ساختگی می‌شود که بله ممکن است در فیلد خام `from` بفرستد.
 
+اگر فیلد خام `sender_chat` مقدار داشته باشد اما شناسهٔ گفتگو معتبر نباشد، هم `message.sender_chat` و هم `message.sender` برابر `None` هستند. در این حالت، از `from` برای حدس زدن فرستنده استفاده نمی‌شود؛ اطلاعات اصلی همچنان در `message.raw` باقی می‌ماند.
+
 اگر پیام فوروارد شده باشد، `message.forward_from` و `message.forward_from_chat` اطلاعات فرستنده یا گفتگوی **پیام اصلی** را، در صورت وجود، می‌دهند. شناسه و زمان پیام اصلی از `message.forward_from_message_id` و `message.forward_date` در دسترس‌اند. [ساختار پیام در بله](https://docs.bale.ai/#message) · [تمام فیلدهای User](reference.md)
 
 ## مدل Update

@@ -2,6 +2,8 @@
 import unittest
 from unittest.mock import AsyncMock
 
+import httpx
+
 import batoon as bt
 from batoon import filters as f
 
@@ -59,6 +61,47 @@ class IncomingDataTests(unittest.IsolatedAsyncioTestCase):
                 with self.subTest(field=field, raw=repr(msg)):
                     self.assertIsNone(getattr(msg, field))
                     self.assertFalse(condition.matches(msg))
+
+    async def test_service_sender_attribution_agrees_with_state_binding(self):
+        def no_http(_):
+            self.fail("Reading a service message must not make HTTP requests.")
+
+        received = []
+        async with httpx.AsyncClient(transport=httpx.MockTransport(no_http)) as client:
+            app = bt.App(bt.Bot("synthetic-test-token", http_client=client))
+
+            @app.on_message(f.new_chat_members)
+            async def joined(msg):
+                received.append(msg)
+
+            cases = (
+                ({}, True, None),
+                ({"sender_chat": None}, True, None),
+                ({"sender_chat": {"id": -41}}, False, -41),
+                ({"sender_chat": {}}, False, None),
+                ({"sender_chat": {"id": True}}, False, None),
+                ({"sender_chat": False}, False, None),
+            )
+            for update_id, (extra, is_user, chat_id) in enumerate(cases):
+                with self.subTest(extra=extra):
+                    body = {"message_id": 3, "chat": {"id": -41}, "from": {"id": 4},
+                            "new_chat_members": [{"id": 5}], **extra}
+                    await app.dispatch({"update_id": update_id, "message": body})
+                    msg = received.pop()
+                    self.assertEqual([member.id for member in msg.new_chat_members], [5])
+                    self.assertEqual(f.has_sender.matches(msg), is_user)
+                    self.assertEqual(f.sender_id(4).matches(msg), is_user)
+                    self.assertEqual(msg.sender_chat.id if msg.sender_chat else None, chat_id)
+                    self.assertIs(msg.raw["from"], body["from"])
+                    if "sender_chat" in extra:
+                        self.assertIs(msg.raw["sender_chat"], extra["sender_chat"])
+                    if is_user:
+                        self.assertEqual(msg.sender.id, 4)
+                        self.assertIsInstance(app.state_for(msg), bt.BoundState)
+                    else:
+                        self.assertIsNone(msg.sender)
+                        with self.assertRaisesRegex(ValueError, "not sender_chat"):
+                            app.state_for(msg)
 
     async def test_real_dispatch_routes_only_matching_payloads_on_the_correct_lane(self):
         seen = []
