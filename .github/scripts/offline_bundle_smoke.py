@@ -22,6 +22,9 @@ def deny_network_or_child(event, arguments):
     if event == "subprocess.Popen":
         # pip probes optional OS tools. Report them as unavailable without executing any child.
         raise FileNotFoundError(message)
+    if event == "socket.gethostname":
+        # Windows pip truststore reads the local hostname via platform.uname(); no DNS.
+        return
     if event.startswith("socket.") or event in {"os.system", "os.exec", "os.posix_spawn", "os.spawn"}:
         raise RuntimeError(message)
 

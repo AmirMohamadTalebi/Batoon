@@ -70,6 +70,13 @@ class OfflineBundleSmokeTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "exact expected wheel pins"):
             self.check(self.recalculate_manifest(wrong_requirements))
 
+    def test_audit_guard_allows_local_hostname_without_exposing_it(self):
+        probe = "import socket; assert socket.gethostname()"
+        result = subprocess.run([sys.executable, "-I", "-c", NETWORK_GUARD + probe],
+                                capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "")
+
     def test_audit_guard_rejects_socket_dns_and_child_before_any_operation(self):
         for probe in (
             "import socket; socket.socket()",
