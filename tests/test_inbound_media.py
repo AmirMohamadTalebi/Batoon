@@ -77,6 +77,53 @@ class InboundMediaTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(msg.animation.file_size)
         self.assertIsNone(msg.animation.file_name)
 
+    def test_media_filter_rejects_wrong_bound_types_and_keeps_range_errors(self):
+        video = bt.filters.video
+        for field, key in (("size", "file_size"), ("duration", "duration"),
+                           ("width", "width"), ("height", "height")):
+            for bound in ("min", "max"):
+                for value in (False, 0.0, "0", [], object()):
+                    with self.subTest(field=field, bound=bound, kind=type(value).__name__):
+                        with self.assertRaisesRegex(TypeError, f"{key} bounds must be integers"):
+                            video(**{f"{bound}_{field}": value})
+        with self.assertRaisesRegex(ValueError, "non-negative"):
+            video(min_duration=-1)
+        with self.assertRaisesRegex(ValueError, "minimum cannot exceed"):
+            video(min_duration=2, max_duration=1)
+        with self.assertRaisesRegex(ValueError, "photo does not support: duration"):
+            bt.filters.photo(max_duration=False)
+
+    def test_media_filter_rejects_wrong_string_options_without_echoing_values(self):
+        class Poison:
+            def __str__(self):
+                raise AssertionError("configuration value was displayed")
+            __repr__ = __str__
+
+        for factory, field, key in (
+            (bt.filters.video, "mime_type", "mime_type"),
+            (bt.filters.video, "file_name", "file_name"),
+            (bt.filters.video, "file_id", "file_id"),
+            (bt.filters.video, "file_unique_id", "file_unique_id"),
+            (bt.filters.video, "caption", "caption"),
+            (bt.filters.audio, "title", "title"),
+            (bt.filters.sticker, "sticker_type", "type"),
+        ):
+            for value in (False, 1, b"x", Poison()):
+                with self.subTest(field=field, kind=type(value).__name__):
+                    with self.assertRaisesRegex(TypeError, f"^{key} must be a string"):
+                        factory(**{field: value})
+        with self.assertRaisesRegex(ValueError, "voice does not support: file_name"):
+            bt.filters.voice(file_name=42)
+
+    def test_media_filter_preserves_zero_inclusive_bounds_and_literal_empty_options(self):
+        evt = self.message(video={**IDS, "duration": 0, "file_size": 0, "file_name": "",
+                                  "mime_type": "Video/Test"}, caption="")
+        self.assertTrue(bt.filters.video(min_duration=0, max_duration=0, max_size=0,
+                                         file_name="", caption="", mime_type="Video/Test").matches(evt))
+        self.assertFalse(bt.filters.video(mime_type="video/test").matches(evt))
+        self.assertFalse(bt.filters.video(caption=" ").matches(evt))
+        self.assertTrue(bt.filters.video(caption=None).matches(evt))
+
     async def test_existing_filters_reach_typed_handlers_without_network(self):
         seen = []
         for kind in ("audio", "voice", "animation", "sticker"):

@@ -187,10 +187,15 @@ class _MediaFilter(MessageFilter):
         if unsupported := required - self._fields:
             raise ValueError(f"{self._field} does not support: {', '.join(sorted(unsupported))}")
         for key, low, high in bounds:
+            if (low is not None and type(low) is not int) or (high is not None and type(high) is not int):
+                raise TypeError(f"{key} bounds must be integers.")
             if (low is not None and low < 0) or (high is not None and high < 0):
                 raise ValueError(f"{key} bounds must be non-negative.")
             if low is not None and high is not None and low > high:
                 raise ValueError(f"{key} minimum cannot exceed its maximum.")
+        for key, value in (*equalities.items(), ("caption", caption)):
+            if value is not None and not isinstance(value, str):
+                raise TypeError(f"{key} must be a string.")
 
         def matches(message: Message) -> bool:
             data = self._get_media(message)
