@@ -68,7 +68,7 @@ def _validate_json(value: object, ancestors: set[int]) -> None:
         if not math.isfinite(value):
             raise ValueError("State data numbers must be finite.")
         return
-    if type(value) not in (dict, list):
+    if type(value) is not dict and type(value) is not list:
         raise TypeError("State data must contain only JSON types.")
     identity = id(value)
     if identity in ancestors:

@@ -8,9 +8,11 @@ from .filters import MessageFilter
 from .models import CallbackQuery, Chat, Message, Update, User
 from .route_manifest import RouteManifest
 from .router import (
-    CallbackGroupHandler, CallbackHandler, MessageHandler, OffsetStore, PollingErrorHandler,
-    PreCheckoutHandler, Router,
-    _managed_polling, _require_no_running_loop, run_polling,
+    CallbackGroupHandler as CallbackGroupHandler, CallbackHandler as CallbackHandler,
+    PreCheckoutHandler as PreCheckoutHandler,
+    MessageHandler, OffsetStore, PollingErrorHandler, Router,
+    _CallbackGroupHandlerT, _CallbackHandlerT, _MessageDecorator, _MessageHandlerT,
+    _PreCheckoutHandlerT, _managed_polling, _require_no_running_loop, run_polling,
 )
 from .state import BoundState, MemoryStateStore, StateStore
 
@@ -75,54 +77,54 @@ class App:
 
     def command(
         self, name: str, *, aliases: str | Iterable[str] = (), filter: MessageFilter | None = None,
-    ) -> Callable[[MessageHandler], MessageHandler]:
+    ) -> Callable[[_MessageHandlerT], _MessageHandlerT]:
         return self.router.command(name, aliases=aliases, filter=filter)
 
     @overload
-    def on_message(self, handler: MessageHandler) -> MessageHandler: ...
+    def on_message(self, handler: _MessageHandlerT) -> _MessageHandlerT: ...
 
     @overload
     def on_message(
         self, handler: MessageFilter,
-    ) -> Callable[[MessageHandler], MessageHandler]: ...
+    ) -> _MessageDecorator: ...
 
     def on_message(
         self, handler: MessageHandler | MessageFilter,
-    ) -> MessageHandler | Callable[[MessageHandler], MessageHandler]:
+    ) -> MessageHandler | _MessageDecorator:
         if isinstance(handler, MessageFilter):
             return self.router.on_message(handler)
         return self.router.on_message(handler)
 
     @overload
-    def on_edited_message(self, handler: MessageHandler) -> MessageHandler: ...
+    def on_edited_message(self, handler: _MessageHandlerT) -> _MessageHandlerT: ...
 
     @overload
     def on_edited_message(
         self, handler: MessageFilter,
-    ) -> Callable[[MessageHandler], MessageHandler]: ...
+    ) -> _MessageDecorator: ...
 
     def on_edited_message(
         self, handler: MessageHandler | MessageFilter,
-    ) -> MessageHandler | Callable[[MessageHandler], MessageHandler]:
+    ) -> MessageHandler | _MessageDecorator:
         """Register a handler for edited messages only."""
         if isinstance(handler, MessageFilter):
             return self.router.on_edited_message(handler)
         return self.router.on_edited_message(handler)
 
-    def callback(self, data: str) -> Callable[[CallbackHandler], CallbackHandler]:
+    def callback(self, data: str) -> Callable[[_CallbackHandlerT], _CallbackHandlerT]:
         return self.router.callback(data)
 
     def callback_group(
         self, namespace: str,
-    ) -> Callable[[CallbackGroupHandler], CallbackGroupHandler]:
+    ) -> Callable[[_CallbackGroupHandlerT], _CallbackGroupHandlerT]:
         """Register a handler for literal namespace:value data, after exact routes."""
         return self.router.callback_group(namespace)
 
-    def on_pre_checkout_query(self, handler: PreCheckoutHandler) -> PreCheckoutHandler:
+    def on_pre_checkout_query(self, handler: _PreCheckoutHandlerT) -> _PreCheckoutHandlerT:
         """Register a pre-checkout handler, without implicitly making a financial decision."""
         return self.router.on_pre_checkout_query(handler)
 
-    def on_callback(self, handler: CallbackHandler) -> CallbackHandler:
+    def on_callback(self, handler: _CallbackHandlerT) -> _CallbackHandlerT:
         return self.router.on_callback(handler)
 
     async def dispatch(self, update: Update | dict[str, Any], *, username: str | None = None) -> None:

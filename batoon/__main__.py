@@ -183,7 +183,7 @@ def _init_project(directory: Path, *, with_test: bool = False) -> int:
     if with_test:
         live_heading = "## اجرای آزمایشی"
         readme = readme.replace("\n" + live_heading, _OFFLINE_TEST_GUIDE + live_heading, 1)
-    files = (
+    files: tuple[tuple[str, str], ...] = (
         ("bot.py", _BOT_WITH_TEST_PY if with_test else _BOT_PY),
         (".gitignore", _GITIGNORE),
         ("README.md", readme),

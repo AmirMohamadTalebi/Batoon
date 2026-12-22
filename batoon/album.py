@@ -70,7 +70,7 @@ def _prepare_album(
         entries.append(entry)
 
     with ExitStack() as stack:
-        files = {
+        files: dict[str, tuple[str, BinaryIO]] = {
             name: (path.name, stack.enter_context(path.open("rb")))
             for name, path in paths.items()
         }

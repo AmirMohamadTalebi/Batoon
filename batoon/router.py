@@ -1,6 +1,6 @@
 import asyncio
 from collections.abc import Awaitable, Callable, Iterable
-from typing import Any, Protocol, overload
+from typing import Any, Protocol, TypeVar, overload
 
 from .client import APIError, Bot, NetworkError, _validated_update_batch, _webhook_info
 from .filters import MessageFilter
@@ -14,6 +14,15 @@ CallbackHandler = Callable[[CallbackQuery], Awaitable[None]]
 CallbackGroupHandler = Callable[[CallbackQuery, str], Awaitable[None]]
 PreCheckoutHandler = Callable[[PreCheckoutQuery], Awaitable[None]]
 PollingErrorHandler = Callable[[int, Exception], Awaitable[None]]
+
+_MessageHandlerT = TypeVar("_MessageHandlerT", bound=MessageHandler)
+_CallbackGroupHandlerT = TypeVar("_CallbackGroupHandlerT", bound=CallbackGroupHandler)
+_CallbackHandlerT = TypeVar("_CallbackHandlerT", bound=CallbackHandler)
+_PreCheckoutHandlerT = TypeVar("_PreCheckoutHandlerT", bound=PreCheckoutHandler)
+
+
+class _MessageDecorator(Protocol):
+    def __call__(self, handler: _MessageHandlerT, /) -> _MessageHandlerT: ...
 
 
 class OffsetStore(Protocol):
@@ -117,8 +126,8 @@ class Router:
 
     def command(
         self, name: str, *, aliases: str | Iterable[str] = (), filter: MessageFilter | None = None,
-    ) -> Callable[[MessageHandler], MessageHandler]:
-        def register(handler: MessageHandler) -> MessageHandler:
+    ) -> Callable[[_MessageHandlerT], _MessageHandlerT]:
+        def register(handler: _MessageHandlerT) -> _MessageHandlerT:
             if type(name) is not str or not name:
                 raise ValueError("Command name must be a nonempty string.")
             primary = name.casefold()
@@ -140,18 +149,18 @@ class Router:
         return register
 
     @overload
-    def on_message(self, handler: MessageHandler) -> MessageHandler: ...
+    def on_message(self, handler: _MessageHandlerT) -> _MessageHandlerT: ...
 
     @overload
     def on_message(
         self, handler: MessageFilter,
-    ) -> Callable[[MessageHandler], MessageHandler]: ...
+    ) -> _MessageDecorator: ...
 
     def on_message(
         self, handler: MessageHandler | MessageFilter,
-    ) -> MessageHandler | Callable[[MessageHandler], MessageHandler]:
+    ) -> MessageHandler | _MessageDecorator:
         if isinstance(handler, MessageFilter):
-            def register(filtered_handler: MessageHandler) -> MessageHandler:
+            def register(filtered_handler: _MessageHandlerT) -> _MessageHandlerT:
                 self._filtered_messages.append((handler, filtered_handler))
                 return filtered_handler
 
@@ -160,19 +169,19 @@ class Router:
         return handler
 
     @overload
-    def on_edited_message(self, handler: MessageHandler) -> MessageHandler: ...
+    def on_edited_message(self, handler: _MessageHandlerT) -> _MessageHandlerT: ...
 
     @overload
     def on_edited_message(
         self, handler: MessageFilter,
-    ) -> Callable[[MessageHandler], MessageHandler]: ...
+    ) -> _MessageDecorator: ...
 
     def on_edited_message(
         self, handler: MessageHandler | MessageFilter,
-    ) -> MessageHandler | Callable[[MessageHandler], MessageHandler]:
+    ) -> MessageHandler | _MessageDecorator:
         """Register a handler for edited messages only."""
         if isinstance(handler, MessageFilter):
-            def register(filtered_handler: MessageHandler) -> MessageHandler:
+            def register(filtered_handler: _MessageHandlerT) -> _MessageHandlerT:
                 self._filtered_edited_messages.append((handler, filtered_handler))
                 return filtered_handler
 
@@ -180,7 +189,7 @@ class Router:
         self._edited_message = handler
         return handler
 
-    def on_pre_checkout_query(self, handler: PreCheckoutHandler) -> PreCheckoutHandler:
+    def on_pre_checkout_query(self, handler: _PreCheckoutHandlerT) -> _PreCheckoutHandlerT:
         """Register the single pre-checkout handler. Registration does not answer payments."""
         if not callable(handler):
             raise TypeError("on_pre_checkout_query expects an async handler.")
@@ -189,12 +198,12 @@ class Router:
         self._pre_checkout = handler
         return handler
 
-    def on_callback(self, handler: CallbackHandler) -> CallbackHandler:
+    def on_callback(self, handler: _CallbackHandlerT) -> _CallbackHandlerT:
         self._callback = handler
         return handler
 
-    def callback(self, data: str) -> Callable[[CallbackHandler], CallbackHandler]:
-        def register(handler: CallbackHandler) -> CallbackHandler:
+    def callback(self, data: str) -> Callable[[_CallbackHandlerT], _CallbackHandlerT]:
+        def register(handler: _CallbackHandlerT) -> _CallbackHandlerT:
             self._callbacks_by_data[data] = handler
             return handler
 
@@ -202,14 +211,14 @@ class Router:
 
     def callback_group(
         self, namespace: str,
-    ) -> Callable[[CallbackGroupHandler], CallbackGroupHandler]:
+    ) -> Callable[[_CallbackGroupHandlerT], _CallbackGroupHandlerT]:
         """Register a handler for literal namespace:value data, after exact routes."""
         if type(namespace) is not str:
             raise TypeError("Callback group namespace must be a string.")
         if not namespace.strip() or ":" in namespace:
             raise ValueError("Callback group namespace must be nonblank and cannot contain ':'.")
 
-        def register(handler: CallbackGroupHandler) -> CallbackGroupHandler:
+        def register(handler: _CallbackGroupHandlerT) -> _CallbackGroupHandlerT:
             self._callback_groups[namespace] = handler
             return handler
 

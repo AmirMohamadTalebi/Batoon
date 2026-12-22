@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from typing import Any
 
 
-def _text(value: str, field: str, *, max_chars: int | None = None) -> str:
+def _text(value: object, field: str, *, max_chars: int | None = None) -> str:
     if not isinstance(value, str):
         raise TypeError(f"{field} must be a string.")
     if not value.strip() or (max_chars is not None and len(value) > max_chars):

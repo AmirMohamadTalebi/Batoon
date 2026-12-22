@@ -606,9 +606,9 @@ class Message:
         if not isinstance(item, dict):
             return None
         lat, lon = item.get("latitude"), item.get("longitude")
-        if type(lat) not in (int, float) or not -90 <= lat <= 90:
+        if (type(lat) is not int and type(lat) is not float) or not -90 <= lat <= 90:
             return None
-        if type(lon) not in (int, float) or not -180 <= lon <= 180:
+        if (type(lon) is not int and type(lon) is not float) or not -180 <= lon <= 180:
             return None
         return Location(latitude=float(lat), longitude=float(lon))
 

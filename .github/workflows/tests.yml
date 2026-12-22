@@ -197,7 +197,7 @@ jobs:
           PY
       - name: Smoke installed wheel outside checkout
         if: ${{ !cancelled() && steps.select.outputs.full == 'true' }}
-        run: python .github/scripts/wheel_smoke.py
+        run: python .github/scripts/wheel_smoke.py --type-smoke
       - name: Build docs
         if: ${{ !cancelled() && steps.select.outputs.docs == 'true' }}
         run: |

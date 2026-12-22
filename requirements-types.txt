@@ -1,0 +1,2 @@
+# Development-only checker for the installed consumer contract.
+mypy==2.5.0
