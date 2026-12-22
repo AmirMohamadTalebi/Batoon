@@ -50,7 +50,7 @@ _README = """\
 
 ## اجرای آزمایشی
 
-۱. از همان پایتونی استفاده کنید که `-m batoon` را اجرا کرد. اگر Batoon را در محیط مجازی نصب کرده‌اید، مسیر همان پایتون را برای اجرای `bot.py` بدهید. برای نصب دستی، [راهنمای فارسی نصب از مخزن](https://github.com/AmirMohamadTalebi/Batoon/blob/main/docs/quickstart.md) را ببینید.
+۱. ترمینال را در پوشهٔ حاوی `bot.py` باز کنید. فرمان‌های زیر برای حالت معمول‌اند: پروژه را با `init` به‌عنوان زیرپوشهٔ مستقیمِ پوشه‌ای ساخته‌اید که Batoon در `.venv` آن نصب است. لازم نیست محیط مجازی را فعال کنید. برای نصب دستی، [راهنمای فارسی نصب از مخزن](https://github.com/AmirMohamadTalebi/Batoon/blob/main/docs/quickstart.md) را ببینید.
 
 ۲. برای **بازوی آزمایشی** توکن بگیرید و در همان ترمینال به‌عنوان `BALE_BOT_TOKEN` وارد کنید. پایتون `.env` را خودکار نمی‌خواند. توکن را فقط در درخواست ورودی فرمان وارد کنید تا در خط فرمان یا تاریخچه ثبت نشود.
 
@@ -61,7 +61,7 @@ $secureToken = Read-Host "Bale bot token" -AsSecureString
 $env:BALE_BOT_TOKEN = [System.Net.NetworkCredential]::new("", $secureToken).Password
 $secureToken.Dispose()
 Remove-Variable secureToken
-python bot.py
+& '..\\.venv\\Scripts\\python.exe' 'bot.py'
 ```
 
 **لینوکس و macOS، Bash**
@@ -70,10 +70,10 @@ python bot.py
 read -r -s -p "Bale bot token: " BALE_BOT_TOKEN
 printf '\\n'
 export BALE_BOT_TOKEN
-python3 bot.py
+'../.venv/bin/python' 'bot.py'
 ```
 
-فرمان اجرای بالا را از پوشهٔ حاوی `bot.py` بزنید. اگر Batoon با `python` یا `python3` عادی نصب نشده، در آخرین خط مسیر پایتون محیط مجازی را جایگزین کنید.
+اگر محیط مجازی جای دیگری است یا پروژه یک زیرپوشهٔ مستقیم نیست، مسیر داخل گیومهٔ اول را با مسیر دقیق **همان پایتونی** جایگزین کنید که `-m batoon init` را با آن اجرا کردید. اگر مسیر فاصله دارد، گیومه‌ها را نگه دارید.
 
 ۳. اجرای `bot.py` به بله وصل می‌شود. در گفت‌وگوی خصوصی بازوی آزمایشی، `/start` بفرستید. برای توقف، `Ctrl+C` بزنید. اگر توکن را دیگر لازم ندارید، پنجرهٔ ترمینال را ببندید.
 

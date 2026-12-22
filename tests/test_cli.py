@@ -5,11 +5,13 @@ import json
 import os
 from pathlib import Path
 import runpy
+import shutil
 import socket
 import subprocess
 import sys
 import tempfile
 import unittest
+import venv
 from unittest.mock import patch
 
 import httpx
@@ -87,12 +89,82 @@ class CLITests(unittest.TestCase):
         self.assertIn("BALE_BOT_TOKEN", guide)
         self.assertIn("PowerShell", guide)
         self.assertIn("Bash", guide)
+        self.assertIn(r"& '..\.venv\Scripts\python.exe' 'bot.py'", guide.splitlines())
+        self.assertIn("'../.venv/bin/python' 'bot.py'", guide.splitlines())
+        self.assertNotRegex(guide, r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
         ignored = (project / ".gitignore").read_text(encoding="utf-8").splitlines()
         self.assertIn(".env", ignored)
         self.assertIn(".venv/", ignored)
         self.assertIn("*.sqlite3", ignored)
         for text in (starter, guide, result.stdout, result.stderr):
             self.assertNotIn("synthetic-env-must-not-be-exposed", text)
+
+    def test_readme_bash_run_line_uses_parent_venv_without_activation(self):
+        bash = shutil.which("bash")
+        if os.name == "nt" or bash is None:
+            self.skipTest("This fixture exercises the Bash/POSIX virtual environment layout.")
+        checkout = self.root / "checkout with spaces"
+        checkout.mkdir()
+        environment = checkout / ".venv"
+        venv.EnvBuilder(with_pip=False).create(environment)
+        project = checkout / "my first bot"
+        result = self.cli("init", str(project))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        readme = (project / "README.md").read_text(encoding="utf-8")
+        bash_block = readme.split("```bash\n", 1)[1].split("```", 1)[0]
+        run_line = bash_block.strip().splitlines()[-1]
+
+        # Exercise the exact command without executing bot handlers or reading a token.
+        (project / "bot.py").write_text("import sys\nprint(sys.prefix)\n", encoding="utf-8")
+        empty_path = self.root / "no default python"
+        empty_path.mkdir()
+        env = {**os.environ, "PATH": str(empty_path)}
+        for name in ("VIRTUAL_ENV", "BALE_BOT_TOKEN", "PYTHONPATH", "PYTHONHOME"):
+            env.pop(name, None)
+        run = subprocess.run(
+            [bash, "--noprofile", "--norc", "-c", run_line], cwd=project, env=env,
+            capture_output=True, text=True, encoding="utf-8", timeout=15, check=False,
+        )
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(Path(run.stdout.strip()).resolve(), environment.resolve())
+
+    def test_readme_powershell_run_line_uses_windows_parent_venv_without_activation(self):
+        if os.name != "nt":
+            self.skipTest("This fixture exercises the native Windows virtual environment layout.")
+        powershell = shutil.which("pwsh") or shutil.which("powershell")
+        if powershell is None:
+            self.skipTest("PowerShell is not installed.")
+
+        checkout = self.root / "checkout with spaces"
+        checkout.mkdir()
+        environment = checkout / ".venv"
+        venv.EnvBuilder(with_pip=False).create(environment)
+        project = checkout / "my first bot"
+        result = self.cli("init", str(project))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        readme = (project / "README.md").read_text(encoding="utf-8")
+        powershell_block = readme.split("```powershell\n", 1)[1].split("```", 1)[0]
+        run_line = powershell_block.strip().splitlines()[-1]
+
+        # A local probe replaces the starter; no token is read and no Bot is run.
+        # Hex keeps the prefix round-trip independent of the Windows console code page.
+        (project / "bot.py").write_text(
+            "import os, sys\nprint(os.fsencode(sys.prefix).hex())\n", encoding="utf-8",
+        )
+        empty_path = self.root / "no default python"
+        empty_path.mkdir()
+        env = {**os.environ, "PATH": str(empty_path)}
+        for name in ("VIRTUAL_ENV", "BALE_BOT_TOKEN", "PYTHONPATH", "PYTHONHOME"):
+            env.pop(name, None)
+        run = subprocess.run(
+            [powershell, "-NoLogo", "-NoProfile", "-NonInteractive", "-Command",
+             "$ErrorActionPreference = 'Stop'; " + run_line + "; exit $LASTEXITCODE"],
+            cwd=project, env=env, capture_output=True, text=True, encoding="utf-8",
+            errors="replace", timeout=30, check=False,
+        )
+        self.assertEqual(run.returncode, 0, run.stderr)
+        prefix = os.fsdecode(bytes.fromhex(run.stdout.strip()))
+        self.assertEqual(Path(prefix).resolve(), environment.resolve())
 
     def test_quickstart_windows_command_has_a_portable_literal_script_path(self):
         guide = (ROOT / "docs" / "quickstart.md").read_text(encoding="utf-8")
