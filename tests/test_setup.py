@@ -134,14 +134,15 @@ class RunPollingTests(unittest.TestCase):
             ("getUpdates", {"timeout": 45, "offset": 11}),
         ])
 
-    def test_invalid_timeout_closes_owned_client_and_performs_no_api_request(self):
+    def test_invalid_timeout_leaves_owned_client_open_and_performs_no_api_request(self):
         with patch.dict(os.environ, {}, clear=True):
             bot = bt.Bot("SYNTHETIC")
+        self.addCleanup(lambda: asyncio.run(bot.aclose()))
         bot.call = AsyncMock()
         with self.assertRaisesRegex(ValueError, "timeout"):
             bt.run_polling(bot, bt.Router(), timeout=0)
         bot.call.assert_not_awaited()
-        self.assertTrue(bot._http.is_closed)
+        self.assertFalse(bot._http.is_closed)
 
 
 if __name__ == "__main__":

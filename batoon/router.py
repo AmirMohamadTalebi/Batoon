@@ -256,11 +256,19 @@ class Router:
                 await edited_handler(edited)
 
 
+def _validate_polling_timeout(timeout: int) -> None:
+    if type(timeout) is not int:
+        raise TypeError("Polling timeout must be an integer.")
+    if timeout <= 0:
+        raise ValueError("Polling timeout must be positive.")
+
+
 async def start_polling(
     bot: Bot, router: Router, *, offset_store: OffsetStore | None = None,
     timeout: int = 20, on_error: PollingErrorHandler | None = None,
 ) -> None:
     """Poll without managing the caller's HTTP client."""
+    _validate_polling_timeout(timeout)
     with bot._polling_lease():
         await _poll_loop(bot, router, offset_store=offset_store, timeout=timeout, on_error=on_error)
 
@@ -270,6 +278,7 @@ async def _managed_polling(
     timeout: int = 20, on_error: PollingErrorHandler | None = None,
 ) -> None:
     # A rejected start must not enter/exit the active caller's bot context.
+    _validate_polling_timeout(timeout)
     with bot._polling_lease():
         async with bot:
             await _poll_loop(bot, router, offset_store=offset_store, timeout=timeout, on_error=on_error)
@@ -279,8 +288,6 @@ async def _poll_loop(
     bot: Bot, router: Router, *, offset_store: OffsetStore | None = None,
     timeout: int = 20, on_error: PollingErrorHandler | None = None,
 ) -> None:
-    if timeout <= 0:
-        raise ValueError("Polling timeout must be positive.")
     if _webhook_info(await bot.call("getWebhookInfo")).is_active:
         raise RuntimeError("Disable the active webhook before starting polling.")
 

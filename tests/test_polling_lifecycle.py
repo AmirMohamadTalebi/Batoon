@@ -18,6 +18,83 @@ def method(request):
 
 
 class PollingLifecycleTests(unittest.IsolatedAsyncioTestCase):
+    async def test_invalid_timeouts_do_no_work_and_same_app_can_start_after_correction(self):
+        class IntegerSubclass(int):
+            def __le__(self, other):
+                raise AssertionError("polling must check exact type before comparing")
+
+        for owned in (True, False):
+            with self.subTest(owned=owned):
+                requests = []
+
+                def fake(request):
+                    name = method(request)
+                    requests.append((name, json.loads(request.content)))
+                    if name == "getWebhookInfo":
+                        return response({"url": ""})
+                    if name == "getMe":
+                        return response({})
+                    return httpx.Response(429, json={"ok": False})
+
+                http = httpx.AsyncClient(transport=httpx.MockTransport(fake))
+                try:
+                    if owned:
+                        with patch("batoon.client.httpx.AsyncClient", return_value=http):
+                            bot = bt.Bot("TEST")
+                    else:
+                        bot = bt.Bot("TEST", http_client=http)
+                    app = bt.App(bot)
+                    store, on_error = AsyncMock(spec=bt.OffsetStore), AsyncMock()
+                    store.load.return_value = 17
+
+                    async def raw(**options):
+                        await bt.start_polling(bot, app.router, **options)
+
+                    async def sync(**options):
+                        await asyncio.to_thread(app.run, **options)
+
+                    with patch.object(app.router, "dispatch", wraps=app.router.dispatch) as dispatch, \
+                         patch.object(http, "aclose", wraps=http.aclose) as close:
+                        for start in (app.start, raw, sync):
+                            for bad, error in (
+                                (True, TypeError), (False, TypeError), (1.5, TypeError),
+                                ("2", TypeError), (None, TypeError), (IntegerSubclass(2), TypeError),
+                                (0, ValueError), (-1, ValueError),
+                            ):
+                                with self.subTest(entry=start.__name__, timeout=bad):
+                                    with self.assertRaisesRegex(error, "Polling timeout"):
+                                        await start(timeout=bad, offset_store=store, on_error=on_error)
+                        self.assertEqual(requests, [])
+                        store.load.assert_not_awaited()
+                        store.save.assert_not_awaited()
+                        dispatch.assert_not_awaited()
+                        on_error.assert_not_awaited()
+                        close.assert_not_awaited()
+                        self.assertFalse(http.is_closed)
+
+                        with self.assertRaises(bt.APIError) as caught:
+                            await app.start(timeout=1, offset_store=store, on_error=on_error)
+                        self.assertEqual(caught.exception.status_code, 429)
+                        self.assertEqual(requests, [
+                            ("getWebhookInfo", {}), ("getMe", {}),
+                            ("getUpdates", {"offset": 17, "timeout": 1}),
+                        ])
+                        store.load.assert_awaited_once()
+                        self.assertEqual(http.is_closed, owned)
+                        self.assertEqual(close.await_count, int(owned))
+                finally:
+                    await http.aclose()
+
+    async def test_single_get_updates_still_accepts_zero_timeout(self):
+        def fake(request):
+            self.assertEqual(method(request), "getUpdates")
+            self.assertEqual(json.loads(request.content), {"timeout": 0})
+            return response([])
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(fake)) as http:
+            bot = bt.Bot("TEST", http_client=http)
+            self.assertEqual(await bot.get_updates(timeout=0), [])
+
     async def test_duplicate_app_raw_and_sync_entry_do_not_touch_owned_client(self):
         waiting, resume = asyncio.Event(), asyncio.Event()
         calls = []
@@ -43,6 +120,13 @@ class PollingLifecycleTests(unittest.IsolatedAsyncioTestCase):
                               lambda: asyncio.to_thread(bt.run_polling, bot, app.router)):
                 with self.assertRaisesRegex(RuntimeError, "already running"):
                     await asyncio.wait_for(duplicate(), 2)
+            for invalid in (
+                app.start(timeout=True), bt.App(bot).start(timeout=0),
+                bt.start_polling(bot, app.router, timeout=1.5),
+                asyncio.to_thread(bt.run_polling, bot, app.router, timeout="2"),
+            ):
+                with self.assertRaisesRegex((TypeError, ValueError), "Polling timeout"):
+                    await asyncio.wait_for(invalid, 2)
             self.assertEqual(calls, ["getWebhookInfo", "getMe", "getUpdates"])
             self.assertFalse(task.done())
             self.assertFalse(http.is_closed)
