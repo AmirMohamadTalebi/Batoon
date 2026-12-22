@@ -36,9 +36,40 @@ class BotFromEnvTests(unittest.IsolatedAsyncioTestCase):
             with patch.dict(os.environ, {"BALE_BOT_TOKEN": "OTHER", "DEMO_TOKEN": "SYNTHETIC"}, clear=True):
                 await bt.Bot.from_env("DEMO_TOKEN", http_client=http).get_me()
             with patch.dict(os.environ, {"BALE_BOT_TOKEN": "OTHER"}, clear=True):
-                with self.assertRaisesRegex(ValueError, "DEMO_TOKEN"):
+                with self.assertRaisesRegex(ValueError, "selected environment variable") as caught:
                     bt.Bot.from_env("DEMO_TOKEN", http_client=http)
+                self.assertNotIn("DEMO_TOKEN", str(caught.exception))
         self.assertEqual(calls, ["/botSYNTHETIC/getMe"])
+
+    async def test_custom_missing_or_blank_never_echoes_name_for_bot_or_app(self):
+        key = "synthetic-private-argument"
+        for value in (None, "", "  \t\u2003"):
+            env = {"BALE_BOT_TOKEN": "unused-synthetic-default"}
+            if value is not None:
+                env[key] = value
+            with patch.dict(os.environ, env, clear=True), patch("batoon.client.httpx.AsyncClient") as client:
+                for factory in (bt.Bot.from_env, bt.App.from_env):
+                    with self.assertRaisesRegex(ValueError, "Pass its name, not the token") as caught:
+                        factory(key)
+                    self.assertNotIn(key, str(caught.exception))
+                    self.assertNotIn("unused-synthetic-default", str(caught.exception))
+                    self.assertIsNone(caught.exception.__context__)
+                client.assert_not_called()
+
+    async def test_unencodable_lookup_error_does_not_expose_name_or_create_client(self):
+        key = "synthetic-private-argument" + chr(0xD800)
+        for factory in (bt.Bot.from_env, bt.App.from_env):
+            error = UnicodeEncodeError("utf-8", key, len(key) - 1, len(key), "surrogate")
+            with (
+                patch("batoon.client.os.environ.get", side_effect=error) as lookup,
+                patch("batoon.client.httpx.AsyncClient") as client,
+                self.assertRaisesRegex(ValueError, "valid environment variable name") as caught,
+            ):
+                factory(key)
+            lookup.assert_called_once_with(key)
+            client.assert_not_called()
+            self.assertNotIn("synthetic-private-argument", str(caught.exception))
+            self.assertIsNone(caught.exception.__context__)
 
     async def test_missing_or_blank_token_gives_helpful_error_before_client_creation(self):
         for env in ({}, {"BALE_BOT_TOKEN": ""}, {"BALE_BOT_TOKEN": "  \t"}):

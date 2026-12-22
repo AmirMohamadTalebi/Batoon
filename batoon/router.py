@@ -261,8 +261,8 @@ class Router:
             handler = None
             command_parts = message._command_parts()
             if command_parts is not None:
-                command, _, target = command_parts[0].partition("@")
-                if not target or (username and target.casefold() == username.casefold()):
+                command, mention, target = command_parts[0].partition("@")
+                if not mention or (target and username and target.casefold() == username.casefold()):
                     registration = self._commands.get(command.casefold())
                     if registration is not None:
                         command_handler, condition = registration

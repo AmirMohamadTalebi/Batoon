@@ -113,6 +113,26 @@ asyncio.run(test())
 
 این مثال سه چیز را بررسی می‌کند: فرمان به هندلر مناسب می‌رسد، پاسخ در چت مورد انتظار ساخته می‌شود، و شناسهٔ پیام اصلی برای reply حفظ می‌شود. از `TEST_TOKEN` فقط همراه با `MockTransport` استفاده کنید؛ نبود این شبیه‌ساز باعث درخواست واقعی به API خواهد شد.
 
+<a id="offline-restart"></a>
+
+## آزمون آفلاین توقف و بازیابی
+
+اگر می‌خواهید دریافت دوبارهٔ یک رویداد را هم امتحان کنید، آزمون زیر را از همان پوشهٔ حاوی `pyproject.toml` اجرا کنید. فایل SQLite موقت است و هیچ توکن یا درخواست واقعی لازم نیست.
+
+**ویندوز (PowerShell)**
+
+```powershell
+.\.venv\Scripts\python.exe -m unittest discover -s tests -p "test_project_stores.py" -k test_polling_and_host_webhook_isolate_two_projects_across_restart -v
+```
+
+**لینوکس و macOS (Bash)**
+
+```bash
+./.venv/bin/python -m unittest discover -s tests -p "test_project_stores.py" -k test_polling_and_host_webhook_isolate_two_projects_across_restart -v
+```
+
+در پایان باید `Ran 1 test` و `OK` ببینید. در این آزمون، پس از راه‌اندازی مجدد polling، رویداد قدیمی دوباره پردازش نمی‌شود. در وب‌هوک شبیه‌سازی‌شده هم اگر بعد از یک ارسال ساختگی خطا رخ دهد، رسید «نامشخص» می‌ماند و تحویل دوباره همان تابع را اجرا نمی‌کند. این نتیجه دربارهٔ همین سناریو و برنامهٔ آزمایشی است؛ تحویل واقعی یا اثر بیرونیِ دقیقاً یک‌بار را تضمین نمی‌کند.
+
 ## این تست‌ها چه چیزی را تأیید می‌کنند؟
 
 | بخش | مورد آزمایش |

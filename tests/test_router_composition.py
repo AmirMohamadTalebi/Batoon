@@ -27,6 +27,49 @@ class RouterCompositionTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.bot = AsyncMock(spec=bt.Bot)
 
+    async def test_composed_alias_with_empty_explicit_target_does_not_run_command(self):
+        sent = []
+
+        def receive(request):
+            self.assertTrue(request.url.path.endswith("/sendMessage"))
+            sent.append(json.loads(request.content))
+            return httpx.Response(200, json={"ok": True, "result": {
+                "message_id": 99, "chat": {"id": 10},
+            }})
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(receive), trust_env=False) as http:
+            section = bt.Router()
+
+            @section.command("search", aliases="find", filter=bt.filters.chat_type("group"))
+            async def search(inbound):
+                await inbound.reply("جست‌وجو: " + inbound.command_args)
+
+            app = bt.App(bt.Bot("synthetic-offline-token", http_client=http))
+            app.include_router(section)
+
+            @app.on_message
+            async def ordinary(inbound):
+                await inbound.reply("پیام معمولی")
+
+            for i, (text, username) in enumerate((
+                ("/FIND@MyBot  کفش  ورزشی", "mybot"),
+                ("/find@OtherBot کفش", "mybot"),
+                ("/find@ کفش", "mybot"),
+                ("/search@", None),
+                ("/find@MyBot کفش", None),
+                ("/find کفش", None),
+            ), 1):
+                update = message(i, text)
+                update["message"]["chat"] = {"id": 10, "type": "group"}
+                await app.dispatch(update, username=username)
+
+        self.assertEqual([payload["text"] for payload in sent], [
+            "جست‌وجو: کفش  ورزشی", "پیام معمولی", "پیام معمولی",
+            "پیام معمولی", "پیام معمولی", "جست‌وجو: کفش",
+        ])
+        self.assertEqual([payload["reply_to_message_id"] for payload in sent],
+                         [message(i, "")["message"]["message_id"] for i in range(1, 7)])
+
     async def test_app_composes_command_alias_filter_and_replies_through_bots_transport(self):
         requests = []
 

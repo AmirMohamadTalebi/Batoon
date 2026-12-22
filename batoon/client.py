@@ -122,10 +122,22 @@ class Bot:
         """Create a bot from a named environment variable, without exposing its value."""
         if not variable or "=" in variable or "\0" in variable:
             raise ValueError("A valid environment variable name is required.")
-        token = os.environ.get(variable)
-        if token is None or not token.strip():
-            raise ValueError(f"Set the {variable!r} environment variable to the bot token.")
-        return cls(token, http_client=http_client)
+        try:
+            token = os.environ.get(variable)
+        except UnicodeError:
+            # An unencodable name may hold a mistakenly pasted token.
+            pass
+        else:
+            if token is not None and token.strip():
+                return cls(token, http_client=http_client)
+            if variable == "BALE_BOT_TOKEN":
+                raise ValueError("Set the 'BALE_BOT_TOKEN' environment variable to the bot token.")
+            raise ValueError(
+                "Set the selected environment variable to the bot token. "
+                "Pass its name, not the token, to from_env()."
+            )
+        # Raise outside the except block: no key-bearing encoding error in the context.
+        raise ValueError("A valid environment variable name is required.")
 
     async def __aenter__(self) -> Self:
         return self
