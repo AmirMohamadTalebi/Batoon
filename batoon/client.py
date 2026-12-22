@@ -129,11 +129,17 @@ class Bot:
         try:
             payload = response.json()
         except ValueError:
-            raise ResponseError(
-                f"{method} returned invalid JSON (HTTP {response.status_code})."
-            ) from None
+            if not response.is_error:
+                raise ResponseError(
+                    f"{method} returned invalid JSON (HTTP {response.status_code})."
+                ) from None
+            payload = None
 
         if not isinstance(payload, dict):
+            if response.is_error:
+                raise APIError(
+                    response.status_code, None, f"{method} failed (HTTP {response.status_code})."
+                )
             raise ResponseError(f"{method} returned an unexpected response.")
 
         if response.is_error or payload.get("ok") is False:

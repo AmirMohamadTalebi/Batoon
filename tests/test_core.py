@@ -89,6 +89,60 @@ class PollingTests(unittest.IsolatedAsyncioTestCase):
             await bt.start_polling(bot, AsyncMock(spec=bt.Router), timeout=0)
         bot.call.assert_not_awaited()
 
+    async def test_gateway_http_response_retry_policy(self):
+        scenarios = (
+            # A successful second poll is processed using the original cursor.
+            ("recovery", [(502, "html"), (200, "update")], StopPolling, [1]),
+            ("limit", [(502, "html"), (503, "list"), (502, "empty"), (503, "html")],
+             bt.APIError, [1, 2, 4]),
+            ("429 html", [(429, "html")], bt.APIError, []),
+            ("429 json", [(429, "error")], bt.APIError, []),
+            ("invalid success", [(200, "html")], bt.ResponseError, []),
+            ("non-object success", [(200, "list")], bt.ResponseError, []),
+        )
+        for name, attempts, error_type, delays in scenarios:
+            with self.subTest(name=name):
+                offsets = []
+                store = AsyncMock(spec=bt.OffsetStore)
+                store.load.return_value = 17
+                router = AsyncMock(spec=bt.Router)
+
+                def transport(request):
+                    method = request.url.path.rsplit("/", 1)[-1]
+                    if method in {"getWebhookInfo", "getMe"}:
+                        return httpx.Response(200, json={"ok": True, "result": {}})
+                    self.assertEqual(method, "getUpdates")
+                    offsets.append(json.loads(request.content)["offset"])
+                    if len(offsets) > len(attempts):
+                        raise StopPolling
+                    status, body = attempts[len(offsets) - 1]
+                    if body == "update":
+                        return httpx.Response(status, json={"ok": True, "result": [{"update_id": 17}]})
+                    if body == "error":
+                        return httpx.Response(status, json={"ok": False, "error_code": status})
+                    return httpx.Response(status, text={"html": "<html>TEST_TOKEN</html>",
+                                                        "list": "[]", "empty": ""}[body])
+
+                async with httpx.AsyncClient(transport=httpx.MockTransport(transport)) as http:
+                    with patch("batoon.router.asyncio.sleep", new_callable=AsyncMock) as sleep:
+                        with self.assertRaises(error_type) as ctx:
+                            await bt.start_polling(bt.Bot("TEST_TOKEN", http_client=http),
+                                                   router, offset_store=store)
+                self.assertEqual([c.args[0] for c in sleep.await_args_list], delays)
+                self.assertNotIn("TEST_TOKEN", str(ctx.exception))
+                if name == "recovery":
+                    self.assertEqual(offsets, [17, 17, 18])
+                    router.dispatch.assert_awaited_once()
+                    store.save.assert_awaited_once_with(18)
+                else:
+                    self.assertEqual(offsets, [17] * len(attempts))
+                    router.dispatch.assert_not_awaited()
+                    store.save.assert_not_awaited()
+                    if isinstance(ctx.exception, bt.APIError):
+                        self.assertEqual(ctx.exception.status_code, attempts[-1][0])
+                        expected_code = 429 if name == "429 json" else None
+                        self.assertEqual(ctx.exception.error_code, expected_code)
+
     async def test_retry_backoff_is_bounded(self):
         bot = self.bot([{"url": ""}, *[bt.NetworkError("offline") for _ in range(4)]])
         with patch("batoon.router.asyncio.sleep", new_callable=AsyncMock) as sleep:
