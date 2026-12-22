@@ -1,0 +1,145 @@
+# مدل‌ها و API عمومی
+
+همهٔ نام‌های این صفحه از بستهٔ `batoon` قابل import هستند.
+
+## نام، معرفی و عکس پروفایل بازو
+
+`await bot.set_my_name(name)` مقدار `bool` و `await bot.get_my_name()` نام نمایشی بازو را به‌صورت `str` برمی‌گرداند. [مثال تنظیم نام بازو](client.md)
+
+`await bot.set_my_description(description)` مقدار `bool` و `await bot.get_my_description()` خود متن را به‌صورت `str` برمی‌گرداند. [مثال تنظیم و خواندن متن معرفی](client.md)
+
+`await bot.set_my_short_description(short_description)` مقدار `bool` و `await bot.get_my_short_description()` متن کوتاه پروفایل را به‌صورت `str` برمی‌گرداند. [مثال معرفی کوتاه پروفایل](client.md)
+
+`await bot.set_my_profile_photo(photo)` یک `Path` به تصویر محلی می‌گیرد و نتیجهٔ بولی برمی‌گرداند. [مثال آپلود لوگو](client.md)
+
+`await bot.remove_my_profile_photo()` عکس پروفایل بازو را حذف می‌کند و نتیجهٔ بولی برمی‌گرداند. [مثال حذف عکس](client.md)
+
+## تنظیمات بازو
+
+`await bot.set_my_settings(can_join_groups=..., has_topics_enabled=..., allows_users_to_create_topics=...)` نتیجهٔ بولی می‌دهد. هر گزینه یک `bool` اختیاری می‌پذیرد. [مثال تنظیم عضویت و تاپیک](client.md)
+
+## مدل‌ها
+
+| مدل | فیلدها و رفتار |
+| --- | --- |
+| `Chat` | `id`، `type`، `title`، `username`، `first_name` و `last_name` |
+| `BotCommand` | نام فرمان در `command` و توضیح آن در `description`. [ثبت و خواندن منوی فرمان‌ها](client.md) |
+| `ChatFullInfo` | خروجی `bot.get_chat()`، شامل فیلدهای `Chat` و `photo`، `bio`، `description`، `invite_link`، `linked_chat_id` و `raw` |
+| `ChatPhoto` | `small_file_id`، `small_file_unique_id`، `big_file_id` و `big_file_unique_id` |
+| `ForumTopic` | خروجی `bot.create_forum_topic(chat_id, name)`، شامل `message_thread_id: int` و `name: str`. [مثال ساخت تاپیک](client.md) |
+| `ForumTopicCreated` | رویداد ساخت تاپیک از `message.forum_topic_created`، با دادهٔ خام در `raw`. [مثال خوش‌آمدگویی](client.md) |
+| `ChatMember` | نقش فعلی، مدل `User` و مجوزهای عضو. از `bot.get_chat_member()` یا در فهرست `bot.get_chat_administrators()` در دسترس است |
+| `User` | مدل کاربر. از `message.sender` و `callback.sender` در دسترس است |
+| `PhotoSize` | `file_id`، `file_unique_id`، `width`، `height` و `file_size` اختیاری. از طریق `message.photo` در دسترس است |
+| `Video` | شناسه‌ها، ابعاد، مدت و اطلاعات اختیاری فایل. از طریق `message.video` در دسترس است |
+| `Document` | شناسه‌ها و نام، MIME و حجم اختیاری فایل. از طریق `message.document` در دسترس است |
+| `File` | خروجی `await bot.get_file(file_id)`، شامل `file_id`، `file_unique_id`، حجم، مسیر و پاسخ خام |
+| `Message` | `message_id`، `chat: Chat`، `text: str \| None`، `command_args: str`، `reply_to_message: Message \| None` و `raw`. متد `reply(text, **params)` ناهمگام است و مدل پیام ارسال‌شده را می‌دهد |
+| `CallbackQuery` | `id`، `data: str \| None` و `raw`. متد ناهمگام `answer(text=None, *, show_alert=False)` نتیجهٔ بولی را برمی‌گرداند. [حالت‌های پاسخ](callbacks.md) |
+| `Update` | `update_id`، `message: Message \| None`، `callback_query: CallbackQuery \| None` و `raw` |
+
+`Message.from_dict(bot, data)`، `CallbackQuery.from_dict(bot, data)` و `Update.from_dict(bot, data)` دادهٔ خام بله را به مدل تبدیل می‌کنند. Bot به مدل متصل است تا `reply()` و `answer()` بتوانند درخواست بفرستند.
+
+```python
+event = bt.Update.from_dict(bot, payload)
+if event.callback_query is not None:
+    print(event.callback_query.data)
+```
+
+## وضعیت موقت گفتگو
+
+`await bot.send_chat_action(chat_id, action)` یک `ChatAction` مثل `"typing"` می‌گیرد و نتیجهٔ بولی برمی‌گرداند. [مثال نمایش وضعیت پیش از گزارش](client.md)
+
+## تاپیک‌های گفتگوی خصوصی
+
+`message.message_thread_id` شناسهٔ تاپیک پیام دریافتی را به‌صورت `int | None` می‌دهد. [مثال خواندن شناسهٔ تاپیک](client.md)
+
+`await bot.edit_forum_topic(chat_id, message_thread_id, name)` نام تاپیک را عوض می‌کند و نتیجهٔ بولی برمی‌گرداند. [مثال تغییر نام تاپیک](client.md)
+
+`await bot.delete_forum_topic(chat_id, message_thread_id)` تاپیک را حذف می‌کند و نتیجهٔ بولی برمی‌گرداند. [مثال حذف تاپیک آزمایشی](client.md)
+
+## فیلدهای User
+
+| فیلد | کاربرد |
+| --- | --- |
+| `id` | شناسهٔ عددی و یکتای کاربر یا بازو |
+| `first_name` و `last_name` | نام و نام خانوادگی |
+| `username` | نام کاربری |
+| `is_bot` | اگر فرستنده بازو باشد، `True` است |
+| `language_code` | کد زبان کاربر، در صورت وجود |
+| `has_main_web_app` | وضعیت داشتن مینی‌اپ اصلی بازو |
+| `has_topics_enabled` | وضعیت تاپیک در گفتگوهای خصوصی بازو |
+| `allows_users_to_create_topics` | اجازهٔ ایجاد و حذف تاپیک توسط کاربر |
+| `can_join_groups` | امکان اضافه شدن بازو به گروه |
+| `raw` | دیکشنری اصلی کاربر، شامل فیلدهای اضافه‌ای که بله فرستاده |
+
+جز `id`، فیلدی که در داده نباشد `None` می‌گیرد. چهار فیلد مربوط به تنظیمات بازو از پاسخ `getMe` می‌آیند. برای مدل‌کردن آن پاسخ می‌توانید از `bt.User.from_dict(await bot.get_me())` استفاده کنید. [ساختار User در بله](https://docs.bale.ai/#user)
+
+## فیلدهای ChatMember
+
+| فیلد | کاربرد |
+| --- | --- |
+| `status` | نقش گزارش‌شده توسط بله، مثل `creator`، `administrator`، `member` یا `restricted` |
+| `user` | مدل `User` عضو |
+| `can_pin_messages`، `can_delete_messages` | دسترسی سنجاق و حذف پیام |
+| `can_manage_video_chats`، `can_restrict_members`، `can_promote_members` | مدیریت تماس، محدودکردن اعضا و ارتقای نقش |
+| `can_change_info`، `can_invite_users` | تغییر اطلاعات گفتگو و دعوت اعضا |
+| `can_post_stories`، `can_post_messages`، `can_edit_messages` | مجوزهای انتشار ماجرا، ارسال و ویرایش پیام |
+| `is_member`، `can_send_messages`، `can_send_audios`، `can_send_documents`، `can_send_photos`، `can_send_videos` | وضعیت و دسترسی‌های ارسال عضو محدودشده |
+| `raw` | پاسخ خام بله |
+
+مجوزی که بله نفرستاده باشد `None` است. مالک گروه با نقش `creator` شناخته می‌شود و ممکن است پرچم‌های جداگانهٔ مجوز را نداشته باشد. [مثال بررسی نقش و مجوز سنجاق](routing.md) · [ساختار ChatMember در بله](https://docs.bale.ai/#chatmember)
+
+`await bot.get_chat_members_count(chat_id)` تعداد اعضای گفتگو را به‌صورت `int` برمی‌گرداند. [مثال فرمان /stats](client.md)
+
+## Router و دریافت
+
+| عضو | قرارداد |
+| --- | --- |
+| `Router.command(name, *, aliases=(), filter=None)` | ثبت هندلر فرمان و نام‌های جایگزین با شرط اختیاری |
+| `Router.on_message` | دکوراتور پیام عمومی با یک Message |
+| `Router.on_message(filter)` | دکوراتور پیام با [شرط متن یا رسانه](filters.md) |
+| `Router.callback(data)` | دکوراتور هندلر CallbackQuery برای تطبیق دقیق داده |
+| `Router.on_callback` | دکوراتور عمومی برای callbackهایی که مسیر اختصاصی ندارند |
+| `await router.dispatch(bot, update, username=None)` | قبول دیکشنری خام یا Update |
+| `run_polling(bot, router, *, offset_store=None, on_error=None)` | اجرای مستقل |
+| `await start_polling(bot, router, *, offset_store=None, timeout=20, on_error=None)` | اجرا در حلقهٔ رویداد موجود |
+| `on_error` | تابع ناهمگام اختیاری با ورودی `(update_id: int, error: Exception)`. [مثال ثبت خطا](updates.md) |
+| `OffsetStore` | پروتکل دارای `async load() -> int \| None` و `async save(offset: int) -> None` |
+| `SQLiteOffsetStore(path)` | پیاده‌سازی آمادهٔ `OffsetStore` برای فایل SQLite محلی. [مثال استفاده در polling](updates.md) |
+
+## دکمه و کیبورد
+
+`CallbackQuery.message` از نوع `Message | None` است. برای ویرایش از `await message.edit_text(text, reply_markup=...)`، `await message.edit_caption(caption, reply_markup=...)` و `await message.edit_reply_markup(reply_markup)` استفاده کنید. خروجی، نتیجهٔ خام بله است. [حالت‌های حفظ و حذف کیبورد](callbacks.md)
+
+| عضو | قرارداد |
+| --- | --- |
+| `InlineButton.callback(text, data, *, style=None)` | دکمهٔ callback |
+| `InlineButton.link(text, url, *, style=None)` | دکمهٔ لینک |
+| `InlineButton.copy_text(text, value, *, style=None)` | کپی متن |
+| `InlineButton.web_app(text, url, *, style=None)` | باز کردن مینی‌اپ HTTPS |
+| `InlineButton.disabled(text)` | دکمهٔ غیرفعال |
+| `ButtonStyle` | یکی از `"primary"`، `"success"` یا `"danger"` |
+| `InlineButton.to_dict()` | تبدیل دکمه به قالب ارسالی |
+| `InlineRow(*buttons)` | ساخت ردیف با ۱ تا ۴ دکمه. `to_list()` دادهٔ ارسالی ردیف را می‌دهد |
+| `InlineKeyboard(*rows)` | کیبورد خالی یا با ردیف‌های آماده |
+| `keyboard.row(*buttons)` | افزودن یک ردیف و برگرداندن همان کیبورد |
+| `keyboard.to_dict()` | قالب `reply_markup` برای وب‌سرویس بله |
+
+امضاها و مثال‌های Bot و خطاها در [مرجع کلاینت](client.md) و نمونهٔ انتها‌به‌انتها در [راهنمای کیبورد](keyboard.md) آمده‌اند.
+
+## کپی، فوروارد و حذف پیام
+
+`await message.copy_to(chat_id)` و `await bot.copy_message(chat_id, from_chat_id, message_id)` پیام را در مقصد کپی می‌کنند و شناسهٔ عددی نسخهٔ جدید را برمی‌گردانند. [مثال کپی به کانال آرشیو](routing.md)
+
+`await message.forward_to(chat_id)` و `await bot.forward_message(chat_id, from_chat_id, message_id)` مدل `Message` پیام فورواردشده را برمی‌گردانند. [مثال فوروارد به گروه مدیران](routing.md)
+
+`await message.delete()` و `await bot.delete_message(chat_id, message_id)` نتیجهٔ بولی حذف را برمی‌گردانند. [مثال حذف با ریپلای و مجوزهای لازم](routing.md)
+
+## سنجاق پیام
+
+`await message.pin()` و `await message.unpin()` همان پیام را سنجاق می‌کنند یا از سنجاق برمی‌دارند. اگر شناسه‌ها را دارید، از `await bot.pin_chat_message(chat_id, message_id)` و `await bot.unpin_chat_message(chat_id, message_id)` استفاده کنید. نتیجهٔ هر چهار متد بولی است. [مثال فرمان‌ها و مجوزهای لازم](routing.md)
+
+## دانلود رسانه
+
+`await bot.download_file(file_id, destination)` و میان‌برهای `await message.download_photo(destination)`، `await message.download_video(destination)` و `await message.download_document(destination)` مسیر ذخیره‌شده را به‌شکل `Path` برمی‌گردانند. هر چهار متد `max_size=` را به‌عنوان سقف اختیاری دانلود برحسب بایت می‌پذیرند. [مثال‌های دانلود](media.md)

@@ -1,0 +1,208 @@
+# فیلترهای پیام
+
+با `@router.on_message(filter)` برای یک نوع یا محتوای خاص هندلر ثبت کنید. هر هندلر یک `Message` می‌گیرد.
+
+## مثال کامل
+
+```python
+import os
+
+import batoon as bt
+
+router = bt.Router()
+f = bt.filters
+
+
+@router.command("start")
+async def start(message):
+    await message.reply("متن، عکس یا ویدیو بفرست.")
+
+
+@router.on_message(f.text("سلام"))
+async def hello(message):
+    await message.reply("سلام! خوش اومدی.")
+
+
+@router.on_message(f.emoji("👋"))
+async def wave(message):
+    await message.reply("👋")
+
+
+@router.on_message(f.text)
+async def other_text(message):
+    await message.reply(f"متنت رو گرفتم: {message.text}")
+
+
+@router.on_message(f.photo(max_size=1_000_000))
+async def small_photo(message):
+    if photo := message.best_photo:
+        print(photo.file_id, photo.file_unique_id, photo.file_size)
+    await message.reply(message.caption or "عکس رو گرفتم.")
+
+
+@router.on_message(f.photo)
+async def other_photo(message):
+    await message.reply("عکس دریافت شد.")
+
+
+@router.on_message(f.video(max_duration=30, max_size=5_000_000))
+async def short_video(message):
+    await message.reply("ویدیوی کوتاه دریافت شد.")
+
+
+@router.on_message(f.video)
+async def other_video(message):
+    await message.reply("ویدیو دریافت شد.")
+
+
+@router.on_message
+async def fallback(message):
+    await message.reply("پیام دریافت شد.")
+
+
+bt.run_polling(bt.Bot(os.environ["BALE_BOT_TOKEN"]), router)
+```
+
+## ترتیب اجرا
+
+۱. اگر نام فرمان و [فیلتر اختیاری آن](routing.md) تطبیق داشته باشند، هندلر همان فرمان اجرا می‌شود.
+۲. سپس فیلترها به ترتیب ثبت بررسی می‌شوند و اولین تطبیق اجرا می‌شود.
+۳. اگر هیچ فیلتری تطبیق نداشته باشد، هندلر عمومی `@router.on_message` اجرا می‌شود.
+
+برای هر پیام حداکثر یک هندلر اجرا می‌شود. فیلتر دقیق «سلام» را قبل از متن عمومی و فیلتر حجم یا زمان را قبل از نوع عمومی عکس یا ویدیو ثبت کنید.
+
+## ترکیب فیلترها با `&`، `|` و `~`
+
+- `a & b` یعنی هر دو شرط برقرار باشند. اگر شرط اول رد شود، دومی بررسی نمی‌شود.
+- `a | b` یعنی حداقل یک شرط برقرار باشد. اگر شرط اول برقرار باشد، دومی بررسی نمی‌شود.
+- `~a` نتیجهٔ شرط را برعکس می‌کند.
+
+در پایتون `~` قبل از `&` و `&` قبل از `|` اعمال می‌شود. از پرانتز برای مشخص کردن گروه شرط‌ها استفاده کنید.
+
+```python
+@router.on_message((f.photo | f.video) & f.chat_type("private"))
+async def private_media(message: bt.Message):
+    await message.reply("رسانه در گفتگوی خصوصی دریافت شد.")
+
+
+@router.on_message(f.text & f.chat_type("private") & ~f.sender_id(admin_id))
+async def other_private_text(message: bt.Message):
+    await message.reply("متن دریافت شد.")
+```
+
+مثال اول عکس و ویدیو را فقط در گفتگوی خصوصی می‌گیرد. مثال دوم متن خصوصی‌ای را می‌گیرد که شرط شناسهٔ مدیر روی آن برقرار نیست. برای اینکه فقط کاربران مشخصِ غیرمدیر را بگیرید، شرط `f.has_sender` را هم اضافه کنید.
+
+### فرستندهٔ مشخص یا ناشناس
+
+`f.has_sender` وقتی تطبیق دارد که `message.sender` یک کاربر باشد. `~f.has_sender` پیام‌هایی را می‌گیرد که `message.sender` آن‌ها `None` است، از جمله پیام ارسال‌شده از طرف کانال یا مدیر ناشناس.
+
+| فرستنده | `~f.has_sender` | `~f.sender_id(admin_id)` | `f.has_sender & ~f.sender_id(admin_id)` |
+| --- | --- | --- | --- |
+| مدیر | رد | رد | رد |
+| کاربر مشخصِ غیرمدیر | رد | قبول | قبول |
+| بدون کاربر مشخص | قبول | قبول | رد |
+
+```python
+@router.on_message(f.text & ~f.has_sender)
+async def text_without_sender(message: bt.Message):
+    print("متن بدون فرستندهٔ کاربری مشخص:", message.text)
+
+
+@router.on_message(f.text & f.has_sender & ~f.sender_id(admin_id))
+async def non_admin_text(message: bt.Message):
+    await message.reply("پیام شما دریافت شد.")
+```
+
+این دو هندلر را پیش از هندلر عمومی متن ثبت کنید. اگر `f.has_sender` را از هندلر دوم بردارید، فیلترش می‌تواند متن بدون فرستندهٔ مشخص را هم بپذیرد، چون شناسهٔ مدیر روی آن تطبیق پیدا نمی‌کند.
+
+### مثال کامل عکس در گفتگوی خصوصی مدیر
+
+پس از [نصب و تنظیم توکن](quickstart.md)، `BALE_ADMIN_ID` را روی شناسهٔ عددی حساب مدیر تنظیم کنید. در PowerShell می‌توانید از `$env:BALE_ADMIN_ID = "123456789"` استفاده کنید.
+
+```python
+import os
+
+import batoon as bt
+
+router = bt.Router()
+admin_id = int(os.environ["BALE_ADMIN_ID"])
+f = bt.filters
+
+private_admin_photo = f.photo & f.chat_type("private") & f.sender_id(admin_id)
+
+
+@router.on_message(private_admin_photo)
+async def admin_photo(message: bt.Message):
+    await message.reply("عکس مدیر در گفتگوی خصوصی دریافت شد.")
+
+
+@router.on_message(f.photo)
+async def other_photo(message: bt.Message):
+    await message.reply("این عکس شرایط هندلر مدیر را ندارد.")
+
+
+bt.run_polling(bt.Bot(os.environ["BALE_BOT_TOKEN"]), router)
+```
+
+عکس خصوصی مدیر به `admin_photo` می‌رسد. عکس کاربر دیگر یا عکس مدیر در گروه به `other_photo` می‌رسد. ترتیب ثبت مهم است. اگر فیلتر عمومی عکس را اول ثبت کنید، همان هندلر عمومی اجرا می‌شود. برای قید حجم، در ترکیب بالا `f.photo` را با `f.photo(max_size=1_000_000)` جایگزین کنید.
+
+`chat_type("private")` مقدار `message.chat.type` را بررسی می‌کند. `sender_id(admin_id)` شناسهٔ `message.sender` را بررسی می‌کند. اگر پیام کاربر مشخصی نداشته باشد، مثل پیام کانال یا مدیر ناشناس، شرط شناسه تطبیق پیدا نمی‌کند.
+
+## محدود کردن هندلر به یک تاپیک مشخص
+
+`f.thread_id(topic_id)` شناسهٔ تاپیک پیام را بررسی می‌کند. آن را با `f.chat_id(chat_id)` ترکیب کنید تا هر دو شناسه تطبیق داشته باشند. پیام بدون شناسهٔ تاپیک به این هندلر نمی‌رسد.
+
+```python
+import batoon as bt
+
+router = bt.Router()
+f = bt.filters
+chat_id = 123456789  # شناسهٔ گفتگوی خصوصی
+topic_id = 42  # شناسهٔ تاپیک پشتیبانی در همین گفتگو
+
+
+@router.on_message(f.chat_id(chat_id) & f.thread_id(topic_id))
+async def support_topic(message: bt.Message):
+    await message.reply("پیام در تاپیک پشتیبانی دریافت شد.")
+```
+
+شناسه‌ها را با مقادیر گفتگوی خودتان جایگزین کنید. شناسهٔ تاپیک را می‌توانید از `topic.message_thread_id` بعد از ساخت موضوع یا از `message.message_thread_id` در پیام دریافتی بخوانید. [راهنمای کار با تاپیک](client.md)
+
+## عکس و کپشن
+
+`message.photo` یک tuple از همهٔ اندازه‌هایی است که بله فرستاده. هر `PhotoSize` پنج فیلد دارد.
+
+| فیلد | کاربرد |
+| --- | --- |
+| `file_id` | شناسهٔ دریافت یا استفادهٔ دوباره از فایل |
+| `file_unique_id` | شناسهٔ پایدار برای تشخیص تکرار |
+| `width`، `height` | ابعاد به پیکسل |
+| `file_size` | حجم به بایت یا `None` در صورت نبود مقدار |
+
+متن کپشن از `message.caption` و بخش‌های دارای قالب یا نشانه از `message.caption_entities` در دسترس‌اند. کپشن در `message.text` قرار نمی‌گیرد و عکس کپشن‌دار با فیلتر `text` تطبیق ندارد. برای فیلتر کردن کپشن عکس بنویسید `f.photo(caption="نمونه")`. پیام بدون عکس، tuple خالی دارد. [ساختار PhotoSize در بله](https://docs.bale.ai/#photosize)
+
+شرط‌های عکس روی نسخهٔ دارای بیشترین مساحت اعمال می‌شوند. اگر حجم ثبت نشده باشد، فیلتر حجم تطبیق ندارد و هندلر عمومی عکس می‌تواند آن پیام را بگیرد.
+
+## شرط‌های قابل استفاده
+
+| فیلتر | شرط‌ها و نمونه |
+| --- | --- |
+| `text` | متن کامل یا بخشی از متن. `f.text("سلام")`، `f.text(contains="راهنما", ignore_case=True)` |
+| `emoji` | توالی دقیق ایموجی به عنوان تمام متن. `f.emoji("👋")` |
+| `chat_type` | نوع گفتگو، مثل `f.chat_type("private")` یا `f.chat_type("group")` |
+| `chat_id` | تطبیق دقیق شناسهٔ عددی گفتگو، مثل `f.chat_id(group_id)`. [مثال محدود کردن فرمان به یک گروه](routing.md) |
+| `thread_id` | تطبیق دقیق شناسهٔ عددی تاپیک، مثل `f.thread_id(topic_id)` |
+| `sender_id` | شناسهٔ عددی کاربر فرستنده، مثل `f.sender_id(123456789)` |
+| `has_sender` | وجود فرستندهٔ کاربری. با `~f.has_sender` پیام‌های بدون کاربر مشخص را بگیرید |
+| `reply_to` | بررسی شرط روی پیام اصلی. مثلاً `f.reply_to(f.photo)` فقط ریپلای به عکس را می‌پذیرد. [مثال فرمان /save](routing.md) |
+| `photo` | حجم، شناسهٔ فایل، عرض، ارتفاع و کپشن. `f.photo(min_width=800, max_height=1600)` |
+| `video` | حجم، شناسه، عرض، ارتفاع، مدت، MIME، نام فایل و کپشن. `f.video(max_duration=60, mime_type="video/mp4")` |
+| `animation` | شرط‌های ویدیو. `f.animation(mime_type="image/gif")` |
+| `audio` | حجم، شناسه، مدت، MIME، نام فایل، عنوان و کپشن. `f.audio(title="نمونه", min_duration=10)` |
+| `voice` | شناسه یا کپشن. اگر سرور متادیتای حجم، مدت یا MIME را هم بدهد، می‌توان با آن‌ها شرط گذاشت. `f.voice(file_unique_id="stable-id")` |
+| `document` | حجم، شناسه، MIME، نام فایل و کپشن. `f.document(mime_type="application/pdf")` |
+| `sticker` | حجم، شناسه، عرض، ارتفاع و نوع. `f.sticker(sticker_type="regular")` |
+
+برای رسانه‌ها می‌توانید از `file_id=` یا `file_unique_id=` جهت تشخیص یک فایل مشخص استفاده کنید. شرط‌ها با هم اعمال می‌شوند. حداقل و حداکثر شامل خود عدد هستند. حجم با `min_size` و `max_size` برحسب بایت، زمان با `min_duration` و `max_duration` برحسب ثانیه و ابعاد با `min_width`، `max_width`، `min_height` و `max_height` برحسب پیکسل‌ سنجیده می‌شوند.
+
+اگر متادیتای لازم در آپدیت نباشد، فیلتر مشروط تطبیق ندارد. انیمیشن در بله ممکن است همراه با فیلد سند بیاید. Batoon آن را برای مسیر `animation` در نظر می‌گیرد. [انواع پیام در بله](https://docs.bale.ai/#message)

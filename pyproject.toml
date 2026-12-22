@@ -1,0 +1,13 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "batoon"
+version = "0.4.40"
+description = "Async client and router for the Bale Bot API"
+requires-python = ">=3.11"
+dependencies = ["httpx>=0.28,<1"]
+
+[tool.setuptools.packages.find]
+include = ["batoon*"]

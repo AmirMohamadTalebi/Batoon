@@ -1,0 +1,48 @@
+site_name: Batoon
+site_description: مستندات فارسی کتابخانهٔ پایتون بازوی بله
+theme:
+  name: material
+  language: fa
+  direction: rtl
+  font: false
+  palette:
+    scheme: slate
+    primary: custom
+    accent: custom
+  features:
+    - content.code.copy
+    - navigation.footer
+extra_css:
+  - stylesheets/batoon.css
+plugins:
+  - search:
+      lang: en
+      separator: '[\s\u200c\-._/]+'
+markdown_extensions:
+  - pymdownx.highlight
+  - pymdownx.superfences
+  - tables
+  - toc:
+      permalink: true
+nav:
+  - خانه: index.md
+  - شروع:
+      - نصب و اولین ربات: quickstart.md
+  - پیام‌ها و فایل‌ها:
+      - پیام‌ها و مسیریابی: routing.md
+      - فیلترهای پیام: filters.md
+      - ارسال عکس، ویدیو و فایل: media.md
+  - دکمه‌ها و تعامل:
+      - انواع دکمه و ساخت کیبورد: keyboard.md
+      - دریافت و پاسخ به callback: callbacks.md
+  - اجرا و استقرار:
+      - Polling و Webhook: updates.md
+  - ربات‌های نمونه:
+      - فهرست نمونه‌ها: examples/index.md
+      - تأیید و لغو سفارش: examples/order-confirmation.md
+      - مدیریت و اشتراک فایل با لینک: examples/file-links.md
+  - مرجع:
+      - خلاصهٔ دستورها: api-at-a-glance.md
+      - کلاینت و خطاها: client.md
+      - مدل‌ها و API عمومی: reference.md
+  - نسخه‌ها و به‌روزرسانی‌ها: releases.md

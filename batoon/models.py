@@ -1,0 +1,507 @@
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from enum import Enum
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Self
+
+from .keyboard import InlineKeyboard
+
+if TYPE_CHECKING:
+    from .client import Bot
+
+
+class _MarkupDefault(Enum):
+    KEEP = "keep"
+
+
+@dataclass(frozen=True, slots=True)
+class ForumTopic:
+    message_thread_id: int
+    name: str
+
+
+@dataclass(frozen=True, slots=True)
+class ForumTopicCreated:
+    raw: dict[str, Any] = field(repr=False)
+
+
+@dataclass(frozen=True, slots=True)
+class BotCommand:
+    command: str
+    description: str
+
+
+@dataclass(frozen=True, slots=True)
+class User:
+    id: int
+    first_name: str | None = None
+    is_bot: bool | None = None
+    last_name: str | None = None
+    username: str | None = None
+    language_code: str | None = None
+    has_main_web_app: bool | None = None
+    has_topics_enabled: bool | None = None
+    allows_users_to_create_topics: bool | None = None
+    can_join_groups: bool | None = None
+    raw: dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> Self:
+        return cls(
+            id=data["id"],
+            first_name=data.get("first_name"),
+            is_bot=data.get("is_bot"),
+            last_name=data.get("last_name"),
+            username=data.get("username"),
+            language_code=data.get("language_code"),
+            has_main_web_app=data.get("has_main_web_app"),
+            has_topics_enabled=data.get("has_topics_enabled"),
+            allows_users_to_create_topics=data.get("allows_users_to_create_topics"),
+            can_join_groups=data.get("can_join_groups"),
+            raw=data,
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class ChatMember:
+    status: str
+    user: User
+    can_pin_messages: bool | None = None
+    can_delete_messages: bool | None = None
+    can_manage_video_chats: bool | None = None
+    can_restrict_members: bool | None = None
+    can_promote_members: bool | None = None
+    can_change_info: bool | None = None
+    can_invite_users: bool | None = None
+    can_post_stories: bool | None = None
+    can_post_messages: bool | None = None
+    can_edit_messages: bool | None = None
+    is_member: bool | None = None
+    can_send_messages: bool | None = None
+    can_send_audios: bool | None = None
+    can_send_documents: bool | None = None
+    can_send_photos: bool | None = None
+    can_send_videos: bool | None = None
+    raw: dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> Self:
+        def flag(name: str) -> bool | None:
+            value = data.get(name)
+            return value if isinstance(value, bool) else None
+
+        return cls(
+            status=data["status"],
+            user=User.from_dict(data["user"]),
+            can_pin_messages=flag("can_pin_messages"),
+            can_delete_messages=flag("can_delete_messages"),
+            can_manage_video_chats=flag("can_manage_video_chats"),
+            can_restrict_members=flag("can_restrict_members"),
+            can_promote_members=flag("can_promote_members"),
+            can_change_info=flag("can_change_info"),
+            can_invite_users=flag("can_invite_users"),
+            can_post_stories=flag("can_post_stories"),
+            can_post_messages=flag("can_post_messages"),
+            can_edit_messages=flag("can_edit_messages"),
+            is_member=flag("is_member"),
+            can_send_messages=flag("can_send_messages"),
+            can_send_audios=flag("can_send_audios"),
+            can_send_documents=flag("can_send_documents"),
+            can_send_photos=flag("can_send_photos"),
+            can_send_videos=flag("can_send_videos"),
+            raw=data,
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class Chat:
+    id: int
+    type: str | None = None
+    title: str | None = None
+    username: str | None = None
+    first_name: str | None = None
+    last_name: str | None = None
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> Self:
+        return cls(
+            id=data["id"],
+            type=data.get("type"),
+            title=data.get("title"),
+            username=data.get("username"),
+            first_name=data.get("first_name"),
+            last_name=data.get("last_name"),
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class ChatPhoto:
+    small_file_id: str
+    small_file_unique_id: str
+    big_file_id: str
+    big_file_unique_id: str
+
+
+@dataclass(frozen=True, slots=True)
+class ChatFullInfo(Chat):
+    photo: ChatPhoto | None = None
+    bio: str | None = None
+    description: str | None = None
+    invite_link: str | None = None
+    linked_chat_id: str | None = None
+    raw: dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> Self:
+        photo = data.get("photo")
+        return cls(
+            id=data["id"],
+            type=data.get("type"),
+            title=data.get("title"),
+            username=data.get("username"),
+            first_name=data.get("first_name"),
+            last_name=data.get("last_name"),
+            photo=ChatPhoto(
+                small_file_id=photo["small_file_id"],
+                small_file_unique_id=photo["small_file_unique_id"],
+                big_file_id=photo["big_file_id"],
+                big_file_unique_id=photo["big_file_unique_id"],
+            ) if isinstance(photo, dict) else None,
+            bio=data.get("bio"),
+            description=data.get("description"),
+            invite_link=data.get("invite_link"),
+            linked_chat_id=data.get("linked_chat_id"),
+            raw=data,
+        )
+
+
+def _entity_data(value: object) -> dict[str, Any] | None:
+    return value if isinstance(value, dict) and type(value.get("id")) is int else None
+
+
+@dataclass(frozen=True, slots=True)
+class PhotoSize:
+    file_id: str
+    file_unique_id: str
+    width: int
+    height: int
+    file_size: int | None = None
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> Self:
+        return cls(
+            data["file_id"], data["file_unique_id"], data["width"],
+            data["height"], data.get("file_size"),
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class File:
+    file_id: str
+    file_unique_id: str
+    file_size: int | None = None
+    file_path: str | None = None
+    raw: dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
+
+
+@dataclass(frozen=True, slots=True)
+class Document:
+    file_id: str
+    file_unique_id: str
+    file_name: str | None = None
+    mime_type: str | None = None
+    file_size: int | None = None
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> Self:
+        return cls(
+            file_id=data["file_id"], file_unique_id=data["file_unique_id"],
+            file_name=data.get("file_name"), mime_type=data.get("mime_type"),
+            file_size=data.get("file_size"),
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class Video:
+    file_id: str
+    file_unique_id: str
+    width: int
+    height: int
+    duration: int
+    file_name: str | None = None
+    mime_type: str | None = None
+    file_size: int | None = None
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> Self:
+        return cls(
+            file_id=data["file_id"], file_unique_id=data["file_unique_id"],
+            width=data["width"], height=data["height"], duration=data["duration"],
+            file_name=data.get("file_name"), mime_type=data.get("mime_type"),
+            file_size=data.get("file_size"),
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class Message:
+    message_id: int
+    chat: Chat
+    text: str | None
+    raw: dict[str, Any] = field(repr=False)
+    _bot: Bot = field(repr=False, compare=False)
+
+    def _command_parts(self) -> tuple[str, str] | None:
+        if not isinstance(self.text, str) or not self.text.startswith("/"):
+            return None
+        command, *args = self.text.split(maxsplit=1)
+        return command[1:], args[0].strip() if args else ""
+
+    @property
+    def command_args(self) -> str:
+        parts = self._command_parts()
+        return parts[1] if parts is not None else ""
+
+    @property
+    def message_thread_id(self) -> int | None:
+        thread_id = self.raw.get("message_thread_id")
+        return thread_id if type(thread_id) is int else None
+
+    @property
+    def forum_topic_created(self) -> ForumTopicCreated | None:
+        event = self.raw.get("forum_topic_created")
+        return ForumTopicCreated(raw=event) if isinstance(event, dict) else None
+
+    @property
+    def sender(self) -> User | None:
+        if self.sender_chat is not None:
+            return None
+        data = _entity_data(self.raw.get("from"))
+        return User.from_dict(data) if data is not None else None
+
+    @property
+    def sender_chat(self) -> Chat | None:
+        data = _entity_data(self.raw.get("sender_chat"))
+        return Chat.from_dict(data) if data is not None else None
+
+    @property
+    def forward_from(self) -> User | None:
+        data = _entity_data(self.raw.get("forward_from"))
+        return User.from_dict(data) if data is not None else None
+
+    @property
+    def forward_from_chat(self) -> Chat | None:
+        data = _entity_data(self.raw.get("forward_from_chat"))
+        return Chat.from_dict(data) if data is not None else None
+
+    @property
+    def forward_from_message_id(self) -> int | None:
+        return self.raw.get("forward_from_message_id")
+
+    @property
+    def forward_date(self) -> int | None:
+        return self.raw.get("forward_date")
+
+    @property
+    def photo(self) -> tuple[PhotoSize, ...]:
+        return tuple(PhotoSize.from_dict(size) for size in self.raw.get("photo", ()))
+
+    @property
+    def best_photo(self) -> PhotoSize | None:
+        return max(self.photo, key=lambda size: size.width * size.height, default=None)
+
+    @property
+    def video(self) -> Video | None:
+        data = self.raw.get("video")
+        return Video.from_dict(data) if isinstance(data, dict) else None
+
+    @property
+    def document(self) -> Document | None:
+        data = self.raw.get("document")
+        return Document.from_dict(data) if isinstance(data, dict) else None
+
+    @property
+    def caption(self) -> str | None:
+        return self.raw.get("caption")
+
+    @property
+    def caption_entities(self) -> tuple[dict[str, Any], ...]:
+        return tuple(self.raw.get("caption_entities", ()))
+
+    async def download_photo(
+        self, destination: Path | str, *, max_size: int | None = None,
+    ) -> Path:
+        photo = self.best_photo
+        if photo is None:
+            raise ValueError("This message has no photo.")
+        return await self._bot.download_file(photo.file_id, destination, max_size=max_size)
+
+    async def download_video(
+        self, destination: Path | str, *, max_size: int | None = None,
+    ) -> Path:
+        video = self.video
+        if video is None:
+            raise ValueError("This message has no video.")
+        return await self._bot.download_file(video.file_id, destination, max_size=max_size)
+
+    async def download_document(
+        self, destination: Path | str, *, max_size: int | None = None,
+    ) -> Path:
+        document = self.document
+        if document is None:
+            raise ValueError("This message has no document.")
+        return await self._bot.download_file(document.file_id, destination, max_size=max_size)
+
+    @classmethod
+    def from_dict(cls, bot: Bot, data: dict[str, Any]) -> Self:
+        return cls(data["message_id"], Chat.from_dict(data["chat"]), data.get("text"), data, bot)
+
+    @classmethod
+    def _from_optional_dict(cls, bot: Bot, data: object) -> Self | None:
+        if not isinstance(data, dict) or type(data.get("message_id")) is not int:
+            return None
+        if _entity_data(data.get("chat")) is None:
+            return None
+        return cls.from_dict(bot, data)
+
+    @property
+    def reply_to_message(self) -> Message | None:
+        return Message._from_optional_dict(self._bot, self.raw.get("reply_to_message"))
+
+    def _set_reply_defaults(self, params: dict[str, Any]) -> None:
+        params.setdefault("reply_to_message_id", self.message_id)
+        thread_id = self.message_thread_id
+        if thread_id is not None:
+            params.setdefault("message_thread_id", thread_id)
+
+    async def delete(self) -> bool:
+        return await self._bot.delete_message(self.chat.id, self.message_id)
+
+    async def pin(self) -> bool:
+        return await self._bot.pin_chat_message(self.chat.id, self.message_id)
+
+    async def unpin(self) -> bool:
+        return await self._bot.unpin_chat_message(self.chat.id, self.message_id)
+
+    async def forward_to(self, chat_id: int | str) -> Message:
+        return await self._bot.forward_message(chat_id, self.chat.id, self.message_id)
+
+    async def copy_to(self, chat_id: int | str) -> int:
+        return await self._bot.copy_message(chat_id, self.chat.id, self.message_id)
+
+    async def reply(self, text: str, **params: Any) -> Self:
+        self._set_reply_defaults(params)
+        result = await self._bot.send_message(self.chat.id, text, **params)
+        return type(self).from_dict(self._bot, result)
+
+    async def reply_photo(self, photo: Path | str, **params: Any) -> Message:
+        self._set_reply_defaults(params)
+        return await self._bot.send_photo(self.chat.id, photo, **params)
+
+    async def reply_video(self, video: Path | str, **params: Any) -> Message:
+        self._set_reply_defaults(params)
+        return await self._bot.send_video(self.chat.id, video, **params)
+
+    async def reply_document(self, document: Path | str, **params: Any) -> Message:
+        self._set_reply_defaults(params)
+        return await self._bot.send_document(self.chat.id, document, **params)
+
+    async def edit_text(
+        self, text: str, *,
+        reply_markup: InlineKeyboard | dict[str, Any] | None | _MarkupDefault = _MarkupDefault.KEEP,
+        **params: Any,
+    ) -> dict[str, Any] | bool:
+        self._set_edit_markup(params, reply_markup)
+        return await self._edit("editMessageText", text=text, **params)
+
+    async def edit_caption(
+        self, caption: str, *,
+        reply_markup: InlineKeyboard | dict[str, Any] | None | _MarkupDefault = _MarkupDefault.KEEP,
+        **params: Any,
+    ) -> dict[str, Any] | bool:
+        self._set_edit_markup(params, reply_markup)
+        return await self._edit("editMessageCaption", caption=caption, **params)
+
+    def _set_edit_markup(
+        self, params: dict[str, Any],
+        reply_markup: InlineKeyboard | dict[str, Any] | None | _MarkupDefault,
+    ) -> None:
+        if reply_markup is _MarkupDefault.KEEP:
+            existing = self.raw.get("reply_markup")
+            if isinstance(existing, dict):
+                params["reply_markup"] = existing
+        else:
+            params["reply_markup"] = self._encode_edit_markup(reply_markup)
+
+    async def edit_reply_markup(
+        self, reply_markup: InlineKeyboard | dict[str, Any] | None,
+    ) -> dict[str, Any] | bool:
+        return await self._edit(
+            "editMessageReplyMarkup", reply_markup=self._encode_edit_markup(reply_markup),
+        )
+
+    @staticmethod
+    def _encode_edit_markup(
+        reply_markup: InlineKeyboard | dict[str, Any] | None,
+    ) -> dict[str, Any]:
+        if reply_markup is None:
+            return {"inline_keyboard": []}
+        if isinstance(reply_markup, InlineKeyboard):
+            return reply_markup.to_dict()
+        return reply_markup
+
+    async def _edit(self, method: str, **params: Any) -> dict[str, Any] | bool:
+        result = await self._bot.call(
+            method, chat_id=self.chat.id, message_id=self.message_id, **params,
+        )
+        if result is not False and "reply_markup" in params:
+            self.raw["reply_markup"] = params["reply_markup"]
+        return result
+
+
+@dataclass(frozen=True, slots=True)
+class CallbackQuery:
+    id: str
+    data: str | None
+    raw: dict[str, Any] = field(repr=False)
+    _bot: Bot = field(repr=False, compare=False)
+
+    @property
+    def sender(self) -> User | None:
+        data = _entity_data(self.raw.get("from"))
+        return User.from_dict(data) if data is not None else None
+
+    @property
+    def message(self) -> Message | None:
+        return Message._from_optional_dict(self._bot, self.raw.get("message"))
+
+    @classmethod
+    def from_dict(cls, bot: Bot, data: dict[str, Any]) -> Self:
+        return cls(data["id"], data.get("data"), data, bot)
+
+    async def answer(self, text: str | None = None, *, show_alert: bool = False) -> bool:
+        params: dict[str, Any] = {"callback_query_id": self.id}
+        if text is not None:
+            params["text"] = text
+        if show_alert:
+            params["show_alert"] = True
+        return await self._bot.call("answerCallbackQuery", **params)
+
+
+@dataclass(frozen=True, slots=True)
+class Update:
+    update_id: int
+    message: Message | None
+    raw: dict[str, Any] = field(repr=False)
+    callback_query: CallbackQuery | None = None
+
+    @classmethod
+    def from_dict(cls, bot: Bot, data: dict[str, Any]) -> Self:
+        message_data = data.get("message")
+        message = Message.from_dict(bot, message_data) if isinstance(message_data, dict) else None
+        callback_data = data.get("callback_query")
+        callback = (
+            CallbackQuery.from_dict(bot, callback_data)
+            if isinstance(callback_data, dict) else None
+        )
+        return cls(data["update_id"], message, data, callback)

@@ -1,0 +1,173 @@
+from __future__ import annotations
+
+from collections.abc import Callable
+from typing import Any
+
+from .models import Message
+
+
+class MessageFilter:
+    __slots__ = ("_predicate",)
+
+    def __init__(self, matches: Callable[[Message], bool]) -> None:
+        self._predicate = matches
+
+    def matches(self, message: Message) -> bool:
+        return self._predicate(message)
+
+    def __and__(self, other: MessageFilter) -> MessageFilter:
+        if not isinstance(other, MessageFilter):
+            return NotImplemented
+        return MessageFilter(lambda message: self.matches(message) and other.matches(message))
+
+    def __or__(self, other: MessageFilter) -> MessageFilter:
+        if not isinstance(other, MessageFilter):
+            return NotImplemented
+        return MessageFilter(lambda message: self.matches(message) or other.matches(message))
+
+    def __invert__(self) -> MessageFilter:
+        return MessageFilter(lambda message: not self.matches(message))
+
+
+class _TextFilter(MessageFilter):
+    __slots__ = ()
+
+    def __call__(
+        self, value: str | None = None, *, contains: str | None = None,
+        ignore_case: bool = False,
+    ) -> MessageFilter:
+        def normalize(text: str) -> str:
+            return text.casefold() if ignore_case else text
+
+        def matches(message: Message) -> bool:
+            if not isinstance(message.text, str):
+                return False
+            actual = normalize(message.text)
+            return (
+                (value is None or actual == normalize(value))
+                and (contains is None or normalize(contains) in actual)
+            )
+
+        return MessageFilter(matches)
+
+
+text = _TextFilter(lambda message: isinstance(message.text, str))
+
+
+def emoji(value: str) -> MessageFilter:
+    """Match the exact supplied emoji sequence as the whole message text."""
+    return text(value)
+
+
+def chat_id(value: int) -> MessageFilter:
+    if type(value) is not int:
+        raise TypeError("Chat ID must be an integer.")
+    return MessageFilter(lambda message: message.chat.id == value)
+
+
+def thread_id(value: int) -> MessageFilter:
+    if type(value) is not int:
+        raise TypeError("Thread ID must be an integer.")
+    return MessageFilter(lambda message: message.message_thread_id == value)
+
+
+def chat_type(value: str) -> MessageFilter:
+    return MessageFilter(lambda message: message.chat.type == value)
+
+
+has_sender = MessageFilter(lambda message: message.sender is not None)
+
+
+def sender_id(value: int) -> MessageFilter:
+    if type(value) is not int:
+        raise TypeError("Sender ID must be an integer.")
+
+    def matches(message: Message) -> bool:
+        sender = message.sender
+        return sender is not None and sender.id == value
+
+    return MessageFilter(matches)
+
+
+def reply_to(condition: MessageFilter) -> MessageFilter:
+    def matches(message: Message) -> bool:
+        original = message.reply_to_message
+        return original is not None and condition.matches(original)
+
+    return MessageFilter(matches)
+
+
+class _MediaFilter(MessageFilter):
+    def __init__(self, field: str, *extra_fields: str) -> None:
+        super().__init__(self._matches_media)
+        self._field = field
+        self._fields = {"file_size", "file_id", "file_unique_id", *extra_fields}
+
+    def _matches_media(self, message: Message) -> bool:
+        return self._get_media(message) is not None
+
+    def _get_media(self, message: Message) -> dict[str, Any] | None:
+        raw = message.raw
+        media = raw.get(self._field)
+        if self._field == "document" and isinstance(raw.get("animation"), dict):
+            return None
+        if self._field == "photo" and isinstance(media, list):
+            return max(
+                (item for item in media if isinstance(item, dict)),
+                key=lambda item: item.get("width", 0) * item.get("height", 0),
+                default=None,
+            )
+        return media if isinstance(media, dict) else None
+
+    def __call__(
+        self, *, min_size: int | None = None, max_size: int | None = None,
+        min_duration: int | None = None, max_duration: int | None = None,
+        min_width: int | None = None, max_width: int | None = None,
+        min_height: int | None = None, max_height: int | None = None,
+        mime_type: str | None = None, file_name: str | None = None,
+        file_id: str | None = None, file_unique_id: str | None = None,
+        caption: str | None = None, title: str | None = None,
+        sticker_type: str | None = None,
+    ) -> MessageFilter:
+        bounds = (
+            ("file_size", min_size, max_size), ("duration", min_duration, max_duration),
+            ("width", min_width, max_width), ("height", min_height, max_height),
+        )
+        equalities = {
+            "mime_type": mime_type, "file_name": file_name, "file_id": file_id,
+            "file_unique_id": file_unique_id, "title": title, "type": sticker_type,
+        }
+        required = {key for key, low, high in bounds if low is not None or high is not None}
+        required.update(key for key, value in equalities.items() if value is not None)
+        if unsupported := required - self._fields:
+            raise ValueError(f"{self._field} does not support: {', '.join(sorted(unsupported))}")
+        for key, low, high in bounds:
+            if (low is not None and low < 0) or (high is not None and high < 0):
+                raise ValueError(f"{key} bounds must be non-negative.")
+            if low is not None and high is not None and low > high:
+                raise ValueError(f"{key} minimum cannot exceed its maximum.")
+
+        def matches(message: Message) -> bool:
+            data = self._get_media(message)
+            if data is None or (caption is not None and message.caption != caption):
+                return False
+            for key, low, high in bounds:
+                if low is None and high is None:
+                    continue
+                value = data.get(key)
+                if type(value) is not int or (low is not None and value < low) or (
+                    high is not None and value > high
+                ):
+                    return False
+            return all(data.get(key) == value for key, value in equalities.items() if value is not None)
+
+        return MessageFilter(matches)
+
+
+photo = _MediaFilter("photo", "width", "height")
+video = _MediaFilter("video", "duration", "width", "height", "mime_type", "file_name")
+animation = _MediaFilter("animation", "duration", "width", "height", "mime_type", "file_name")
+audio = _MediaFilter("audio", "duration", "mime_type", "file_name", "title")
+voice = _MediaFilter("voice", "duration", "mime_type")
+document = _MediaFilter("document", "mime_type", "file_name")
+sticker = _MediaFilter("sticker", "width", "height", "type")

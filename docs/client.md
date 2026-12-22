@@ -1,0 +1,454 @@
+# کلاینت و خطاها
+
+`Bot` درخواست‌های ناهمگام بله را ارسال می‌کند. مسیر پیشنهادی برای استفادهٔ مستقل از کلاینت، context manager است.
+
+```python
+import os
+
+import batoon as bt
+
+
+async def send_greeting(chat_id: int):
+    async with bt.Bot(os.environ["BALE_BOT_TOKEN"]) as bot:
+        me = await bot.get_me()
+        sent = await bot.send_message(chat_id, "سلام!")
+        print(me.get("username"), sent["message_id"])
+```
+
+`get_me()` و `send_message()` خروجی خام API را به‌شکل دیکشنری برمی‌گردانند. `send_message` آرگومان‌هایی مثل `reply_markup` را هم می‌پذیرد. خارج از context manager، برای بستن کلاینت از `await bot.aclose()` استفاده کنید.
+
+## گرفتن اطلاعات گفتگو
+
+`await bot.get_chat(chat_id)` اطلاعات گفتگو را در مدل `ChatFullInfo` برمی‌گرداند. مقصد می‌تواند شناسهٔ عددی یا نام کاربری کانال به شکل `@username` باشد.
+
+```python
+chat = await bot.get_chat(group_id)
+if chat.type == "group":
+    print(chat.id, chat.title)
+```
+
+این مدل فیلدهای اصلی `Chat`، توضیحات، بیو، لینک دعوت، شناسهٔ گروه دیدگاه‌ها و مدل `ChatPhoto` را در صورت وجود در پاسخ دارد. [مستندات getChat بله](https://docs.bale.ai/#getchat) · [مرجع مدل‌ها](reference.md)
+
+## چه اطلاعاتی از اعضای گفتگو در دسترس است؟
+
+| نیاز | متد |
+| --- | --- |
+| فهرست مدیران | `await bot.get_chat_administrators(chat_id)` |
+| وضعیت یک عضو با شناسهٔ معلوم | `await bot.get_chat_member(chat_id, user_id)` |
+| تعداد اعضا | `await bot.get_chat_members_count(chat_id)` |
+
+در API رسمی بازوی بله متدی برای گرفتن فهرست کامل اعضای گروه یا کانال مستند نشده است. تعداد اعضا فقط یک عدد برمی‌گرداند. [متدهای رسمی گفتگو در بله](https://docs.bale.ai/#getchatadministrators)
+
+## نمایش تعداد اعضا با فرمان /stats
+
+این مثال تعداد اعضای یک گروه یا کانال مشخص را نشان می‌دهد. بعد از [تنظیم توکن](quickstart.md)، `BALE_STATS_CHAT` را روی شناسهٔ عددی گفتگو یا نام کاربری کانال مثل `@my_channel` بگذارید. سپس کد را اجرا کنید و در گفتگوی بازو `/stats` بفرستید.
+
+```python
+import os
+
+import batoon as bt
+
+router = bt.Router()
+target = os.environ["BALE_STATS_CHAT"]
+target_chat_id = target if target.startswith("@") else int(target)
+bot = bt.Bot(os.environ["BALE_BOT_TOKEN"])
+
+
+@router.command("stats")
+async def stats(message: bt.Message):
+    count = await bot.get_chat_members_count(target_chat_id)
+    await message.reply(f"تعداد اعضا: {count}")
+
+
+bt.run_polling(bot, router)
+```
+
+خروجی متد یک `int` است. برای شمردن اعضای همان گروهی که فرمان در آن اجرا شده، به‌جای `target_chat_id` از `message.chat.id` استفاده کنید. بازو باید به گفتگوی مقصد دسترسی داشته باشد. [مستندات getChatMembersCount بله](https://docs.bale.ai/#getchatmemberscount)
+
+## ثبت و خواندن منوی فرمان‌ها
+
+`set_my_commands()` فهرست فرمان‌هایی را تعیین می‌کند که بله هنگام نوشتن `/` در گفتگوی خصوصی پیشنهاد می‌دهد. نام فرمان را بدون `/` بنویسید. هر ثبت، کل فهرست قبلی را جایگزین می‌کند. اگر بازو فرمان‌های دیگری هم دارد، همه را در همان فهرست بگذارید. [مستندات منوی فرمان بله](https://docs.bale.ai/#setmycommands)
+
+این مثال `/stats` را با توضیح ثبت می‌کند و سپس فهرست فعلی را می‌خواند.
+
+```python
+import asyncio
+import os
+
+import batoon as bt
+
+
+async def main():
+    async with bt.Bot(os.environ["BALE_BOT_TOKEN"]) as bot:
+        registered = await bot.set_my_commands([
+            bt.BotCommand("stats", "نمایش تعداد اعضای گفتگو"),
+        ])
+        if not registered:
+            return
+
+        for item in await bot.get_my_commands():
+            print(f"/{item.command} — {item.description}")
+
+
+asyncio.run(main())
+```
+
+`get_my_commands()` یک `list[BotCommand]` می‌دهد. پیشنهاد فرمان در منوی بله و ثبت هندلر در Router دو کار جداگانه‌اند. برای پاسخ دادن به فرمان از [هندلر /stats](#stats) استفاده کنید.
+
+### پاک کردن منوی فرمان‌ها
+
+`await bot.delete_my_commands()` همهٔ پیشنهادهای ثبت‌شده در منوی فرمان بله را پاک می‌کند و نتیجهٔ بولی برمی‌گرداند. هندلرهای ثبت‌شده در Router همچنان فرمان‌های دستی را پردازش می‌کنند. [مستندات deleteMyCommands بله](https://docs.bale.ai/#deletemycommands)
+
+```python
+if await bot.delete_my_commands():
+    print(await bot.get_my_commands())  # []
+```
+
+مثلاً بعد از پاک کردن منو، اگر [هندلر /stats](#stats) همچنان ثبت شده باشد، کاربری که `/stats` را دستی بفرستد پاسخ می‌گیرد.
+
+## گرفتن فهرست مدیران دارای مجوز سنجاق
+
+`await bot.get_chat_administrators(chat_id)` فهرست مدیران گفتگو را به‌شکل `list[ChatMember]` برمی‌گرداند. برای پیدا کردن کسانی که می‌توانند پیام سنجاق کنند، مالک را با نقش `creator` و مدیران مجاز را با `can_pin_messages is True` پیدا کنید. اگر بله مقدار یک مجوز را نفرستد، آن فیلد `None` است.
+
+```python
+async def find_pin_admins(bot, chat_id):
+    members = await bot.get_chat_administrators(chat_id)
+    return [
+        member.user
+        for member in members
+        if member.status == "creator"
+        or (member.status == "administrator" and member.can_pin_messages is True)
+    ]
+
+
+for user in await find_pin_admins(bot, group_id):
+    print(user.id, user.first_name)
+```
+
+مثال با یک درخواست، کاربرهای مجاز را پیدا می‌کند. [مستندات getChatAdministrators بله](https://docs.bale.ai/#getchatadministrators) · [فیلدهای ChatMember](reference.md)
+
+## تنظیم و خواندن متن معرفی بازو
+
+`set_my_description(description)` متن خوش‌آمد را که در گفتگوی خالی با بازو دیده می‌شود تنظیم می‌کند و نتیجهٔ بولی برمی‌گرداند. متن حداکثر ۵۱۲ کاراکتر است. برای پاک کردن آن، رشتهٔ خالی بدهید. متن کوتاه صفحهٔ پروفایل در بله تنظیم جداگانه‌ای دارد. [مستندات متن معرفی در بله](https://docs.bale.ai/#setmydescription)
+
+این مثال متن معرفی را تنظیم می‌کند و مقدار ثبت‌شده را می‌خواند.
+
+```python
+import asyncio
+import os
+
+import batoon as bt
+
+
+async def main():
+    async with bt.Bot(os.environ["BALE_BOT_TOKEN"]) as bot:
+        saved = await bot.set_my_description(
+            "سلام! برای دیدن تعداد اعضا، فرمان /stats را بفرست."
+        )
+        if saved:
+            print(await bot.get_my_description())
+
+
+asyncio.run(main())
+```
+
+`get_my_description()` خود متن را به‌صورت `str` برمی‌گرداند. اگر بازو متن معرفی نداشته باشد، خروجی `""` است.
+
+## تنظیم و خواندن معرفی کوتاه پروفایل
+
+`set_my_short_description(short_description)` معرفی کوتاه صفحهٔ پروفایل بازو را تنظیم می‌کند و نتیجهٔ بولی برمی‌گرداند. متن حداکثر ۲۵۵ کاراکتر است. برای پاک کردنش رشتهٔ خالی بدهید. متن خوش‌آمد گفتگوی خالی با `set_my_description()` تنظیم می‌شود. [مستندات معرفی کوتاه بله](https://docs.bale.ai/#setmyshortdescription)
+
+پس از تنظیم `BALE_BOT_TOKEN`، این مثال معرفی کوتاه را ثبت می‌کند و مقدار ثبت‌شده را می‌خواند.
+
+```python
+import asyncio
+import os
+
+import batoon as bt
+
+
+async def main():
+    async with bt.Bot(os.environ["BALE_BOT_TOKEN"]) as bot:
+        saved = await bot.set_my_short_description("نمایش آمار گروه")
+        if saved:
+            print(await bot.get_my_short_description())
+
+
+asyncio.run(main())
+```
+
+`get_my_short_description()` متن معرفی کوتاه را به‌صورت `str` برمی‌گرداند.
+
+## تنظیم و خواندن نام نمایشی بازو
+
+`set_my_name(name)` نام نمایشی بازو را تنظیم می‌کند و نتیجهٔ بولی برمی‌گرداند. طبق مستندات بله، نام باید بین ۱ تا ۶۴ کاراکتر باشد. نام کاربری `@username` از مسیر جداگانه‌ای مدیریت می‌شود. `get_my_name()` نام فعلی را به‌صورت `str` برمی‌گرداند. [مستندات نام بازو در بله](https://docs.bale.ai/#setmyname)
+
+پس از تنظیم `BALE_BOT_TOKEN`، این مثال نام «آمار گروه» را ثبت می‌کند و نام فعلی را می‌خواند.
+
+```python
+import asyncio
+import os
+
+import batoon as bt
+
+
+async def main():
+    async with bt.Bot(os.environ["BALE_BOT_TOKEN"]) as bot:
+        if await bot.set_my_name("آمار گروه"):
+            print(await bot.get_my_name())
+
+
+asyncio.run(main())
+```
+
+## تنظیم عکس پروفایل بازو از روی فایل
+
+`set_my_profile_photo(Path("logo.jpg"))` تصویر ثابت را از روی سیستم آپلود می‌کند و نتیجهٔ بولی برمی‌گرداند. بله برای عکس پروفایل آپلود فایل تازه می‌خواهد. [مستندات عکس پروفایل بازو در بله](https://docs.bale.ai/#setmyprofilephoto)
+
+پس از تنظیم `BALE_BOT_TOKEN`، فایل `logo.jpg` را در پوشه‌ای بگذارید که اسکریپت را از آن اجرا می‌کنید.
+
+```python
+import asyncio
+import os
+from pathlib import Path
+
+import batoon as bt
+
+
+async def main():
+    async with bt.Bot(os.environ["BALE_BOT_TOKEN"]) as bot:
+        if await bot.set_my_profile_photo(Path("logo.jpg")):
+            print("عکس پروفایل بازو تنظیم شد.")
+
+
+asyncio.run(main())
+```
+
+اگر مسیر فایل پیدا نشود، `FileNotFoundError` دریافت می‌کنید.
+
+### پاک کردن عکس پروفایل بازو
+
+`await bot.remove_my_profile_photo()` عکس پروفایل فعلی را در بله حذف می‌کند. ورودی نمی‌گیرد و نتیجهٔ بولی برمی‌گرداند. [مستندات حذف عکس پروفایل بازو در بله](https://docs.bale.ai/#removemyprofilephoto)
+
+پس از تنظیم `BALE_BOT_TOKEN`، می‌توانید این اسکریپت را جداگانه اجرا کنید.
+
+```python
+import asyncio
+import os
+
+import batoon as bt
+
+
+async def main():
+    async with bt.Bot(os.environ["BALE_BOT_TOKEN"]) as bot:
+        if await bot.remove_my_profile_photo():
+            print("عکس پروفایل بازو پاک شد.")
+
+
+asyncio.run(main())
+```
+
+## تنظیم عضویت در گروه و تاپیک‌های خصوصی
+
+`set_my_settings()` تنظیمات بازو را تغییر می‌دهد و نتیجهٔ بولی برمی‌گرداند. هر گزینه با `True` فعال و با `False` غیرفعال می‌شود. گزینه‌ای که مقدار ندهید یا `None` بگذارید، از درخواست حذف می‌شود تا مقدار قبلی آن حفظ شود. [مستندات تنظیمات بازو در بله](https://docs.bale.ai/#setmysettings)
+
+| گزینه | کاربرد |
+| --- | --- |
+| `can_join_groups` | اجازهٔ اضافه شدن بازو به گروه‌ها |
+| `has_topics_enabled` | فعال بودن تاپیک در گفتگوی خصوصی بازو |
+| `allows_users_to_create_topics` | اجازهٔ ساخت و حذف تاپیک توسط کاربر در گفتگوی خصوصی |
+
+پس از تنظیم `BALE_BOT_TOKEN`، این مثال دو گزینهٔ اول را فعال می‌کند.
+
+```python
+import asyncio
+import os
+
+import batoon as bt
+
+
+async def main():
+    async with bt.Bot(os.environ["BALE_BOT_TOKEN"]) as bot:
+        updated = await bot.set_my_settings(
+            can_join_groups=True,
+            has_topics_enabled=True,
+        )
+        if updated:
+            print("عضویت در گروه‌ها و تاپیک‌های خصوصی فعال شدند.")
+
+
+asyncio.run(main())
+```
+
+## ساخت تاپیک و ارسال پیام در آن
+
+`await bot.create_forum_topic(chat_id, name)` در گفتگوی خصوصی بازو یک موضوع می‌سازد و مدل `ForumTopic` را برمی‌گرداند. ابتدا قابلیت تاپیک را با `await bot.set_my_settings(has_topics_enabled=True)` فعال کنید. شناسهٔ گفتگو باید عددی باشد و نام موضوع بین ۱ تا ۶۴ کاراکتر است. این قابلیت در بله برای گفتگوهای خصوصی بازو ارائه شده است. [مستندات ساخت موضوع بله](https://docs.bale.ai/#createforumtopic)
+
+مثال زیر فرمان `/support` را در گفتگوی خصوصی می‌گیرد، یک تاپیک می‌سازد و اولین پیام را در همان تاپیک می‌فرستد.
+
+```python
+import os
+
+import batoon as bt
+
+router = bt.Router()
+bot = bt.Bot(os.environ["BALE_BOT_TOKEN"])
+
+
+@router.command("support", filter=bt.filters.chat_type("private"))
+async def support(message: bt.Message):
+    topic = await bot.create_forum_topic(message.chat.id, "پشتیبانی")
+    await bot.send_message(
+        message.chat.id,
+        "سلام! درخواستت رو همین‌جا بنویس.",
+        message_thread_id=topic.message_thread_id,
+    )
+
+
+bt.run_polling(bot, router)
+```
+
+کد را پس از [تنظیم توکن](quickstart.md) اجرا کنید و `/support` بفرستید. `chat_id` گفتگوی خصوصی را مشخص می‌کند و `message_thread_id` موضوع داخل همان گفتگو را. برای ارسال‌های بعدی در همان موضوع، این دو شناسه را نگه دارید.
+
+### خواندن شناسهٔ تاپیک پیام دریافتی
+
+`message.message_thread_id` شناسهٔ عددی تاپیکی است که پیام در آن دریافت شده. اگر بله شناسهٔ تاپیک را نفرستد، مقدار آن `None` است. این هندلر را به نمونهٔ قبلی اضافه کنید و بعد از ساخت موضوع، داخل همان تاپیک پیام بفرستید.
+
+```python
+@router.on_message
+async def show_thread(message: bt.Message):
+    thread_id = message.message_thread_id
+    if thread_id is None:
+        return
+    await message.reply(f"شناسهٔ این تاپیک: {thread_id}")
+```
+
+`message.reply()` به‌طور پیش‌فرض در همان تاپیک جواب می‌دهد. برای پیگیری بعدی، `message.chat.id` و `thread_id` را کنار هم ذخیره کنید و هنگام ارسال مستقیم، هر دو را به `bot.send_message()` بدهید.
+
+### خوش‌آمدگویی هنگام ساخت تاپیک
+
+وقتی بله پیام سرویس ساخت تاپیک را بفرستد، `message.forum_topic_created` یک مدل `ForumTopicCreated` است، حتی اگر بدنهٔ رویداد خالی باشد. برای پیام عادی مقدار آن `None` است. دادهٔ خود رویداد در `event.raw` و شناسهٔ تاپیک در `message.message_thread_id` قرار دارد. [ساختار رویداد در بله](https://docs.bale.ai/#forumtopiccreated)
+
+این هندلر را پیش از `run_polling()` به نمونهٔ ساخت تاپیک اضافه کنید. اگر از قبل هندلر عمومی پیام دارید، این بررسی را داخل همان هندلر بگذارید.
+
+```python
+@router.on_message
+async def welcome_new_topic(message: bt.Message):
+    event = message.forum_topic_created
+    thread_id = message.message_thread_id
+    if event is None or thread_id is None:
+        return
+
+    await bot.send_message(
+        message.chat.id,
+        "به تاپیک جدید خوش اومدی! درخواستت رو همین‌جا بنویس.",
+        message_thread_id=thread_id,
+    )
+```
+
+### تغییر نام تاپیک پشتیبانی
+
+برای تغییر نام تاپیک موجود، شناسهٔ گفتگوی خصوصی و شناسهٔ تاپیک را که موقع ساخت ذخیره کرده‌اید به `edit_forum_topic()` بدهید.
+
+```python
+async def resolve_support_topic(bot: bt.Bot, chat_id: int, topic: bt.ForumTopic):
+    renamed = await bot.edit_forum_topic(
+        chat_id, topic.message_thread_id, "پشتیبانی · حل شد",
+    )
+    if renamed:
+        print("عنوان تاپیک تغییر کرد.")
+```
+
+متد نتیجهٔ بولی برمی‌گرداند و شناسهٔ تاپیک برای پیام‌های بعدی همان است. نام تازه حداکثر ۶۴ کاراکتر است. بله رشتهٔ خالی را به معنی حفظ نام فعلی در نظر می‌گیرد. این متد برای گفتگوی خصوصی با تاپیک فعال است. [مستندات ویرایش تاپیک بله](https://docs.bale.ai/#editforumtopic)
+
+### حذف تاپیک آزمایشی
+
+`delete_forum_topic()` تاپیک مشخص‌شده را در گفتگوی خصوصی بازو حذف می‌کند و نتیجهٔ بولی برمی‌گرداند. تاپیک‌های گفتگوی خصوصی باید برای بازو فعال باشند. [مستندات حذف تاپیک بله](https://docs.bale.ai/#deleteforumtopic)
+
+این مثال اول یک تاپیک آزمایشی می‌سازد و بعد با شناسهٔ برگشتی همان تاپیک را حذف می‌کند.
+
+```python
+async def test_topic_cleanup(bot: bt.Bot, private_chat_id: int):
+    topic = await bot.create_forum_topic(private_chat_id, "تاپیک آزمایشی")
+    deleted = await bot.delete_forum_topic(private_chat_id, topic.message_thread_id)
+    if deleted:
+        print("تاپیک آزمایشی حذف شد.")
+```
+
+تابع را با یک کلاینت `Bot` باز و شناسهٔ عددی گفتگوی خصوصی آزمایشی فراخوانی کنید. برای حذف تاپیکی که از قبل ساخته شده، شناسهٔ ذخیره‌شدهٔ همان تاپیک را بدهید.
+
+## نمایش وضعیت «در حال نوشتن» پیش از ساخت گزارش
+
+`await bot.send_chat_action(chat_id, "typing")` وضعیت «در حال نوشتن» را بدون ایجاد پیام در گفتگو نشان می‌دهد و نتیجهٔ بولی برمی‌گرداند. طبق مستندات بله، وضعیت حداکثر ۶ ثانیه نمایش داده می‌شود. [مستندات sendChatAction بله](https://docs.bale.ai/#sendchataction)
+
+پس از [تنظیم توکن](quickstart.md)، این نمونه را اجرا کنید. در گروهی که بازو عضو آن است، `/report` بفرستید. بازو ابتدا وضعیت نوشتن را می‌فرستد، سپس عنوان گروه و تعداد اعضا را می‌خواند و گزارش را پاسخ می‌دهد.
+
+```python
+import os
+
+import batoon as bt
+
+router = bt.Router()
+bot = bt.Bot(os.environ["BALE_BOT_TOKEN"])
+
+
+@router.command("report", filter=bt.filters.chat_type("group"))
+async def report(message: bt.Message):
+    chat_id = message.chat.id
+    await bot.send_chat_action(chat_id, "typing")
+    chat = await bot.get_chat(chat_id)
+    count = await bot.get_chat_members_count(chat_id)
+    await message.reply(f"گزارش {chat.title or 'گروه'}\nتعداد اعضا: {count}")
+
+
+bt.run_polling(bot, router)
+```
+
+عمل‌های مستند دیگر `upload_photo`، `record_video`، `upload_video`، `record_voice`، `upload_voice` و `choose_sticker` هستند.
+
+## متدهای دیگر بله
+
+برای ارسال عکس، ویدیو و سند از `send_photo`، `send_video` و `send_document` استفاده کنید. هر سه متد `Message` برمی‌گردانند. [مثال آپلود و ارسال مجدد](media.md)
+
+```python
+chat = await bot.call("getChat", chat_id=123456)
+```
+
+نام متد و نام پارامترها را مطابق [مرجع بله](https://docs.bale.ai/) بدهید. `call()` مقدار داخل `result` را برمی‌گرداند. نوع این مقدار با متد فرق می‌کند.
+
+## خطاها
+
+| خطا | معنی و دادهٔ قابل استفاده |
+| --- | --- |
+| `BatoonError` | کلاس پایهٔ خطاهای خود کتابخانه |
+| `APIError` | خطای بله، با `status_code`، `error_code` و `description` |
+| `FileUnavailableError` | زیرکلاس `APIError` برای اعلام صریح در دسترس نبودن فایل یا پاسخ `404` و `410` از نشانی دانلود |
+| `FileTooLargeError` | عبور حجم واقعی دانلود از `max_size`. دارای `max_size` و `received_size` برحسب بایت |
+| `NetworkError` | خطای درخواست مثل قطع شبکه یا timeout |
+| `ResponseError` | پاسخ نامعتبر، ناقص یا خارج از قالب API |
+
+```python
+try:
+    await bot.send_message(123456, "سلام")
+except bt.APIError as error:
+    print(error.status_code, error.error_code, error.description)
+except bt.NetworkError:
+    print("نتیجهٔ ارسال نامشخص است.")
+except bt.ResponseError as error:
+    print(error)
+```
+
+ارسال پیام به صورت خودکار تکرار نمی‌شود. به‌خصوص بعد از timeout ممکن است درخواست در بله ثبت شده باشد. رفتار retry در polling در [راهنمای دریافت آپدیت](updates.md) توضیح داده شده است.
+
+## کلاینت HTTP سفارشی یا آزمایشی
+
+```python
+import httpx
+
+async def read_profile(token):
+    async with httpx.AsyncClient(timeout=15) as http:
+        bot = bt.Bot(token, http_client=http)
+        return await bot.get_me()
+```
+
+وقتی کلاینت HTTP را تزریق می‌کنید، برنامهٔ شما مسئول بستن آن است. در تست می‌توانید `httpx.MockTransport` را از همین مسیر تزریق کنید.

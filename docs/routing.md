@@ -1,0 +1,360 @@
+# پیام‌ها و مسیریابی
+
+روی یک Router می‌توانید فرمان‌های مختلف و یک هندلر عمومی پیام ثبت کنید. هندلر پیام و فرمان هر دو یک `Message` می‌گیرند.
+
+```python
+import batoon as bt
+
+router = bt.Router()
+
+
+@router.command("where")
+async def where(message: bt.Message):
+    await message.reply(f"شناسهٔ گفتگو: {message.chat.id}")
+
+
+@router.on_message
+async def echo(message: bt.Message):
+    if message.text is not None:
+        await message.reply(message.text)
+```
+
+فرمان را در دکوراتور بدون `/` بنویسید. نام فرمان به بزرگی حروف حساس نیست. متن کامل در `message.text` و آرگومان‌ها در `message.command_args` در دسترس‌اند. اگر فرمان ثبت شده باشد، همان هندلر اجرا می‌شود. در سایر موارد، از جمله فرمان ناشناخته، هندلر عمومی پیام اجرا می‌شود. ثبت دوبارهٔ یک مسیر، هندلر قبلی آن را جایگزین می‌کند.
+
+اگر فیلتر پیام ثبت کرده باشید، بعد از فرمان و پیش از هندلر عمومی بررسی می‌شود. نمونهٔ متن، عکس و ویدیو در [فیلترهای پیام](filters.md) آمده است.
+
+فرم `/where@MyBot` با نام کاربری بازو تطبیق داده می‌شود. polling این نام را با `get_me()` می‌گیرد. موقع dispatch دستی آن را در `username=` بدهید.
+
+## آرگومان فرمان
+
+`message.command_args` متن بعد از فرمان را یک‌جا برمی‌گرداند. فاصله‌های ابتدا و انتهای آرگومان حذف می‌شوند و فاصله‌های داخل عبارت حفظ می‌شوند. برای فرمان بدون آرگومان یا پیام عادی، خروجی رشتهٔ خالی `""` است.
+
+### گرفتن کد لینک شروع
+
+اگر کاربر لینک `https://ble.ir/my_bot?start=f_a81q` را باز کند، بله پیام `/start f_a81q` را به بازو می‌دهد.
+
+```python
+@router.command("start")
+async def start(message: bt.Message):
+    code = message.command_args
+    if not code:
+        await message.reply("سلام! اگر لینک داری، از همان لینک وارد شو.")
+        return
+    await message.reply(f"کد لینک: {code}")
+```
+
+کد می‌تواند برای پیدا کردن یک فایل یا سفارش استفاده شود. [مثال ربات اشتراک فایل](examples/file-links.md)
+
+### گرفتن عبارت جست‌وجو
+
+با `aliases=("find",)` هر دو فرمان `/search کفش ورزشی` و `/find کفش ورزشی` به یک هندلر می‌رسند و مقدار `query` در هر دو برابر `"کفش ورزشی"` است. در گروه، `/find@MyBot کفش ورزشی` هم به همان هندلر می‌رسد.
+
+```python
+@router.command("search", aliases=("find",))
+async def search(message: bt.Message):
+    query = message.command_args
+    if not query:
+        await message.reply("مثال: /search کفش ورزشی")
+        return
+    await message.reply(f"عبارت جست‌وجو: {query}")
+```
+
+نام‌های جایگزین را مثل نام اصلی، بدون `/` بنویسید. برای چند نام می‌توانید `aliases=("find", "lookup")` بدهید. تطبیق نام اصلی و جایگزین به بزرگی حروف حساس نیست. اگر یک نام دوباره ثبت شود، آخرین ثبت برای همان نام استفاده می‌شود.
+
+## محدود کردن فرمان با فیلتر
+
+پارامتر `filter=` یک [فیلتر پیام](filters.md) می‌گیرد. فیلتر برای نام اصلی و همهٔ نام‌های جایگزین اعمال می‌شود. در این مثال، `/settings` و `/config` فقط برای شناسهٔ مدیر در گفتگوی خصوصی اجرا می‌شوند.
+
+بعد از [نصب Batoon و تنظیم توکن](quickstart.md)، `BALE_ADMIN_ID` را روی شناسهٔ عددی مدیر تنظیم کنید. در PowerShell می‌توانید از `$env:BALE_ADMIN_ID = "123456789"` استفاده کنید.
+
+```python
+import os
+
+import batoon as bt
+
+router = bt.Router()
+f = bt.filters
+admin_id = int(os.environ["BALE_ADMIN_ID"])
+private_admin = f.chat_type("private") & f.sender_id(admin_id)
+
+
+@router.command("settings", aliases=("config",), filter=private_admin)
+async def settings(message: bt.Message):
+    await message.reply("تنظیمات مدیر باز شد.")
+
+
+bt.run_polling(bt.Bot(os.environ["BALE_BOT_TOKEN"]), router)
+```
+
+با حساب مدیر در گفتگوی خصوصی هر دو فرمان را امتحان کنید. اگر همان فرمان را در گروه یا از حساب دیگری بفرستید، هندلر تنظیمات اجرا نمی‌شود. وقتی فیلتر فرمان تطبیق پیدا نکند، Router می‌تواند پیام را طبق ترتیب عادی به هندلرهای پیام بدهد. در این مثال هندلر پیام ثبت نشده، پس ربات پاسخ نمی‌دهد.
+
+## پاسخ به پیام
+
+`reply()` به همان پیام پاسخ می‌دهد و اگر پیام شناسهٔ تاپیک داشته باشد، همان تاپیک را پیش‌فرض می‌گیرد. خروجی، مدل پیام ارسال‌شده است.
+
+```python
+sent = await message.reply("دریافت شد")
+print(sent.message_id, sent.chat.id)
+```
+
+پیام‌های بدون متن مثل عکس می‌توانند `message.text == None` داشته باشند. فیلدهای اضافی پاسخ بله از `message.raw` در دسترس‌اند.
+
+## گرفتن پیام اصلی از روی ریپلای
+
+`message.reply_to_message` یک `Message` برای پیام اصلی است. وقتی پیام ریپلای نباشد یا دادهٔ پیام اصلی در آپدیت موجود نباشد، مقدار آن `None` است.
+
+### مثال کامل فرمان /save
+
+بعد از [نصب Batoon و تنظیم توکن](quickstart.md)، کد را در `save_photo.py` ذخیره کنید و با `python save_photo.py` اجرا کنید. در گفتگوی بازو روی یک عکس ریپلای کنید و `/save` بفرستید.
+
+```python
+import os
+from pathlib import Path
+
+import batoon as bt
+
+router = bt.Router()
+
+
+@router.command("save", filter=bt.filters.reply_to(bt.filters.photo))
+async def save_photo(message: bt.Message):
+    original = message.reply_to_message
+    if original is None:
+        return
+
+    filename = f"{original.chat.id}_{original.message_id}.jpg"
+    destination = Path("downloads") / filename
+    try:
+        saved = await original.download_photo(destination)
+    except FileExistsError:
+        await message.reply("این عکس قبلاً ذخیره شده.")
+    else:
+        await message.reply(f"عکس ذخیره شد: {saved.name}")
+
+
+bt.run_polling(bt.Bot(os.environ["BALE_BOT_TOKEN"]), router)
+```
+
+فیلتر `reply_to(photo)` روی پیام اصلی بررسی می‌شود. اگر `/save` بدون ریپلای یا در پاسخ به پیام دیگری مثل متن فرستاده شود، هندلر ذخیره اجرا نمی‌شود. `original.download_photo()` نسخهٔ دارای بیشترین تعداد پیکسل را انتخاب می‌کند و آن را در پوشهٔ `downloads/` ذخیره می‌کند. [راهنمای دانلود عکس](media.md)
+
+## کپی پیام به کانال آرشیو
+
+`await message.copy_to(chat_id)` محتوای پیام را در گفتگوی مقصد کپی می‌کند و شناسهٔ عددی پیام تازه را برمی‌گرداند. بله کپی را روی سرور انجام می‌دهد و فایل روی سیستم بازو دانلود نمی‌شود. پیام کپی‌شده پیوندی به پیام اصلی ندارد. پیام‌های سرویس و رسید پرداخت قابل کپی نیستند. [مستندات copyMessage بله](https://docs.bale.ai/#copymessage)
+
+در مثال زیر بازو باید به پیام اصلی دسترسی داشته باشد و بتواند در کانال آرشیو پیام بفرستد. پس از [تنظیم توکن](quickstart.md)، `BALE_ADMIN_ID` را روی شناسهٔ عددی مدیر و `BALE_ARCHIVE_CHAT` را روی شناسهٔ عددی یا نام کاربری کانال مثل `@my_archive` بگذارید.
+
+```python
+import os
+
+import batoon as bt
+
+router = bt.Router()
+admin = bt.filters.sender_id(int(os.environ["BALE_ADMIN_ID"]))
+archive = os.environ["BALE_ARCHIVE_CHAT"]
+archive_chat_id = archive if archive.startswith("@") else int(archive)
+
+
+@router.command("archive", filter=admin)
+async def archive_reply(message: bt.Message):
+    original = message.reply_to_message
+    if original is None:
+        await message.reply("روی پیام موردنظر ریپلای کن و /archive بفرست.")
+        return
+
+    new_id = await original.copy_to(archive_chat_id)
+    await message.reply(f"پیام در کانال آرشیو کپی شد. شناسه: {new_id}")
+
+
+bt.run_polling(bt.Bot(os.environ["BALE_BOT_TOKEN"]), router)
+```
+
+کد را اجرا کنید. در گفتگویی که بازو پیام فرمان را دریافت می‌کند، با حساب مدیر روی پیام موردنظر ریپلای کنید و `/archive` بفرستید. اگر فقط شناسه‌های مبدأ را دارید، از `await bot.copy_message(archive_chat_id, source_chat_id, source_message_id)` استفاده کنید.
+
+## فوروارد پیام به گروه مدیران
+
+برای انتخاب بین فوروارد و کپی، به اطلاعات مبدأ و خروجی موردنیاز نگاه کنید.
+
+| متد | رفتار در مقصد | خروجی |
+| --- | --- | --- |
+| `await message.forward_to(chat_id)` | پیام فورواردشده است و بله می‌تواند اطلاعات مبدأ را نمایش دهد | مدل `Message` پیام فورواردشده |
+| `await message.copy_to(chat_id)` | یک کپی مستقل در گفتگو، بدون پیوند به پیام اصلی | شناسهٔ عددی پیام کپی‌شده |
+
+هر دو روی سرور بله انجام می‌شوند. [مستندات فوروارد بله](https://docs.bale.ai/#forwardmessage) · [مستندات کپی بله](https://docs.bale.ai/#copymessage)
+
+### مثال کامل فرمان /report
+
+پس از [تنظیم توکن](quickstart.md)، `BALE_MOD_CHAT_ID` را روی شناسهٔ عددی گروه مدیران بگذارید. بازو باید بتواند در آن گروه پیام بفرستد و به پیام اصلی هم دسترسی داشته باشد. روی پیام موردنظر ریپلای کنید و `/report` بفرستید.
+
+```python
+import os
+
+import batoon as bt
+
+router = bt.Router()
+moderators_chat_id = int(os.environ["BALE_MOD_CHAT_ID"])
+
+
+@router.command("report")
+async def report(message: bt.Message):
+    original = message.reply_to_message
+    if original is None:
+        await message.reply("روی پیام موردنظر ریپلای کن و /report بفرست.")
+        return
+
+    forwarded = await original.forward_to(moderators_chat_id)
+    await message.reply(f"پیام به گروه مدیران فرستاده شد. شناسه: {forwarded.message_id}")
+
+
+bt.run_polling(bt.Bot(os.environ["BALE_BOT_TOKEN"]), router)
+```
+
+اگر شناسه‌های مبدأ را از قبل دارید، از `await bot.forward_message(moderators_chat_id, source_chat_id, source_message_id)` استفاده کنید.
+
+## حذف پیام با ریپلای مدیر
+
+`await message.delete()` همان پیام را حذف می‌کند و نتیجهٔ بولی بله را برمی‌گرداند. برای حذف پیام اصلی یک ریپلای، متد را روی `message.reply_to_message` اجرا کنید.
+
+برای حذف پیام دیگران در گروه، بازو باید مدیر همان گروه باشد. در کانال، بازو به مجوز `can_delete_messages` نیاز دارد. طبق مستندات بله، پیام باید کمتر از ۴۸ ساعت قبل ارسال شده باشد. در گفتگوی خصوصی، بازو می‌تواند پیام‌های ورودی و خروجی را حذف کند. [مجوزها و محدودیت‌های deleteMessage](https://docs.bale.ai/#deletemessage)
+
+### مثال کامل فرمان /delete
+
+بعد از [تنظیم توکن](quickstart.md)، `BALE_ADMIN_ID` را روی شناسهٔ عددی مدیر و `BALE_MOD_CHAT_ID` را روی شناسهٔ عددی گروه مدیریت‌شده بگذارید. این دو مقدار تعیین می‌کنند چه کسی و در کدام گروه می‌تواند فرمان را اجرا کند. دسترسی حذف خود بازو را هم در تنظیمات گروه بررسی کنید.
+
+```python
+import os
+
+import batoon as bt
+
+router = bt.Router()
+admin_id = int(os.environ["BALE_ADMIN_ID"])
+moderated_chat_id = int(os.environ["BALE_MOD_CHAT_ID"])
+admin_in_group = bt.filters.sender_id(admin_id) & bt.filters.chat_type("group")
+
+
+@router.command("delete", filter=admin_in_group)
+async def delete_reply(message: bt.Message):
+    if message.chat.id != moderated_chat_id:
+        return
+
+    original = message.reply_to_message
+    if original is None or original.chat.id != message.chat.id:
+        await message.reply("روی یک پیام در همین گروه ریپلای کن و /delete بفرست.")
+        return
+
+    try:
+        deleted = await original.delete()
+    except bt.APIError:
+        await message.reply("بله حذف پیام را نپذیرفت. مجوز بازو و زمان پیام را بررسی کن.")
+        return
+
+    if deleted:
+        await message.reply("پیام اصلی حذف شد.")
+    else:
+        await message.reply("حذف پیام تأیید نشد.")
+
+
+bt.run_polling(bt.Bot(os.environ["BALE_BOT_TOKEN"]), router)
+```
+
+کد را اجرا کنید. در همان گروه با حساب مدیر روی پیام موردنظر ریپلای کنید و `/delete` بفرستید. اگر فقط شناسه‌های گفتگو و پیام را دارید، از `await bot.delete_message(chat_id, message_id)` استفاده کنید.
+
+## سنجاق کردن پیام با ریپلای مدیر
+
+`await message.pin()` پیام را سنجاق می‌کند و سنجاق‌های قبلی را حفظ می‌کند. `await message.unpin()` فقط سنجاق همین پیام را برمی‌دارد. هر دو نتیجهٔ بولی بله را برمی‌گردانند.
+
+در گروه یا کانال، بازو باید مدیر همان گفتگو باشد و دسترسی `can_pin_messages` داشته باشد. اجازهٔ اجرای فرمان توسط کاربر و مجوز سنجاق‌کردن برای خود بازو جداگانه بررسی می‌شوند. [سنجاق پیام در بله](https://docs.bale.ai/#pinchatmessage) · [برداشتن سنجاق در بله](https://docs.bale.ai/#unpinchatmessage)
+
+### مثال کامل فرمان‌های /pin و /unpin
+
+پس از [تنظیم توکن](quickstart.md)، `BALE_MOD_CHAT_ID` را روی شناسهٔ گروه بگذارید. در همان گروه روی پیامی مثل قوانین گروه ریپلای کنید و `/pin` یا `/unpin` بفرستید. بازو برای هر فرمان، نقش فعلی فرستنده را از بله می‌پرسد. مالک گروه اجازه دارد. مدیر هم در صورتی اجازه دارد که `can_pin_messages` برابر `True` باشد. خود بازو همچنان باید در گروه مدیر باشد و مجوز سنجاق داشته باشد. [مستندات getChatMember بله](https://docs.bale.ai/#getchatmember)
+
+```python
+import os
+
+import batoon as bt
+
+router = bt.Router()
+moderated_chat_id = int(os.environ["BALE_MOD_CHAT_ID"])
+f = bt.filters
+moderated_group = f.chat_id(moderated_chat_id) & f.chat_type("group") & f.has_sender
+
+
+async def change_pin(message: bt.Message, *, pin: bool):
+    original = message.reply_to_message
+    if original is None or original.chat.id != message.chat.id:
+        await message.reply("روی یک پیام در همین گروه ریپلای کن.")
+        return
+
+    sender = message.sender
+    if sender is None:
+        return
+
+    try:
+        member = await bot.get_chat_member(message.chat.id, sender.id)
+    except bt.BatoonError:
+        await message.reply("بررسی نقش و مجوز شما ممکن نشد.")
+        return
+
+    if member.status != "creator" and (
+        member.status != "administrator" or member.can_pin_messages is not True
+    ):
+        await message.reply("اجازهٔ مدیریت سنجاق‌های گروه را نداری.")
+        return
+
+    try:
+        succeeded = await original.pin() if pin else await original.unpin()
+    except bt.APIError:
+        await message.reply("بله درخواست را نپذیرفت. مجوز سنجاق بازو را بررسی کن.")
+        return
+
+    if succeeded:
+        await message.reply("پیام سنجاق شد." if pin else "سنجاق پیام برداشته شد.")
+    else:
+        await message.reply("بله انجام عملیات را تأیید نکرد.")
+
+
+@router.command("pin", filter=moderated_group)
+async def pin_reply(message: bt.Message):
+    await change_pin(message, pin=True)
+
+
+@router.command("unpin", filter=moderated_group)
+async def unpin_reply(message: bt.Message):
+    await change_pin(message, pin=False)
+
+
+bot = bt.Bot(os.environ["BALE_BOT_TOKEN"])
+bt.run_polling(bot, router)
+```
+
+`f.chat_id(moderated_chat_id)` هر دو فرمان را به گروه مشخص‌شده محدود می‌کند. در گفتگوهای دیگر هندلر اجرا نمی‌شود و استعلام نقش هم انجام نمی‌شود. اگر فقط شناسه‌های گفتگو و پیام را دارید، از `bot.pin_chat_message(chat_id, message_id)` یا `bot.unpin_chat_message(chat_id, message_id)` استفاده کنید.
+
+## اطلاعات فرستنده
+
+`message.sender` کاربر فرستنده را به شکل `User` می‌دهد. برای بررسی دسترسی، شناسهٔ عددی `sender.id` را با شناسهٔ مدیر مقایسه کنید. نام و نام کاربری برای نمایش مناسب‌اند.
+
+```python
+@router.command("whoami")
+async def whoami(message: bt.Message):
+    sender = message.sender
+    if sender is not None:
+        name = sender.first_name or "کاربر"
+        await message.reply(f"سلام {name}! شناسهٔ تو {sender.id} است.")
+    elif message.sender_chat is not None:
+        await message.reply("این پیام از طرف یک گفتگو فرستاده شده.")
+```
+
+کانال یا مدیر ناشناس می‌تواند از طرف یک گفتگو پیام بفرستد. در آن حالت `message.sender_chat` اطلاعات گفتگو را دارد و `message.sender` برابر `None` است. این کار مانع استفادهٔ اشتباهی از حساب ساختگی می‌شود که بله ممکن است در فیلد خام `from` بفرستد.
+
+اگر پیام فوروارد شده باشد، `message.forward_from` و `message.forward_from_chat` اطلاعات فرستنده یا گفتگوی **پیام اصلی** را، در صورت وجود، می‌دهند. شناسه و زمان پیام اصلی از `message.forward_from_message_id` و `message.forward_date` در دسترس‌اند. [ساختار پیام در بله](https://docs.bale.ai/#message) · [تمام فیلدهای User](reference.md)
+
+## مدل Update
+
+```python
+update = bt.Update.from_dict(bot, payload)
+if update.message is not None:
+    print(update.message.chat.id)
+await router.dispatch(bot, update, username="MyBot")
+```
+
+در یک آپدیت callback ممکن است `update.message` مقدار نداشته باشد. از `update.callback_query` برای مدل callback و از `update.raw` برای بدنهٔ خام استفاده کنید. رویدادهایی که Router مسیر مخصوصشان را ندارد، مثل پیام ویرایش‌شده، همچنان در دادهٔ خام در دسترس‌اند.

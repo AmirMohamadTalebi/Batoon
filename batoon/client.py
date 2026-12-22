@@ -1,0 +1,459 @@
+import json
+from collections.abc import Sequence
+import os
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+from types import TracebackType
+from typing import Any, BinaryIO, Literal, Self
+from urllib.parse import quote
+
+import httpx
+
+from .keyboard import InlineKeyboard
+from .models import BotCommand, ChatFullInfo, ChatMember, File, ForumTopic, Message
+
+API_BASE_URL = "https://tapi.bale.ai"
+ChatAction = Literal[
+    "typing", "upload_photo", "record_video", "upload_video",
+    "record_voice", "upload_voice", "choose_sticker",
+]
+
+
+class BatoonError(Exception):
+    """Base error for Batoon clients."""
+
+
+class NetworkError(BatoonError):
+    """The request did not receive an HTTP response."""
+
+
+class ResponseError(BatoonError):
+    """Bale returned a response outside the expected API format."""
+
+
+class APIError(BatoonError):
+    """Bale rejected the request."""
+
+    def __init__(self, status_code: int, error_code: int | None, description: str):
+        self.status_code = status_code
+        self.error_code = error_code
+        self.description = description
+        super().__init__(description)
+
+
+class FileUnavailableError(APIError):
+    """Bale reported that a remote file is unavailable."""
+
+
+class FileTooLargeError(BatoonError):
+    """A download exceeded the configured byte limit."""
+
+    def __init__(self, max_size: int, received_size: int) -> None:
+        self.max_size = max_size
+        self.received_size = received_size
+        super().__init__(f"File download exceeded the {max_size}-byte limit.")
+
+
+class Bot:
+    def __init__(self, token: str, *, http_client: httpx.AsyncClient | None = None):
+        token = token.strip()
+        if not token:
+            raise ValueError("A bot token is required.")
+
+        self._api_url = f"{API_BASE_URL}/bot{token}"
+        self._token = token
+        self._owns_http_client = http_client is None
+        self._http = http_client if http_client is not None else httpx.AsyncClient(
+            timeout=10.0,
+        )
+
+    async def __aenter__(self) -> Self:
+        return self
+
+    async def __aexit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_value: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> None:
+        await self.aclose()
+
+    async def aclose(self) -> None:
+        if self._owns_http_client:
+            await self._http.aclose()
+
+    async def call(self, method: str, **params: Any) -> Any:
+        return await self._request(method, params)
+
+    async def _request(
+        self, method: str, params: dict[str, Any],
+        *, files: dict[str, tuple[str, BinaryIO]] | None = None,
+    ) -> Any:
+        if not method.isascii() or not method.isalnum():
+            raise ValueError("Invalid Bale API method name.")
+
+        markup = params.get("reply_markup")
+        if isinstance(markup, InlineKeyboard):
+            params["reply_markup"] = markup.to_dict()
+
+        try:
+            options: dict[str, Any] = {}
+            poll_timeout = params.get("timeout")
+            if method == "getUpdates" and isinstance(poll_timeout, int):
+                options["timeout"] = httpx.Timeout(10.0, read=max(10, poll_timeout + 5))
+            if files is None:
+                options["json"] = params
+            else:
+                options["data"] = {
+                    key: value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+                    for key, value in params.items() if value is not None
+                }
+                options["files"] = files
+            response = await self._http.post(f"{self._api_url}/{method}", **options)
+        except httpx.RequestError:
+            raise NetworkError(f"Network error while calling {method}.") from None
+
+        try:
+            payload = response.json()
+        except ValueError:
+            raise ResponseError(
+                f"{method} returned invalid JSON (HTTP {response.status_code})."
+            ) from None
+
+        if not isinstance(payload, dict):
+            raise ResponseError(f"{method} returned an unexpected response.")
+
+        if response.is_error or payload.get("ok") is False:
+            error_code = payload.get("error_code")
+            description = payload.get("description")
+            error_type = APIError
+            if (
+                files is None
+                and method.casefold() in {"getfile", "sendphoto", "sendvideo", "senddocument"}
+                and response.status_code in {200, 400, 404, 410}
+                and isinstance(description, str)
+                and description.casefold().strip().removeprefix("bad request:").strip().rstrip(".")
+                in {"file not found", "file is unavailable", "file is temporarily unavailable"}
+            ):
+                error_type = FileUnavailableError
+            raise error_type(
+                response.status_code,
+                error_code if type(error_code) is int else None,
+                description.replace(self._token, "[redacted]")
+                if isinstance(description, str) else f"{method} failed.",
+            )
+
+        if payload.get("ok") is not True or "result" not in payload:
+            raise ResponseError(f"{method} returned an incomplete response.")
+
+        return payload["result"]
+
+    async def get_me(self) -> dict[str, Any]:
+        return await self.call("getMe")
+
+    async def set_my_settings(
+        self, *,
+        can_join_groups: bool | None = None,
+        has_topics_enabled: bool | None = None,
+        allows_users_to_create_topics: bool | None = None,
+    ) -> bool:
+        settings = {
+            "can_join_groups": can_join_groups,
+            "has_topics_enabled": has_topics_enabled,
+            "allows_users_to_create_topics": allows_users_to_create_topics,
+        }
+        result = await self.call(
+            "setMySettings", **{key: value for key, value in settings.items() if value is not None},
+        )
+        if not isinstance(result, bool):
+            raise ResponseError("setMySettings did not return a boolean result.")
+        return result
+
+    async def set_my_name(self, name: str) -> bool:
+        result = await self.call("setMyName", name=name)
+        if not isinstance(result, bool):
+            raise ResponseError("setMyName did not return a boolean result.")
+        return result
+
+    async def get_my_name(self) -> str:
+        result = await self.call("getMyName")
+        name = result.get("name") if isinstance(result, dict) else None
+        if not isinstance(name, str):
+            raise ResponseError("getMyName did not return a name.")
+        return name
+
+    async def set_my_profile_photo(self, photo: Path) -> bool:
+        with photo.open("rb") as stream:
+            result = await self._request(
+                "setMyProfilePhoto",
+                {"photo": {"type": "static", "photo": "attach://avatar"}},
+                files={"avatar": (photo.name, stream)},
+            )
+        if not isinstance(result, bool):
+            raise ResponseError("setMyProfilePhoto did not return a boolean result.")
+        return result
+
+    async def remove_my_profile_photo(self) -> bool:
+        result = await self.call("removeMyProfilePhoto")
+        if not isinstance(result, bool):
+            raise ResponseError("removeMyProfilePhoto did not return a boolean result.")
+        return result
+
+    async def set_my_description(self, description: str) -> bool:
+        result = await self.call("setMyDescription", description=description)
+        if not isinstance(result, bool):
+            raise ResponseError("setMyDescription did not return a boolean result.")
+        return result
+
+    async def get_my_description(self) -> str:
+        result = await self.call("getMyDescription")
+        description = result.get("description") if isinstance(result, dict) else None
+        if not isinstance(description, str):
+            raise ResponseError("getMyDescription did not return a description.")
+        return description
+
+    async def set_my_short_description(self, short_description: str) -> bool:
+        result = await self.call("setMyShortDescription", short_description=short_description)
+        if not isinstance(result, bool):
+            raise ResponseError("setMyShortDescription did not return a boolean result.")
+        return result
+
+    async def get_my_short_description(self) -> str:
+        result = await self.call("getMyShortDescription")
+        description = result.get("short_description") if isinstance(result, dict) else None
+        if not isinstance(description, str):
+            raise ResponseError("getMyShortDescription did not return a short description.")
+        return description
+
+    async def set_my_commands(self, commands: Sequence[BotCommand]) -> bool:
+        payload = [{"command": item.command, "description": item.description} for item in commands]
+        result = await self.call("setMyCommands", commands=payload)
+        if not isinstance(result, bool):
+            raise ResponseError("setMyCommands did not return a boolean result.")
+        return result
+
+    async def delete_my_commands(self) -> bool:
+        result = await self.call("deleteMyCommands")
+        if not isinstance(result, bool):
+            raise ResponseError("deleteMyCommands did not return a boolean result.")
+        return result
+
+    async def get_my_commands(self) -> list[BotCommand]:
+        result = await self.call("getMyCommands")
+        if not isinstance(result, list):
+            raise ResponseError("getMyCommands did not return a list of commands.")
+        commands = []
+        for item in result:
+            if not isinstance(item, dict):
+                raise ResponseError("getMyCommands returned an invalid command.")
+            name, description = item.get("command"), item.get("description")
+            if not isinstance(name, str) or not isinstance(description, str):
+                raise ResponseError("getMyCommands returned an invalid command.")
+            commands.append(BotCommand(name, description))
+        return commands
+
+    async def create_forum_topic(self, chat_id: int | str, name: str) -> ForumTopic:
+        result = await self.call("createForumTopic", chat_id=chat_id, name=name)
+        if not isinstance(result, dict):
+            raise ResponseError("createForumTopic did not return a topic.")
+        thread_id = result.get("message_thread_id")
+        topic_name = result.get("name")
+        if type(thread_id) is not int or not isinstance(topic_name, str):
+            raise ResponseError("createForumTopic returned invalid topic information.")
+        return ForumTopic(message_thread_id=thread_id, name=topic_name)
+
+    async def edit_forum_topic(
+        self, chat_id: int | str, message_thread_id: int, name: str,
+    ) -> bool:
+        result = await self.call(
+            "editForumTopic", chat_id=chat_id, message_thread_id=message_thread_id, name=name,
+        )
+        if not isinstance(result, bool):
+            raise ResponseError("editForumTopic did not return a boolean result.")
+        return result
+
+    async def delete_forum_topic(self, chat_id: int | str, message_thread_id: int) -> bool:
+        result = await self.call(
+            "deleteForumTopic", chat_id=chat_id, message_thread_id=message_thread_id,
+        )
+        if not isinstance(result, bool):
+            raise ResponseError("deleteForumTopic did not return a boolean result.")
+        return result
+
+    async def get_chat(self, chat_id: int | str) -> ChatFullInfo:
+        result = await self.call("getChat", chat_id=chat_id)
+        if (
+            not isinstance(result, dict)
+            or type(result.get("id")) is not int
+            or not isinstance(result.get("type"), str)
+        ):
+            raise ResponseError("getChat did not return a valid chat.")
+        try:
+            return ChatFullInfo.from_dict(result)
+        except KeyError:
+            raise ResponseError("getChat returned incomplete chat photo metadata.") from None
+
+    async def get_chat_member(self, chat_id: int | str, user_id: int) -> ChatMember:
+        result = await self.call("getChatMember", chat_id=chat_id, user_id=user_id)
+        member = self._parse_chat_member(result, "getChatMember")
+        if member.user.id != user_id:
+            raise ResponseError("getChatMember did not return the requested user.")
+        return member
+
+    async def get_chat_members_count(self, chat_id: int | str) -> int:
+        result = await self.call("getChatMembersCount", chat_id=chat_id)
+        if type(result) is not int or result < 0:
+            raise ResponseError("getChatMembersCount did not return a valid member count.")
+        return result
+
+    async def get_chat_administrators(self, chat_id: int | str) -> list[ChatMember]:
+        result = await self.call("getChatAdministrators", chat_id=chat_id)
+        if not isinstance(result, list):
+            raise ResponseError("getChatAdministrators did not return a list of members.")
+        return [self._parse_chat_member(item, "getChatAdministrators") for item in result]
+
+    @staticmethod
+    def _parse_chat_member(result: object, method: str) -> ChatMember:
+        if not isinstance(result, dict) or not isinstance(result.get("status"), str):
+            raise ResponseError(f"{method} did not return a member status.")
+        user = result.get("user")
+        if not isinstance(user, dict) or type(user.get("id")) is not int:
+            raise ResponseError(f"{method} did not return a valid member user.")
+        return ChatMember.from_dict(result)
+
+    async def get_file(self, file_id: str) -> File:
+        result = await self.call("getFile", file_id=file_id)
+        if not isinstance(result, dict):
+            raise ResponseError("getFile did not return file metadata.")
+        returned_id = result.get("file_id")
+        unique_id = result.get("file_unique_id")
+        if not isinstance(returned_id, str) or not isinstance(unique_id, str):
+            raise ResponseError("getFile did not return the required file identifiers.")
+        size = result.get("file_size")
+        path = result.get("file_path")
+        return File(
+            file_id=returned_id,
+            file_unique_id=unique_id,
+            file_size=size if type(size) is int and size >= 0 else None,
+            file_path=path if isinstance(path, str) else None,
+            raw=result,
+        )
+
+    async def download_file(
+        self, file_id: str, destination: Path | str, *, max_size: int | None = None,
+    ) -> Path:
+        if max_size is not None and (type(max_size) is not int or max_size < 0):
+            raise ValueError("max_size must be a non-negative integer.")
+        target = Path(destination)
+        if target.exists() or target.is_symlink():
+            raise FileExistsError(target)
+
+        file = await self.call("getFile", file_id=file_id)
+        file_path = file.get("file_path") if isinstance(file, dict) else None
+        if not isinstance(file_path, str):
+            raise ResponseError("getFile did not return a file path.")
+        parts = file_path.split("/")
+        if any(part in {"", ".", ".."} for part in parts) or "\\" in file_path:
+            raise ResponseError("getFile returned an invalid file path.")
+        encoded_path = "/".join(quote(part, safe="") for part in parts)
+        url = f"{API_BASE_URL}/file/bot{self._token}/{encoded_path}"
+
+        target.parent.mkdir(parents=True, exist_ok=True)
+        temporary = None
+        try:
+            async with self._http.stream("GET", url, follow_redirects=False) as response:
+                if response.status_code in {404, 410}:
+                    raise FileUnavailableError(response.status_code, None, "Bale file is unavailable.")
+                if not response.is_success:
+                    raise APIError(response.status_code, None, "Bale file download failed.")
+                with NamedTemporaryFile(dir=target.parent, suffix=".part", delete=False) as stream:
+                    temporary = Path(stream.name)
+                    received_size = 0
+                    async for chunk in response.aiter_bytes():
+                        received_size += len(chunk)
+                        if max_size is not None and received_size > max_size:
+                            raise FileTooLargeError(max_size, received_size)
+                        stream.write(chunk)
+            if os.name == "nt":
+                temporary.rename(target)
+            else:
+                os.link(temporary, target)
+        except httpx.RequestError:
+            raise NetworkError("Network error while downloading a Bale file.") from None
+        finally:
+            if temporary is not None:
+                temporary.unlink(missing_ok=True)
+        return target
+
+    async def delete_message(self, chat_id: int | str, message_id: int) -> bool:
+        return await self._message_action("deleteMessage", chat_id, message_id)
+
+    async def pin_chat_message(self, chat_id: int | str, message_id: int) -> bool:
+        return await self._message_action("pinChatMessage", chat_id, message_id)
+
+    async def unpin_chat_message(self, chat_id: int | str, message_id: int) -> bool:
+        return await self._message_action("unpinChatMessage", chat_id, message_id)
+
+    async def _message_action(self, method: str, chat_id: int | str, message_id: int) -> bool:
+        result = await self.call(method, chat_id=chat_id, message_id=message_id)
+        if not isinstance(result, bool):
+            raise ResponseError(f"{method} did not return a boolean result.")
+        return result
+
+    async def forward_message(
+        self, chat_id: int | str, from_chat_id: int | str, message_id: int,
+    ) -> Message:
+        result = await self.call(
+            "forwardMessage", chat_id=chat_id, from_chat_id=from_chat_id, message_id=message_id,
+        )
+        forwarded = Message._from_optional_dict(self, result)
+        if forwarded is None:
+            raise ResponseError("forwardMessage did not return a message.")
+        return forwarded
+
+    async def copy_message(
+        self, chat_id: int | str, from_chat_id: int | str, message_id: int,
+    ) -> int:
+        result = await self.call(
+            "copyMessage", chat_id=chat_id, from_chat_id=from_chat_id, message_id=message_id,
+        )
+        copied_id = result.get("message_id") if isinstance(result, dict) else None
+        if type(copied_id) is not int:
+            raise ResponseError("copyMessage did not return a message ID.")
+        return copied_id
+
+    async def send_chat_action(self, chat_id: int | str, action: ChatAction) -> bool:
+        result = await self.call("sendChatAction", chat_id=chat_id, action=action)
+        if not isinstance(result, bool):
+            raise ResponseError("sendChatAction did not return a boolean result.")
+        return result
+
+    async def send_message(
+        self, chat_id: int | str, text: str, **params: Any,
+    ) -> dict[str, Any]:
+        return await self.call("sendMessage", chat_id=chat_id, text=text, **params)
+
+    async def send_photo(self, chat_id: int | str, photo: Path | str, **params: Any) -> Message:
+        return await self._send_media("sendPhoto", "photo", chat_id, photo, params)
+
+    async def send_video(self, chat_id: int | str, video: Path | str, **params: Any) -> Message:
+        return await self._send_media("sendVideo", "video", chat_id, video, params)
+
+    async def send_document(
+        self, chat_id: int | str, document: Path | str, **params: Any,
+    ) -> Message:
+        return await self._send_media("sendDocument", "document", chat_id, document, params)
+
+    async def _send_media(
+        self, method: str, field: str, chat_id: int | str,
+        media: Path | str, params: dict[str, Any],
+    ) -> Message:
+        params["chat_id"] = chat_id
+        if isinstance(media, Path):
+            with media.open("rb") as stream:
+                result = await self._request(method, params, files={field: (media.name, stream)})
+        elif isinstance(media, str):
+            result = await self.call(method, **params, **{field: media})
+        else:
+            raise TypeError("Media must be a pathlib.Path or a string.")
+        return Message.from_dict(self, result)
