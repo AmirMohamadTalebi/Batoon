@@ -468,7 +468,7 @@ chat = await bot.call("getChat", chat_id=123456)
 | خطا | معنی و دادهٔ قابل استفاده |
 | --- | --- |
 | `BatoonError` | کلاس پایهٔ خطاهای خود کتابخانه |
-| `APIError` | خطای بله، با `status_code`، `error_code` و `description` |
+| `APIError` | خطای بله، با `status_code`، `error_code`، `description` و زمان اختیاری `retry_after` |
 | `FileUnavailableError` | زیرکلاس `APIError` برای اعلام صریح در دسترس نبودن فایل یا پاسخ `404` و `410` از نشانی دانلود |
 | `FileTooLargeError` | عبور حجم واقعی دانلود از `max_size`. دارای `max_size` و `received_size` برحسب بایت |
 | `NetworkError` | خطای درخواست مثل قطع شبکه یا timeout |
@@ -486,6 +486,22 @@ except bt.ResponseError as error:
 ```
 
 ارسال پیام به صورت خودکار تکرار نمی‌شود. به‌خصوص بعد از timeout ممکن است درخواست در بله ثبت شده باشد. رفتار retry در polling در [راهنمای دریافت آپدیت](updates.md) توضیح داده شده است.
+
+### چقدر تا درخواست بعدی صبر کنم؟
+
+گاهی بله همراه خطا اعلام می‌کند که چند ثانیه باید صبر کنید. این عدد را از `error.retry_after` بخوانید. اگر پاسخ حاوی زمان معتبر نباشد، مقدار آن `None` است، نه صفر: یعنی زمان مناسب را نمی‌دانیم، نه اینکه همین حالا دوباره درخواست بزنیم.
+
+```python
+try:
+    await bot.send_message(chat_id, "گزارش آماده است.")
+except bt.APIError as error:
+    if (error.status_code == 429 or error.error_code == 429) and error.retry_after is not None:
+        print(f"محدودیت ارسال؛ حداقل {error.retry_after} ثانیه صبر کنید.")
+    else:
+        raise
+```
+
+این ویژگی **فقط اطلاعات خطا** است. Batoon به خاطر آن خودش صبر نمی‌کند یا درخواست ارسال را تکرار نمی‌کند. اگر کار را در صف می‌گذارید، از این عدد برای زمان‌بندی استفاده کنید؛ صرف وجود آن دلیل کافی برای تکرار بی‌قیدوشرط عملیات نیست. در polling هم خطای ۴۲۹ همچنان به برنامهٔ شما برمی‌گردد. مقدار از فیلد اختیاری `parameters.retry_after` در [پاسخ خطای رسمی بله](https://docs.bale.ai/#responseparameters) خوانده می‌شود، نه از متن توضیح یا هدر HTTP.
 
 <a id="safe-logging"></a>
 

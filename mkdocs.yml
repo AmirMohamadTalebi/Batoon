@@ -31,6 +31,7 @@ nav:
       - مفاهیم پایه: concepts.md
       - ساخت و اجرای App: app.md
       - آزمایش ربات بدون شبکه: testing.md
+      - رفع خطاهای رایج: troubleshooting.md
   - پیام‌ها و فایل‌ها:
       - پیام‌ها و مسیریابی: routing.md
       - فیلترهای پیام: filters.md

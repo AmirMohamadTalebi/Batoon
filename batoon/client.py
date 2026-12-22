@@ -46,10 +46,13 @@ class ResponseError(BatoonError):
 class APIError(BatoonError):
     """Bale rejected the request."""
 
-    def __init__(self, status_code: int, error_code: int | None, description: str):
+    def __init__(
+        self, status_code: int, error_code: int | None, description: str, *, retry_after: int | None = None,
+    ):
         self.status_code = status_code
         self.error_code = error_code
         self.description = description
+        self.retry_after: int | None = retry_after if type(retry_after) is int and retry_after > 0 else None
         super().__init__(description)
 
 
@@ -161,6 +164,8 @@ class Bot:
         if response.is_error or payload.get("ok") is False:
             error_code = payload.get("error_code")
             description = payload.get("description")
+            parameters = payload.get("parameters")
+            retry_after = parameters.get("retry_after") if isinstance(parameters, dict) else None
             error_type = APIError
             if (
                 files is None
@@ -176,6 +181,7 @@ class Bot:
                 error_code if type(error_code) is int else None,
                 description.replace(self._token, "[redacted]")
                 if isinstance(description, str) else f"{method} failed.",
+                retry_after=retry_after,
             )
 
         if payload.get("ok") is not True or "result" not in payload:

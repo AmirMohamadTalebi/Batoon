@@ -1,0 +1,148 @@
+"""Execute the documented starters unchanged with synthetic updates and no sockets."""
+
+from contextlib import ExitStack, redirect_stdout
+import io
+import json
+import os
+from pathlib import Path
+import re
+import socket
+import unittest
+from unittest.mock import patch
+
+import httpx
+
+
+ROOT = Path(__file__).resolve().parents[1]
+PYTHON_FENCE = re.compile(r"^```python[ \t]*\n(?P<source>.*?)^```[ \t]*$", re.M | re.S)
+TOKEN = "SYNTHETIC_DOC_EXAMPLE_ONLY"
+CHAT = {"id": 42, "type": "private"}
+
+
+class EndOfScriptedUpdates(Exception):
+    """Stop the real polling loop after observing the next offset."""
+
+
+class DocumentationExamplesTest(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(patch.dict(os.environ, {"BALE_BOT_TOKEN": TOKEN}))
+        guards = self.enterContext(ExitStack())
+        for owner, method in (
+            (socket, "getaddrinfo"),
+            (socket, "gethostbyname"),
+            (socket, "create_connection"),
+            (socket.socket, "connect"),
+            (socket.socket, "connect_ex"),
+            (socket.socket, "sendto"),
+        ):
+            guards.enter_context(patch.object(
+                owner, method,
+                side_effect=AssertionError(f"Network is forbidden in this test: {method}"),
+            ))
+
+    def read_python_blocks(self, document):
+        markdown = (ROOT / document).read_text(encoding="utf-8")
+        blocks = PYTHON_FENCE.findall(markdown)
+        self.assertTrue(blocks, f"No fenced Python example found in {document}")
+        return blocks
+
+    def run_starter(self, document, *, echo=False):
+        blocks = self.read_python_blocks(document)
+        source = blocks[0]
+        if echo:
+            self.assertGreaterEqual(len(blocks), 2, "Missing Quickstart echo snippet")
+            self.assertTrue(source.rstrip().endswith("app.run()"))
+            source = source.rstrip().removesuffix("app.run()") + blocks[1] + "\napp.run()\n"
+
+        updates = [{
+            "update_id": 7,
+            "message": {"message_id": 10, "chat": CHAT, "text": "/start"},
+        }]
+        expected_replies = [{"chat_id": 42, "reply_to_message_id": 10, "text": "سلام!"}]
+        if echo:
+            updates.append({
+                "update_id": 8,
+                "message": {"message_id": 11, "chat": CHAT, "text": "پیام آزمایشی"},
+            })
+            expected_replies.append({
+                "chat_id": 42, "reply_to_message_id": 11, "text": "پیام آزمایشی",
+            })
+
+        methods, replies, clients = [], [], []
+        next_offset = updates[-1]["update_id"] + 1
+
+        def mock_bale(request):
+            self.assertEqual(request.method, "POST")
+            prefix, method = request.url.path.rsplit("/", 1)
+            self.assertEqual(prefix, f"/bot{TOKEN}")
+            methods.append(method)
+            payload = json.loads(request.content)
+            if method == "getWebhookInfo":
+                result = {"url": ""}
+            elif method == "getMe":
+                result = {"id": 123, "is_bot": True, "first_name": "Test", "username": "test_bot"}
+            elif method == "getUpdates":
+                if methods.count(method) > 1:
+                    self.assertEqual(payload["offset"], next_offset)
+                    raise EndOfScriptedUpdates()
+                self.assertNotIn("offset", payload)
+                result = updates
+            elif method == "sendMessage":
+                replies.append(payload)
+                result = {"message_id": 20, "chat": CHAT, "text": payload["text"]}
+            else:
+                self.fail(f"Unexpected API method in {document}: {method}")
+            return httpx.Response(200, json={"ok": True, "result": result})
+
+        real_async_client = httpx.AsyncClient
+
+        def make_mock_client(**kwargs):
+            client = real_async_client(
+                transport=httpx.MockTransport(mock_bale), trust_env=False, **kwargs,
+            )
+            clients.append(client)
+            return client
+
+        # Replace only the default HTTP transport boundary. App.run, polling,
+        # Router, Message.reply and Bot serialization remain production code.
+        with patch("batoon.client.httpx.AsyncClient", side_effect=make_mock_client):
+            with self.assertRaises(EndOfScriptedUpdates):
+                exec(compile(source, f"{document} (starter)", "exec"), {"__name__": "__main__"})
+
+        self.assertEqual(
+            methods,
+            ["getWebhookInfo", "getMe", "getUpdates"]
+            + ["sendMessage"] * len(expected_replies)
+            + ["getUpdates"],
+        )
+        self.assertEqual(replies, expected_replies)
+        self.assertEqual(len(clients), 1)
+        self.assertTrue(clients[0].is_closed, "App.run did not close its own HTTP client")
+
+    def test_readme_starter(self):
+        self.run_starter("README.md")
+
+    def test_quickstart_starter(self):
+        self.run_starter("docs/quickstart.md")
+
+    def test_app_starter(self):
+        self.run_starter("docs/app.md")
+
+    def test_quickstart_echo_extension(self):
+        self.run_starter("docs/quickstart.md", echo=True)
+
+    def test_offline_example_uses_real_router_and_its_own_mock_transport(self):
+        document = "docs/testing.md"
+        source = self.read_python_blocks(document)[0]
+        namespace = {"__name__": "__main__"}
+        output = io.StringIO()
+        with redirect_stdout(output):
+            exec(compile(source, document, "exec"), namespace)
+        self.assertEqual(namespace["sent"], [{
+            "chat_id": 42, "text": "سلام!", "reply_to_message_id": 10,
+        }])
+        self.assertEqual(output.getvalue().strip(), "آزمایش موفق بود")
+
+
+if __name__ == "__main__":
+    unittest.main()
