@@ -101,6 +101,34 @@ class DirectDispatchBoundaryTests(unittest.IsolatedAsyncioTestCase):
             await app.dispatch(bt.Update(0,bt.Message.from_dict(other,MSG),{}))
         self.assertEqual(handler.await_count,1)
 
+    async def test_typed_message_chat_id_checked_before_dispatch_not_during_inspection(self):
+        bot = AsyncMock(spec=bt.Bot)
+        app = bt.App(bot)
+        normal, edited = AsyncMock(), AsyncMock()
+        app.on_message(normal)
+        app.on_edited_message(edited)
+
+        for invalid in (True, 7.0, "not-a-chat-id", None):
+            body = {**MSG, "chat": {"id": invalid}}
+            typed = bt.Update.from_dict(bot, {"update_id": 4, "message": body})
+            self.assertIs(typed.message.chat.id, invalid)
+            # Also cover an edited Message explicitly constructed outside the raw decoder.
+            for event in (typed, bt.Update(4, None, {}, edited_message=typed.message)):
+                with self.assertRaisesRegex(ValueError, r"^Cannot dispatch a message with an invalid chat identifier\.$"):
+                    await app.dispatch(event)
+        normal.assert_not_awaited()
+        edited.assert_not_awaited()
+        for chat_id in (0, -9, 2**52):
+            for invalid_user in (True, 7.0, "not-a-user-id"):
+                body = {**MSG, "chat": {"id": chat_id}, "from": {"id": invalid_user}}
+                msg = bt.Message.from_dict(bot, body)
+                self.assertIsNone(msg.sender)
+                await app.dispatch(bt.Update(6, msg, {}))
+                await app.dispatch(bt.Update(6, None, {}, edited_message=msg))
+                self.assertIs(normal.await_args.args[0], msg)
+                self.assertIs(edited.await_args.args[0], msg)
+        self.assertFalse(bot.mock_calls)
+
     async def test_unknown_only_valid_raw_and_typed_optional_edit_inspection_remain_supported(self):
         bot = AsyncMock(spec=bt.Bot)
         app = bt.App(bot)

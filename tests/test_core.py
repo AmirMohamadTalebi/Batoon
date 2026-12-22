@@ -243,6 +243,50 @@ class RouterTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaisesRegex(TypeError, "ignore_case"):
                 create("text", ignore_case=invalid)
 
+    async def test_id_allowlists_limit_an_app_route_to_selected_senders_and_chats(self):
+        bot = AsyncMock(spec=bt.Bot)
+        app = bt.App(bot)
+        handler, fallback = AsyncMock(), AsyncMock()
+        admins, chats = [7, 8, 8], [42, -100]
+        app.on_message(bt.filters.sender_ids(*admins) & bt.filters.chat_ids(*chats))(handler)
+        app.on_message(fallback)
+        admins.clear()
+        chats.append(99)
+        for index, (chat, sender, extra) in enumerate((
+            (42, {"id": 7}, {}), (-100, {"id": 8}, {}),
+            (42, {"id": 9}, {}), (99, {"id": 7}, {}),
+            (42, None, {"forward_from": {"id": 7}}),
+            (42, {"id": 7}, {"sender_chat": {"id": 7}}),
+            (42, {"id": 7}, {"sender_chat": {"bad": True}}),
+            (42, {"id": 7.0}, {}), (42, {"id": True}, {}),
+        ), 1):
+            fields = {"chat": {"id": chat}, "from": sender, **extra}
+            await app.dispatch(message_update(index, "راهنما", **fields))
+        self.assertEqual([call.args[0].update_id for call in handler.await_args_list], [1, 2])
+        self.assertEqual([call.args[0].update_id for call in fallback.await_args_list], list(range(3, 10)))
+        self.assertFalse(bot.mock_calls)
+
+    def test_id_allowlists_empty_and_invalid_ids_fail_closed(self):
+        bot = AsyncMock(spec=bt.Bot)
+        msg = bt.Message.from_dict(bot, message_update(1, "test")["message"])
+        self.assertFalse(bt.filters.sender_ids().matches(msg))
+        self.assertFalse(bt.filters.chat_ids().matches(msg))
+        self.assertTrue(bt.filters.sender_id(value=7).matches(msg))
+        self.assertTrue(bt.filters.chat_id(value=42).matches(msg))
+        for factory in (bt.filters.sender_ids, bt.filters.chat_ids):
+            for value in (True, 7.0, "7", None, [7]):
+                with self.subTest(factory=factory.__name__, value=value):
+                    with self.assertRaises(TypeError):
+                        factory(7, value)
+        for supplied in (True, 1.0):
+            with self.subTest(supplied=supplied):
+                # Simulate an invalid typed input rather than the guarded Update parser.
+                with patch.object(bt.Message, "chat", bt.Chat(supplied)):
+                    self.assertFalse(bt.filters.chat_ids(1).matches(msg))
+                    self.assertFalse(bt.filters.chat_id(value=1).matches(msg))
+                with patch.object(bt.Message, "sender", bt.User(supplied)):
+                    self.assertFalse(bt.filters.sender_ids(1).matches(msg))
+
     async def test_callback_specific_and_fallback(self):
         router = bt.Router()
         specific, fallback = AsyncMock(), AsyncMock()

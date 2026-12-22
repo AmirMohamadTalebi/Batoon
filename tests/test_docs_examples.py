@@ -143,6 +143,47 @@ class DocumentationExamplesTest(unittest.TestCase):
             "chat_id": 42, "reply_to_message_id": 1, "text": "متن سفارش دریافت شد.",
         }])
 
+    def test_documented_id_allowlists_route_only_allowed_sender_and_chat(self):
+        document = "docs/filters.md"
+        source, = [block for block in self.read_python_blocks(document)
+                   if "async def admin_report(" in block]
+        scope = {"__name__": "id_allowlist_example"}
+        exec(compile(source, document, "exec"), scope)
+        bt, router = scope["bt"], scope["router"]
+        sent = []
+
+        def fake_bale(request):
+            self.assertTrue(request.url.path.endswith("/sendMessage"))
+            payload = json.loads(request.content)
+            sent.append(payload)
+            return httpx.Response(200, json={"ok": True, "result": {
+                "message_id": 99, "chat": {"id": payload["chat_id"]}, "text": payload["text"],
+            }})
+
+        async def exercise():
+            async with httpx.AsyncClient(
+                transport=httpx.MockTransport(fake_bale), trust_env=False,
+            ) as http:
+                bot = bt.Bot(TOKEN, http_client=http)
+                for uid, (chat, sender, fields) in enumerate((
+                    (-21001, 12002, {}),  # permitted other sender
+                    (-21002, 12001, {}),  # permitted other chat
+                    (-21003, 12002, {}),  # wrong chat
+                    (-21001, 12003, {}),  # wrong sender
+                    (-21001, 12002, {"sender_chat": {"id": -21001}}),
+                ), 1):
+                    await router.dispatch(bot, {"update_id": uid, "message": {
+                        "message_id": uid, "chat": {"id": chat, "type": "group"},
+                        "from": {"id": sender}, "text": "/report", **fields,
+                    }})
+
+        asyncio.run(exercise())
+        expected = "گزارش فقط در گروه‌های مشخص برای مدیران تعیین‌شده نمایش داده می‌شود."
+        self.assertEqual(sent, [
+            {"chat_id": -21001, "reply_to_message_id": 1, "text": expected},
+            {"chat_id": -21002, "reply_to_message_id": 2, "text": expected},
+        ])
+
     def test_membership_demo_sends_one_group_reply_and_no_private_messages(self):
         document = "docs/filters.md"
         source, = [block for block in self.read_python_blocks(document)

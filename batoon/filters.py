@@ -70,10 +70,27 @@ def emoji(value: str) -> MessageFilter:
     return text(value)
 
 
+def _id_allowlist(ids: tuple[int, ...]) -> frozenset[int]:
+    if any(type(value) is not int for value in ids):
+        raise TypeError("Allowlist IDs must be integers.")
+    return frozenset(ids)
+
+
 def chat_id(value: int) -> MessageFilter:
     if type(value) is not int:
         raise TypeError("Chat ID must be an integer.")
-    return MessageFilter(lambda message: message.chat.id == value)
+    return chat_ids(value)
+
+
+def chat_ids(*ids: int) -> MessageFilter:
+    """Match any listed chat ID; an empty list matches nothing."""
+    allowed = _id_allowlist(ids)
+
+    def matches(message: Message) -> bool:
+        chat = message.chat.id
+        return type(chat) is int and chat in allowed
+
+    return MessageFilter(matches)
 
 
 def thread_id(value: int) -> MessageFilter:
@@ -102,6 +119,17 @@ def sender_id(value: int) -> MessageFilter:
     def matches(message: Message) -> bool:
         sender = message.sender
         return sender is not None and sender.id == value
+
+    return MessageFilter(matches)
+
+
+def sender_ids(*ids: int) -> MessageFilter:
+    """Match any listed user sender ID; an empty list matches nothing."""
+    allowed = _id_allowlist(ids)
+
+    def matches(message: Message) -> bool:
+        sender = message.sender
+        return sender is not None and type(sender.id) is int and sender.id in allowed
 
     return MessageFilter(matches)
 

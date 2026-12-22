@@ -4,7 +4,7 @@ from typing import Any, Protocol, TypeVar, overload
 
 from .client import APIError, Bot, NetworkError, _validated_update_batch, _webhook_info
 from .filters import MessageFilter
-from .models import (CallbackQuery, Message, PreCheckoutQuery, Update, _has_mixed_update_types,
+from .models import (CallbackQuery, Chat, Message, PreCheckoutQuery, Update, _has_mixed_update_types,
                      _raw_update_problem, _valid_callback_fields, _valid_update_id)
 from .offset_store import AdvancingOffsetStore, SQLiteOffsetStore, _check_next_offset
 from .route_manifest import CallbackLane, CommandRoute, MessageLane, RouteManifest
@@ -247,6 +247,9 @@ class Router:
                 for event in (update.message, update.callback_query, update.edited_message)
             ):
                 raise ValueError("This Update belongs to a different Bot instance.")
+            for event in (update.message, update.edited_message):
+                if event is not None and (not isinstance(event.chat, Chat) or type(event.chat.id) is not int):
+                    raise ValueError("Cannot dispatch a message with an invalid chat identifier.")
             callback = update.callback_query
             if callback is not None and not _valid_callback_fields(callback.id, callback.data):
                 raise ValueError("Cannot dispatch an invalid callback query.")
