@@ -287,6 +287,45 @@ class RouterTests(unittest.IsolatedAsyncioTestCase):
                 with patch.object(bt.Message, "sender", bt.User(supplied)):
                     self.assertFalse(bt.filters.sender_ids(1).matches(msg))
 
+    def test_caption_is_distinct_from_text_and_preserves_empty_and_literal_options(self):
+        bot = AsyncMock(spec=bt.Bot)
+        caption = bt.filters.caption
+
+        def msg(text=None, **fields):
+            return bt.Message.from_dict(bot, message_update(1, text, **fields)["message"])
+
+        self.assertFalse(caption.matches(msg(text="caption")))
+        for malformed in (None, 1, False, [], {}):
+            self.assertFalse(caption.matches(msg(caption=malformed)))
+            self.assertFalse(caption(contains="").matches(msg(caption=malformed)))
+        empty = msg(caption="")
+        self.assertTrue(caption.matches(empty))
+        self.assertTrue(caption().matches(empty))
+        self.assertTrue(caption("").matches(empty))
+        label = msg(caption="Straße: پرونده🌱.pdf")
+        self.assertFalse(bt.filters.text.matches(label))
+        self.assertFalse(caption("").matches(label))
+        self.assertTrue(caption(starts_with="STRASSE:", contains="🌱", ends_with=".PDF",
+                                ignore_case=True).matches(label))
+        self.assertFalse(caption(starts_with="STRASSE:", ends_with=".pdf").matches(label))
+        self.assertFalse(caption(contains="🌱", ends_with="؟").matches(label))
+        self.assertTrue(caption("Straße: پرونده🌱.pdf", ends_with=".pdf").matches(label))
+        for field, value in (("value", 7), ("contains", []), ("starts_with", True),
+                             ("ends_with", b"suffix"), ("ignore_case", 1)):
+            with self.subTest(field=field), self.assertRaisesRegex(TypeError, field):
+                caption(**{field: value})
+
+    def test_caption_composes_with_existing_media_filters_without_changing_exact_option(self):
+        bot = AsyncMock(spec=bt.Bot)
+        video = {"file_id": "test", "file_unique_id": "stable", "width": 64, "height": 48, "duration": 0}
+        msg = bt.Message.from_dict(bot, message_update(1, None, caption="تأیید: گزارش", video=video)["message"])
+        f = bt.filters
+        self.assertTrue((f.video & f.caption(starts_with="تأیید:")).matches(msg))
+        self.assertTrue((f.photo | f.caption).matches(msg))
+        self.assertFalse((f.video & ~f.caption).matches(msg))
+        self.assertTrue(f.video(caption="تأیید: گزارش").matches(msg))
+        self.assertFalse(f.video(caption="تأیید:").matches(msg))
+
     async def test_callback_specific_and_fallback(self):
         router = bt.Router()
         specific, fallback = AsyncMock(), AsyncMock()

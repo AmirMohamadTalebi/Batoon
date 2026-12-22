@@ -6,6 +6,8 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+  schedule:
+    - cron: '30 0 * * *'  # UTC: 04:00 Tehran; GitHub may queue the run.
 
 permissions:
   contents: read
@@ -38,7 +40,7 @@ jobs:
           import tomllib
 
           sys.path.insert(0, str(Path(".github/scripts").resolve()))
-          from ci_versions import is_patch_upgrade
+          from ci_versions import allows_path_selection
 
           FULL = {"full": True, "targets": [], "docs": True}
           SAFETY = {
@@ -66,7 +68,7 @@ jobs:
               "batoon/filter_spec.py": {"test_filter_spec", "test_workflow_spec", "test_workflow_capabilities", "test_spec_authoring"},
               "batoon/action_spec.py": {"test_action_spec", "test_workflow_spec", "test_workflow_capabilities", "test_spec_authoring"},
               "batoon/workflow_spec.py": {"test_workflow_spec", "test_workflow_capabilities", "test_spec_authoring"},
-              "batoon/project_stores.py": {"test_project_stores"},
+              "batoon/project_stores.py": {"test_project_stores", "test_state_transition", "test_webhook_receipts", "test_keyed_offsets"},
               "batoon/webhook_receipts.py": {"test_webhook_receipts"},
               "batoon/album.py": {"test_album"},
               "batoon/app.py": DOC_EXAMPLES | {"test_app", "test_setup", "test_edited_messages", "test_router_composition", "test_route_manifest", "test_pre_checkout_routing", "test_bound_state", "test_conversation_state", "test_polling_lifecycle", "test_callback_state"},
@@ -82,7 +84,7 @@ jobs:
               },
               "batoon/router.py": DOC_EXAMPLES | {
                   "test_core.PollingTests", "test_core.RouterTests", "test_app",
-                  "test_setup", "test_edited_messages", "test_incoming_data", "test_passive_payments", "test_router_composition", "test_route_manifest", "test_pre_checkout_routing",
+                  "test_setup", "test_edited_messages", "test_incoming_data", "test_passive_payments", "test_router_composition", "test_route_manifest", "test_routing_order_docs", "test_pre_checkout_routing",
                   "test_polling_lifecycle", "test_offset_validation", "test_atomic_offset", "test_keyed_offsets", "test_example_projects_docs", "test_mixed_update_lanes", "test_response_boundary", "test_direct_dispatch_boundary",
               },
               "batoon/models.py": DOC_EXAMPLES | {
@@ -97,6 +99,7 @@ jobs:
               "batoon/filters.py": {
                   "test_core.RouterTests", "test_app.AppRoutingTests", "test_edited_messages",
                   "test_inbound_media", "test_incoming_data", "test_first_project_docs", "test_filter_spec", "test_spec_authoring", "test_service_messages",
+                  "test_workflow_spec", "test_workflow_capabilities", "test_routing_order_docs",
               },
               "batoon/offset_store.py": {"test_core.OffsetStoreTests", "test_core.PollingTests", "test_offset_validation", "test_atomic_offset", "test_keyed_offsets"},
           }
@@ -106,7 +109,7 @@ jobs:
               "docs/app.md": {"test_docs_examples"},
               "docs/filters.md": {"test_docs_examples"},
               "docs/callbacks.md": {"test_route_manifest"},
-              "docs/routing.md": {"test_route_manifest"},
+              "docs/routing.md": {"test_route_manifest", "test_routing_order_docs"},
               "docs/reference.md": {"test_route_manifest"},
               "docs/quickstart.md": {"test_docs_examples", "test_cli"},
               "docs/testing.md": {"test_docs_examples"},
@@ -122,6 +125,12 @@ jobs:
               "docs/concepts.md": {"test_spec_authoring"},
               "docs/api-coverage.md": {"test_spec_authoring"},
               "docs/media.md": MEDIA,
+          }
+          # Changes to shared network guards, dependency tooling and security-sensitive
+          # boundaries need the same full matrix as maintenance/packaging paths.
+          FULL_PATHS = {
+              "batoon/invoices.py", "batoon/webhook_receipts.py", "requirements-docs.txt",
+              "tests/test_offline_network.py", "tests/test_security.py", "tests/test_logging_safety.py",
           }
           NEUTRAL = {"pyproject.toml", ".gitignore", "AGENTS.md"}
 
@@ -142,7 +151,7 @@ jobs:
               new = tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))
               previous = old["project"].pop("version")
               current = new["project"].pop("version")
-              if old != new or not is_patch_upgrade(previous, current):
+              if old != new or not allows_path_selection(previous, current):
                   return FULL
 
               paths = git("diff", "--name-only", "--no-renames", "-z", base, "HEAD").decode().split("\0")
@@ -152,7 +161,9 @@ jobs:
                       targets.add(module)
               docs = False
               for path in filter(None, paths):
-                  if path in DOC_FILES or path.startswith("docs/"):
+                  if path in FULL_PATHS or not Path(path).is_file() or Path(path).is_symlink():
+                      return FULL
+                  if path in DOC_FILES or (path.startswith("docs/") and path.endswith(".md")) or path == "docs/stylesheets/batoon.css":
                       docs = True
                       targets.update(DOC_COVERAGE.get(path, ()))
                   elif path in COVERAGE:

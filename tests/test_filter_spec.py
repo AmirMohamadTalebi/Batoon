@@ -55,6 +55,31 @@ class SpecTests(unittest.TestCase):
             node = {"op": op, "value": value, "ignore_case": op == "text_contains"}
             self.assertEqual(bt.FilterSpec(doc(node)).compile().matches(SimpleNamespace(text=text)), expected)
 
+    def test_boundary_nodes_match_native_literal_semantics_in_a_workflow(self):
+        prefix = bt.FilterSpec.text_starts_with("STRASSE[", ignore_case=True)
+        suffix = bt.FilterSpec.text_ends_with(".PDF", ignore_case=True)
+        combined = bt.FilterSpec(doc({"op": "and", "children": [
+            prefix.to_dict()["filter"], suffix.to_dict()["filter"],
+        ]}))
+        action = bt.ActionSpec.reply_text("فقط پیش‌نمایش")
+        view = bt.WorkflowSpec.from_rules((combined, action), (prefix, action), (suffix, action))
+        restored = bt.WorkflowSpec.from_json(view.to_json())
+        left = bt.filters.text(starts_with="STRASSE[", ignore_case=True)
+        right = bt.filters.text(ends_with=".PDF", ignore_case=True)
+        for text, want in (
+            ("Straße[تمرین].pdf", (1, 2, 3)), ("STRASSE[x", (2,)),
+            ("نام.pdf", (3,)), ("Straße x pdf", ()), (None, ()), ("", ()),
+        ):
+            with self.subTest(text=text):
+                msg = SimpleNamespace(text=text)
+                self.assertEqual(combined.compile().matches(msg), (left & right).matches(msg))
+                fixture = {"text": text, "chat_type": "private"}
+                self.assertEqual(restored.matching_rules(fixture), want)
+                self.assertEqual(restored.preview(fixture)["matched_rule"], want[0] if want else None)
+        self.assertFalse(bt.FilterSpec.text_starts_with("é", ignore_case=True).compile()
+                         .matches(SimpleNamespace(text="e\u0301!")))
+        self.assertFalse(bt.FilterSpec.text_ends_with("👋").compile().matches(SimpleNamespace(text="👋🏽")))
+
     def test_short_circuit_in_declared_order_and_no_evaluation_during_compile(self):
         class NoChat:
             text = "x"

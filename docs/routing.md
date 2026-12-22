@@ -19,11 +19,92 @@ async def echo(message: bt.Message):
         await message.reply(message.text)
 ```
 
-فرمان را در دکوراتور بدون `/` بنویسید. نام فرمان به بزرگی حروف حساس نیست. متن کامل در `message.text` و آرگومان‌ها در `message.command_args` در دسترس‌اند. اگر فرمان ثبت شده باشد، همان هندلر اجرا می‌شود. در سایر موارد، از جمله فرمان ناشناخته، هندلر عمومی پیام اجرا می‌شود. ثبت دوبارهٔ یک مسیر، هندلر قبلی آن را جایگزین می‌کند.
+فرمان را در دکوراتور بدون `/` بنویسید. نام فرمان به بزرگی حروف حساس نیست. متن کامل در `message.text` و آرگومان‌ها در `message.command_args` در دسترس‌اند. ثبت دوبارهٔ همان نام فرمان، هندلر آن را جایگزین می‌کند.
 
-اگر فیلتر پیام ثبت کرده باشید، بعد از فرمان و پیش از هندلر عمومی بررسی می‌شود. نمونهٔ متن، عکس و ویدیو در [فیلترهای پیام](filters.md) آمده است.
+اگر فرمان ثبت شده و شرط‌هایش برقرار باشند، همان هندلر اجرا می‌شود. در غیر این صورت، Router فیلترهای پیام را به‌ترتیب ثبت بررسی می‌کند. **اولین فیلتر منطبق** برنده است؛ فقط وقتی هیچ فیلتری منطبق نباشد، هندلر عمومیِ بدون فیلتر اجرا می‌شود، اگر آن را ثبت کرده باشید. [تمرین آفلاین ترتیب اجرا](#routing-order-demo) این حالت‌ها را کنار هم نشان می‌دهد.
 
 فرم `/where@MyBot` فقط با نام کاربری همان بازو (بدون توجه به بزرگی حروف) به هندلر فرمان می‌رسد. polling این نام را با `get_me()` می‌گیرد. موقع dispatch دستی آن را در `username=` بدهید. اگر مقصدی نمی‌نویسید، از `/where` استفاده کنید، نه `/where@`؛ شکل دوم هندلر فرمان را اجرا نمی‌کند، اما هنوز می‌تواند به فیلتر پیام یا هندلر عمومی برسد.
+
+<a id="routing-order-demo"></a>
+
+## تمرین آفلاین: کدام هندلر پیام را می‌گیرد؟
+
+قرار است `/help` فقط در گفتگوی خصوصی پاسخ ویژه بدهد. برای پیام عادی هم می‌خواهیم اگر متن «نصب» **یا** «راهنما» باشد **و** گفتگو خصوصی باشد، پیام به بخش راهنما برود. بنویسید `(a | b) & c`: پرانتز باعث می‌شود شرط خصوصی برای هر دو واژه اعمال شود. از `and` و `or` پایتون برای ترکیب فیلترها استفاده نکنید.
+
+این فایل را با نام `offline_routing.py` کنار `.venv` ذخیره کنید و با `.\.venv\Scripts\python.exe offline_routing.py` در PowerShell یا `./.venv/bin/python offline_routing.py` در Bash اجرا کنید. همهٔ پیام‌ها ساختگی‌اند؛ نیازی به توکن یا اتصال به بله نیست.
+
+```python
+import asyncio
+import json
+
+import batoon as bt
+import httpx
+
+router = bt.Router()
+f = bt.filters
+private = f.chat_type("private")
+help_words = (f.text("نصب") | f.text("راهنما")) & private
+
+
+@router.command("help", filter=private)
+async def command_help(message: bt.Message):
+    await message.reply("فرمان راهنما")
+
+
+@router.on_message(help_words)
+async def text_help(message: bt.Message):
+    await message.reply("راهنمای متنی")
+
+
+@router.on_message(f.text)
+async def other_text(message: bt.Message):
+    await message.reply("متن عمومی")
+
+
+@router.on_message
+async def fallback(message: bt.Message):
+    await message.reply("پیام بی‌متن")
+
+
+async def demo():
+    sent = []
+
+    def fake_bale(request):
+        assert request.url.path.endswith("/sendMessage")
+        reply = json.loads(request.content)
+        sent.append(reply)
+        print(reply["text"])
+        return httpx.Response(200, json={"ok": True, "result": {
+            "message_id": 99, "chat": {"id": reply["chat_id"]}, "text": reply["text"],
+        }})
+
+    inputs = (("private", "/help"), ("group", "/help"), ("private", "نصب"),
+              ("private", "راهنما"), ("group", "راهنما"), ("group", None))
+    async with httpx.AsyncClient(transport=httpx.MockTransport(fake_bale), trust_env=False) as http:
+        bot = bt.Bot("SYNTHETIC_ONLY", http_client=http)
+        for uid, (kind, text) in enumerate(inputs, 1):
+            chat = {"id": 42 if kind == "private" else -42, "type": kind}
+            message = {"message_id": uid, "chat": chat}
+            if text is not None:
+                message["text"] = text
+            await router.dispatch(bot, {"update_id": uid, "message": message})
+    return sent
+
+
+if __name__ == "__main__":
+    asyncio.run(demo())
+```
+
+```text
+فرمان راهنما
+متن عمومی
+راهنمای متنی
+راهنمای متنی
+متن عمومی
+پیام بی‌متن
+```
+
+در گروه، شرط فرمان `/help` رد می‌شود، اما پیام هنوز متن است و به هندلر «متن عمومی» می‌رسد. اگر می‌خواهید آنجا اصلاً پاسخی ندهید، خود هندلر عمومی هم باید آن مورد را رد کند. برای دیدن اثر ترتیب، بخش ثبت `other_text` را بالاتر از `text_help` بگذارید؛ در این صورت «نصب» و «راهنما» در گفتگوی خصوصی هم به «متن عمومی» می‌روند. برگشتن از اولین هندلرِ منطبق، حتی بدون پاسخ، Router را به فیلتر بعدی نمی‌فرستد. [راهنمای فیلترها](filters.md)
 
 <a id="router-composition"></a>
 

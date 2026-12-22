@@ -143,6 +143,45 @@ class DocumentationExamplesTest(unittest.TestCase):
             "chat_id": 42, "reply_to_message_id": 1, "text": "متن سفارش دریافت شد.",
         }])
 
+    def test_documented_caption_example_routes_photo_and_document_only(self):
+        document = "docs/filters.md"
+        source, = [block for block in self.read_python_blocks(document)
+                   if "async def confirm_receipt_caption(" in block]
+        scope = {"__name__": "caption_example"}
+        exec(compile(source, document, "exec"), scope)
+        bt, router = scope["bt"], scope["router"]
+        sent = []
+
+        def fake_bale(request):
+            self.assertTrue(request.url.path.endswith("/sendMessage"))
+            payload = json.loads(request.content)
+            sent.append(payload)
+            return httpx.Response(200, json={"ok": True, "result": {
+                "message_id": 99, "chat": CHAT, "text": payload["text"],
+            }})
+
+        photo = {"file_id": "synthetic", "file_unique_id": "stable", "width": 1, "height": 1}
+        receipt = "رسید: ۴۲!"
+
+        async def exercise():
+            async with httpx.AsyncClient(transport=httpx.MockTransport(fake_bale), trust_env=False) as http:
+                bot = bt.Bot(TOKEN, http_client=http)
+                for uid, fields in enumerate((
+                    {"photo": [photo], "caption": receipt},
+                    {"document": {"file_id": "synthetic", "file_unique_id": "stable"}, "caption": receipt},
+                    {"text": receipt}, {"photo": [photo]}, {"photo": [photo], "caption": "رسید: ۴۲؟"},
+                    {"video": {"file_id": "synthetic", "file_unique_id": "stable"}, "caption": receipt},
+                ), 1):
+                    await router.dispatch(bot, {"update_id": uid, "message": {
+                        "message_id": uid, "chat": CHAT, **fields,
+                    }})
+
+        asyncio.run(exercise())
+        self.assertEqual(sent, [
+            {"chat_id": 42, "reply_to_message_id": 1, "text": "کپشن رسید دریافت شد."},
+            {"chat_id": 42, "reply_to_message_id": 2, "text": "کپشن رسید دریافت شد."},
+        ])
+
     def test_documented_id_allowlists_route_only_allowed_sender_and_chat(self):
         document = "docs/filters.md"
         source, = [block for block in self.read_python_blocks(document)

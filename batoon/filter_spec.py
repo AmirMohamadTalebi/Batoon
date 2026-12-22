@@ -10,7 +10,7 @@ _MAX_DEPTH = 8
 _MAX_CHILDREN = 8
 _MAX_NODES = 64
 _MAX_TEXT = 512
-_TEXT_OPS = ("text_exact", "text_contains")
+_TEXT_OPS = ("text_exact", "text_contains", "text_starts_with", "text_ends_with")
 _GROUP_OPS = ("and", "or")
 _CHAT_TYPES = ("private", "group", "channel")
 
@@ -107,6 +107,10 @@ def _compile(node: dict[str, Any]) -> filters.MessageFilter:
         return filters.text(node["value"], ignore_case=node["ignore_case"])
     if op == "text_contains":
         return filters.text(contains=node["value"], ignore_case=node["ignore_case"])
+    if op == "text_starts_with":
+        return filters.text(starts_with=node["value"], ignore_case=node["ignore_case"])
+    if op == "text_ends_with":
+        return filters.text(ends_with=node["value"], ignore_case=node["ignore_case"])
     if op == "chat_type":
         return filters.chat_type(node["value"])
     if op == "not":
@@ -142,6 +146,20 @@ class FilterSpec:
         """Describe a substring match."""
         return cls({"schema_version": 1, "filter": {
             "op": "text_contains", "value": value, "ignore_case": ignore_case,
+        }})
+
+    @classmethod
+    def text_starts_with(cls, value: str, *, ignore_case: bool = False) -> Self:
+        """Describe a literal prefix match without trimming or normalization."""
+        return cls({"schema_version": 1, "filter": {
+            "op": "text_starts_with", "value": value, "ignore_case": ignore_case,
+        }})
+
+    @classmethod
+    def text_ends_with(cls, value: str, *, ignore_case: bool = False) -> Self:
+        """Describe a literal suffix match without trimming or normalization."""
+        return cls({"schema_version": 1, "filter": {
+            "op": "text_ends_with", "value": value, "ignore_case": ignore_case,
         }})
 
     @classmethod

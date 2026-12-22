@@ -30,7 +30,11 @@ class MessageFilter:
 
 
 class _TextFilter(MessageFilter):
-    __slots__ = ()
+    __slots__ = ("_get_value",)
+
+    def __init__(self, get_value: Callable[[Message], str | None]) -> None:
+        self._get_value = get_value
+        super().__init__(lambda message: isinstance(get_value(message), str))
 
     def __call__(
         self, value: str | None = None, *, contains: str | None = None,
@@ -49,9 +53,10 @@ class _TextFilter(MessageFilter):
             return text.casefold() if ignore_case else text
 
         def matches(message: Message) -> bool:
-            if not isinstance(message.text, str):
+            content = self._get_value(message)
+            if not isinstance(content, str):
                 return False
-            actual = normalize(message.text)
+            actual = normalize(content)
             return (
                 (value is None or actual == normalize(value))
                 and (contains is None or normalize(contains) in actual)
@@ -62,7 +67,8 @@ class _TextFilter(MessageFilter):
         return MessageFilter(matches)
 
 
-text = _TextFilter(lambda message: isinstance(message.text, str))
+text = _TextFilter(lambda message: message.text)
+caption = _TextFilter(lambda message: message.caption)
 
 
 def emoji(value: str) -> MessageFilter:

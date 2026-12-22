@@ -46,7 +46,9 @@ class WorkflowCapabilitiesTests(unittest.TestCase):
     def test_every_operator_field_can_build_real_spec_and_preview(self):
         palette = bt.WorkflowSpec.capabilities()
         operators = palette["filter"]["operators"]
-        self.assertEqual(set(operators), {"text_exact", "text_contains", "and", "or", "not", "chat_type"})
+        self.assertEqual(set(operators), {
+            "text_exact", "text_contains", "text_starts_with", "text_ends_with", "and", "or", "not", "chat_type",
+        })
         for op, fields in operators.items():
             with self.subTest(op=op):
                 node = {"op": op}
@@ -81,7 +83,7 @@ class WorkflowCapabilitiesTests(unittest.TestCase):
     def test_advertised_boundaries_match_real_parsers(self):
         p = bt.WorkflowSpec.capabilities()
         f = p["filter"]["operators"]
-        for op in ("text_exact", "text_contains"):
+        for op in ("text_exact", "text_contains", "text_starts_with", "text_ends_with"):
             field = f[op]["value"]
             for n in {field["min_codepoints"], field["max_codepoints"]}:
                 filt({"op": op, "value": "👋" * n})
