@@ -130,6 +130,11 @@ class Router:
         def register(handler: _MessageHandlerT) -> _MessageHandlerT:
             if type(name) is not str or not name:
                 raise ValueError("Command name must be a nonempty string.")
+            if filter is not None and not callable(getattr(filter, "matches", None)):
+                raise TypeError(
+                    "A command filter must provide matches(message). "
+                    "Call filter factories first, for example filters.chat_type('private')."
+                )
             primary = name.casefold()
             alias_names = (aliases,) if isinstance(aliases, str) else aliases
             keys = [primary]

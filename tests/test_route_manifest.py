@@ -337,6 +337,58 @@ class RouteManifestTests(unittest.IsolatedAsyncioTestCase):
                          ["/guide", "/support"])
         rejected.assert_not_called()
 
+    async def test_invalid_command_filter_fails_at_registration_and_preserves_previous_routes(self):
+        app = bt.App(self.bot)
+        previous, rejected, fallback = AsyncMock(), AsyncMock(), AsyncMock()
+        app.command("guide", aliases="support")(previous)
+        app.on_message(fallback)
+        before = app.describe_routes()
+
+        class InvalidMatches:
+            matches = False
+
+        for wrong in (bt.filters.chat_type, lambda message: True, False, InvalidMatches()):
+            with self.subTest(value=type(wrong)):
+                register = app.command("guide", aliases=["support", "other"], filter=wrong)
+                with self.assertRaisesRegex(TypeError, r"matches\(message\).*filters.chat_type"):
+                    register(rejected)
+                self.assertEqual(app.describe_routes(), before)
+
+        for i, command in enumerate(("/guide", "/support", "/other")):
+            await app.dispatch({"update_id": i, "message": {
+                "message_id": i, "chat": {"id": 42, "type": "private"}, "text": command,
+            }})
+        self.assertEqual([call.args[0].text for call in previous.await_args_list],
+                         ["/guide", "/support"])
+        fallback.assert_awaited_once()
+        self.assertEqual(fallback.await_args.args[0].text, "/other")
+        rejected.assert_not_called()
+        self.assertFalse(self.bot.mock_calls)
+
+    async def test_valid_builtin_and_structural_command_filters_keep_existing_matching(self):
+        class PrivateFilter:
+            def matches(self, message):
+                return message.chat.type == "private"
+
+        router = bt.Router()
+        typed, custom, fallback, previous = (AsyncMock() for _ in range(4))
+        router.command("typed", filter=bt.filters.chat_type("private"))(typed)
+        router.command("Custom")(previous)
+        router.command("CUSTOM", filter=PrivateFilter())(custom)
+        router.on_message(fallback)
+        for i, (command, chat_type) in enumerate((
+            ("/typed", "private"), ("/typed", "group"),
+            ("/custom", "private"), ("/custom", "group"),
+        )):
+            await router.dispatch(self.bot, {"update_id": i, "message": {
+                "message_id": i, "chat": {"id": 42, "type": chat_type}, "text": command,
+            }})
+        typed.assert_awaited_once()
+        custom.assert_awaited_once()
+        self.assertEqual([call.args[0].text for call in fallback.await_args_list], ["/typed", "/custom"])
+        previous.assert_not_called()
+        self.assertFalse(self.bot.mock_calls)
+
     def test_command_validation_and_iterable_timing_preserve_existing_behavior(self):
         class NonPlainString(str):
             def casefold(self):
