@@ -164,6 +164,9 @@ class Bot:
         if response.is_error or payload.get("ok") is False:
             error_code = payload.get("error_code")
             description = payload.get("description")
+            # An invite error can echo a private link, even one not present in the request.
+            if method.lower() in {"createchatinvitelink", "revokechatinvitelink", "exportchatinvitelink"}:
+                description = None
             parameters = payload.get("parameters")
             retry_after = parameters.get("retry_after") if isinstance(parameters, dict) else None
             error_type = APIError
@@ -412,12 +415,80 @@ class Bot:
         except KeyError:
             raise ResponseError("getChat returned incomplete chat photo metadata.") from None
 
+    async def create_chat_invite_link(self, chat_id: int | str) -> Any:
+        """Create an invite link; Bale does not specify the result's JSON shape."""
+        self._validate_invite_chat(chat_id)
+        return await self.call("createChatInviteLink", chat_id=chat_id)
+
+    async def revoke_chat_invite_link(self, chat_id: int | str, invite_link: str) -> Any:
+        """Invalidate the supplied link and return Bale's raw replacement result."""
+        self._validate_invite_chat(chat_id)
+        if not isinstance(invite_link, str):
+            raise TypeError("invite_link must be a string.")
+        if not invite_link.strip():
+            raise ValueError("invite_link must not be empty.")
+        return await self.call("revokeChatInviteLink", chat_id=chat_id, invite_link=invite_link)
+
+    async def export_chat_invite_link(self, chat_id: int | str) -> Any:
+        """Generate a new invite link, invalidating the previous one if present."""
+        self._validate_invite_chat(chat_id)
+        return await self.call("exportChatInviteLink", chat_id=chat_id)
+
+    @staticmethod
+    def _validate_invite_chat(chat_id: int | str) -> None:
+        if type(chat_id) is not int and not isinstance(chat_id, str):
+            raise TypeError("chat_id must be an integer or string.")
+        if isinstance(chat_id, str) and not chat_id.strip():
+            raise ValueError("chat_id must not be empty.")
+
     async def get_chat_member(self, chat_id: int | str, user_id: int) -> ChatMember:
         result = await self.call("getChatMember", chat_id=chat_id, user_id=user_id)
         member = self._parse_chat_member(result, "getChatMember")
         if member.user.id != user_id:
             raise ResponseError("getChatMember did not return the requested user.")
         return member
+
+    async def ban_chat_member(self, chat_id: int | str, user_id: int) -> bool:
+        """Ban one member from a group or channel. This changes real membership."""
+        return await self._member_admin_action("banChatMember", chat_id, user_id)
+
+    async def unban_chat_member(
+        self, chat_id: int | str, user_id: int, *, only_if_banned: bool = True,
+    ) -> bool:
+        """Lift a ban without removing a current member unless the caller explicitly opts out."""
+        return await self._member_admin_action("unbanChatMember", chat_id, user_id, only_if_banned=only_if_banned)
+
+    async def promote_chat_member(
+        self, chat_id: int | str, user_id: int, *, can_change_info: bool | None = None,
+        can_post_messages: bool | None = None, can_edit_messages: bool | None = None,
+        can_delete_messages: bool | None = None, can_manage_video_chats: bool | None = None,
+        can_invite_users: bool | None = None, can_restrict_members: bool | None = None,
+    ) -> bool:
+        """Submit only the supplied permissions. Specify at least one explicitly."""
+        flags = {
+            "can_change_info": can_change_info, "can_post_messages": can_post_messages,
+            "can_edit_messages": can_edit_messages, "can_delete_messages": can_delete_messages,
+            "can_manage_video_chats": can_manage_video_chats, "can_invite_users": can_invite_users,
+            "can_restrict_members": can_restrict_members,
+        }
+        explicit = {key: value for key, value in flags.items() if value is not None}
+        if not explicit:
+            raise ValueError("Select at least one admin permission explicitly.")
+        return await self._member_admin_action("promoteChatMember", chat_id, user_id, **explicit)
+
+    async def _member_admin_action(self, method: str, chat_id: int | str, user_id: int, **flags: bool) -> bool:
+        if type(chat_id) is not int and not isinstance(chat_id, str):
+            raise TypeError("chat_id must be an integer or string.")
+        if isinstance(chat_id, str) and not chat_id.strip():
+            raise ValueError("chat_id must not be empty.")
+        if type(user_id) is not int:
+            raise TypeError("user_id must be an integer.")
+        if any(type(value) is not bool for value in flags.values()):
+            raise TypeError("Member administration flags must be booleans.")
+        result = await self.call(method, chat_id=chat_id, user_id=user_id, **flags)
+        if not isinstance(result, bool):
+            raise ResponseError(f"{method} did not return a boolean result.")
+        return result
 
     async def get_chat_members_count(self, chat_id: int | str) -> int:
         result = await self.call("getChatMembersCount", chat_id=chat_id)
@@ -532,6 +603,36 @@ class Bot:
             raise ResponseError(f"{method} did not return a boolean result.")
         return result
 
+    async def set_chat_title(self, chat_id: int | str, title: str) -> Any:
+        """Change the title of a group or channel, not a private chat."""
+        if not isinstance(title, str):
+            raise TypeError("title must be a string.")
+        return await self._chat_admin_action("setChatTitle", chat_id, title=title)
+
+    async def set_chat_description(self, chat_id: int | str, description: str) -> Any:
+        """Change the description of a group or channel."""
+        if not isinstance(description, str):
+            raise TypeError("description must be a string.")
+        return await self._chat_admin_action("setChatDescription", chat_id, description=description)
+
+    async def unpin_all_chat_messages(self, chat_id: int | str) -> bool:
+        """Remove all pins in a chat without deleting any messages."""
+        result = await self._chat_admin_action("unpinAllChatMessages", chat_id)
+        if not isinstance(result, bool):
+            raise ResponseError("unpinAllChatMessages did not return a boolean result.")
+        return result
+
+    async def delete_chat_photo(self, chat_id: int | str) -> Any:
+        """Remove the current photo of a group or channel, not a private chat."""
+        return await self._chat_admin_action("deleteChatPhoto", chat_id)
+
+    async def _chat_admin_action(self, method: str, chat_id: int | str, **params: str) -> Any:
+        if isinstance(chat_id, bool) or not isinstance(chat_id, (int, str)):
+            raise TypeError("chat_id must be an integer or a string.")
+        if isinstance(chat_id, str) and not chat_id.strip():
+            raise ValueError("chat_id must not be blank.")
+        return await self.call(method, chat_id=chat_id, **params)
+
     async def forward_message(
         self, chat_id: int | str, from_chat_id: int | str, message_id: int,
     ) -> Message:
@@ -553,6 +654,17 @@ class Bot:
         if type(copied_id) is not int:
             raise ResponseError("copyMessage did not return a message ID.")
         return copied_id
+
+    async def leave_chat(self, chat_id: int | str) -> bool:
+        """Explicitly remove this bot from a group or channel."""
+        if isinstance(chat_id, bool) or not isinstance(chat_id, (int, str)):
+            raise TypeError("chat_id must be an integer or a string.")
+        if isinstance(chat_id, str) and not chat_id.strip():
+            raise ValueError("chat_id must not be blank.")
+        result = await self.call("leaveChat", chat_id=chat_id)
+        if not isinstance(result, bool):
+            raise ResponseError("leaveChat did not return a boolean result.")
+        return result
 
     async def send_chat_action(self, chat_id: int | str, action: ChatAction) -> bool:
         result = await self.call("sendChatAction", chat_id=chat_id, action=action)

@@ -180,7 +180,7 @@ class ChatFullInfo(Chat):
     photo: ChatPhoto | None = None
     bio: str | None = None
     description: str | None = None
-    invite_link: str | None = None
+    invite_link: str | None = field(default=None, repr=False)
     linked_chat_id: str | None = None
     raw: dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
 

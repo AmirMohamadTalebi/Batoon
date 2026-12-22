@@ -68,6 +68,21 @@
 
 [مدل پیام و Update](routing.md) · [کلاینت و خطاها](client.md)
 
+## مدیریت گفتگو
+
+| کار | سینتکس |
+| --- | --- |
+| تغییر عنوان یا توضیحات | `await bot.set_chat_title(chat_id, title)` یا `await bot.set_chat_description(chat_id, description)` |
+| حذف عکس گفتگو | `await bot.delete_chat_photo(chat_id)` |
+| برداشتن همهٔ پین‌ها بدون حذف پیام | `await bot.unpin_all_chat_messages(chat_id)` |
+| مسدود کردن عضو یا رفع مسدودیت | `await bot.ban_chat_member(chat_id, user_id)` یا `await bot.unban_chat_member(chat_id, user_id)` |
+| تعیین صریح مجوز مدیر | `await bot.promote_chat_member(chat_id, user_id, can_delete_messages=True)` |
+| ساخت لینک دعوت | `await bot.create_chat_invite_link(chat_id)` |
+| ابطال لینک مشخص یا تعویض لینک فعلی | `await bot.revoke_chat_invite_link(chat_id, invite_link)` یا `await bot.export_chat_invite_link(chat_id)` |
+| خروج بازو از گفتگو | `await bot.leave_chat(chat_id)` |
+
+[دسترسی‌ها و اثر هر عملیات](client.md#chat-admin) · [عضویت، مجوزها و لینک دعوت](client.md) · [خروج از گفتگو](client.md#leave-chat)
+
 ## دکمه و callback
 
 | کار | سینتکس |

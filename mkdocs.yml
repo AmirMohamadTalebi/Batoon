@@ -47,6 +47,7 @@ nav:
       - مدیریت و اشتراک فایل با لینک: examples/file-links.md
   - مرجع:
       - خلاصهٔ دستورها: api-at-a-glance.md
+      - پوشش API بله: api-coverage.md
       - کلاینت و خطاها: client.md
       - مدل‌ها و API عمومی: reference.md
   - نسخه‌ها و به‌روزرسانی‌ها: releases.md

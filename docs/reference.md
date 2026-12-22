@@ -137,6 +137,20 @@ if event.callback_query is not None:
 
 `await bot.get_chat_members_count(chat_id)` تعداد اعضای گفتگو را به‌صورت `int` برمی‌گرداند. [مثال فرمان /stats](client.md)
 
+## مدیریت گفتگو، عضویت و دعوت
+
+| متد | خروجی |
+| --- | --- |
+| `set_chat_title(chat_id, title)`، `set_chat_description(chat_id, description)`، `delete_chat_photo(chat_id)` | مقدار خام result؛ شکل خروجی در مرجع بله مشخص نشده است. |
+| `unpin_all_chat_messages(chat_id)` | bool؛ پیام‌ها حذف نمی‌شوند. |
+| `ban_chat_member(chat_id, user_id)` | bool |
+| `unban_chat_member(chat_id, user_id, *, only_if_banned=True)` | bool؛ پیش‌فرض از حذف عضو مسدودنشده جلوگیری می‌کند. |
+| `promote_chat_member(chat_id, user_id, **permissions)` | bool؛ فقط پرچم‌های صریح مستندشده ارسال می‌شوند. |
+| `create_chat_invite_link(chat_id)`، `revoke_chat_invite_link(chat_id, invite_link)`، `export_chat_invite_link(chat_id)` | مقدار خام result؛ ساختار پاسخ مشخص نیست؛ لینک خصوصی را چاپ نکنید. |
+| `leave_chat(chat_id)` | bool؛ بازو از گروه یا کانال خارج می‌شود. |
+
+در این جدول همهٔ متدها async هستند و به Bot تعلق دارند. عملیات فقط با فراخوانی صریح انجام می‌شود؛ مجوزها، نتایج احتمالی و هشدار تغییر لینک را در [راهنمای کلاینت](client.md) بخوانید.
+
 ## Router و دریافت
 
 | عضو | قرارداد |
