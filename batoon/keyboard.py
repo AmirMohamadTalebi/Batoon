@@ -8,6 +8,23 @@ ButtonStyle = Literal["primary", "success", "danger"]
 _ButtonPayload = dict[str, str | dict[str, str]]
 
 
+def _check_web_app_url(value: str) -> None:
+    if not isinstance(value, str):
+        raise TypeError("A mini app URL must be a string.")
+    try:
+        url = urlsplit(value)
+        valid = (
+            url.scheme == "https" and bool(url.hostname)
+            and not any(char.isspace() or ord(char) < 32 or ord(char) == 127 for char in value)
+        )
+        # Reading port also rejects malformed or out-of-range port values.
+        _ = url.port
+    except ValueError:
+        valid = False
+    if not valid:
+        raise ValueError("A mini app requires a valid HTTPS URL.")
+
+
 @dataclass(frozen=True, slots=True)
 class InlineButton:
     text: str
@@ -27,9 +44,7 @@ class InlineButton:
         if self.copy_value is not None and not 1 <= len(self.copy_value) <= 256:
             raise ValueError("Copy text must contain between 1 and 256 characters.")
         if self.web_app_url is not None:
-            url = urlsplit(self.web_app_url)
-            if url.scheme != "https" or not url.hostname:
-                raise ValueError("A mini app requires an HTTPS URL.")
+            _check_web_app_url(self.web_app_url)
 
     @classmethod
     def callback(cls, text: str, data: str, *, style: ButtonStyle | None = None) -> Self:
@@ -45,6 +60,8 @@ class InlineButton:
 
     @classmethod
     def web_app(cls, text: str, url: str, *, style: ButtonStyle | None = None) -> Self:
+        if url is None:
+            raise TypeError("A mini app URL must be a string.")
         return cls(text, web_app_url=url, style=style)
 
     @classmethod
@@ -127,20 +144,7 @@ class KeyboardButton:
         if self.style is not None and self.style not in ("primary", "success", "danger"):
             raise ValueError("Button style must be primary, success, or danger.")
         if self.web_app_url is not None:
-            if not isinstance(self.web_app_url, str):
-                raise TypeError("A mini app URL must be a string.")
-            try:
-                url = urlsplit(self.web_app_url)
-                valid = (
-                    url.scheme == "https" and bool(url.hostname)
-                    and not any(char.isspace() or ord(char) < 32 or ord(char) == 127 for char in self.web_app_url)
-                )
-                # Reading port also rejects malformed or out-of-range port values.
-                url.port
-            except ValueError:
-                valid = False
-            if not valid:
-                raise ValueError("A mini app requires a valid HTTPS URL.")
+            _check_web_app_url(self.web_app_url)
 
     @classmethod
     def contact(cls, text: str, *, style: ButtonStyle | None = None) -> Self:
@@ -152,6 +156,8 @@ class KeyboardButton:
 
     @classmethod
     def web_app(cls, text: str, url: str, *, style: ButtonStyle | None = None) -> Self:
+        if url is None:
+            raise TypeError("A mini app URL must be a string.")
         return cls(text, web_app_url=url, style=style)
 
     def to_dict(self) -> _ReplyButtonPayload:

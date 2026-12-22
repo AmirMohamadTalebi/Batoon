@@ -2,6 +2,7 @@
 import json
 import tempfile
 import unittest
+from unittest.mock import patch
 from email import policy
 from email.parser import BytesParser
 from pathlib import Path
@@ -65,6 +66,53 @@ class ReplyKeyboardValidationTests(unittest.TestCase):
                 bt.KeyboardButton.web_app("فرم", url)
         self.assertEqual(bt.KeyboardButton("متن").to_dict(), {"text": "متن"})
         self.assertEqual(bt.ReplyKeyboardRemove().to_dict(), {"remove_keyboard": True})
+
+
+class MiniAppButtonParityTests(unittest.TestCase):
+    def test_web_app_url_syntax_matches_for_both_typed_button_models(self):
+        invalid = (
+            "http://example.invalid/synthetic-secret", "https:///synthetic-secret",
+            "https://:443/synthetic-secret", "https://[broken/synthetic-secret",
+            "https://example.invalid:bad/synthetic-secret", "https://example.invalid:65536/synthetic-secret",
+            "https://example.invalid:-1/synthetic-secret", "https://example.invalid/a synthetic-secret",
+            "https://example.invalid/synthetic-secret\t", "https://example.invalid/synthetic-secret\x00",
+            "https://example.invalid/قبل\u00a0synthetic-secret",
+        )
+        with patch("socket.getaddrinfo", side_effect=AssertionError("no network lookup")):
+            for model in (bt.InlineButton, bt.KeyboardButton):
+                for make in (model.web_app, lambda title, url: model(title, web_app_url=url)):
+                    for url in invalid:
+                        with self.subTest(model=model.__name__, url=url):
+                            with self.assertRaisesRegex(ValueError, "valid HTTPS URL") as caught:
+                                make("مینی‌اپ", url)
+                            self.assertNotIn("synthetic-secret", str(caught.exception))
+                            self.assertIsNone(caught.exception.__context__)
+                    for value in (False, 42, b"https://example.invalid/"):
+                        with self.assertRaisesRegex(TypeError, "URL must be a string"):
+                            make("مینی‌اپ", value)
+
+    def test_web_app_factories_reject_none_but_dataclass_none_remains_optional(self):
+        for model in (bt.InlineButton, bt.KeyboardButton):
+            with self.subTest(model=model.__name__), self.assertRaisesRegex(
+                TypeError, "A mini app URL must be a string."
+            ):
+                model.web_app("فرم", None)
+        self.assertEqual(bt.KeyboardButton("فرم", web_app_url=None).to_dict(), {"text": "فرم"})
+        self.assertEqual(bt.InlineButton("فرم", callback_data="example", web_app_url=None).to_dict(),
+                         {"text": "فرم", "callback_data": "example"})
+
+    def test_valid_web_app_urls_are_serialized_verbatim_and_plain_link_is_unchanged(self):
+        valid = ("https://example.invalid", "HTTPS://example.invalid:8443/فرم%20ثبت?نام=علی",
+                 "https://[::1]:65535/فرم")
+        with patch("socket.getaddrinfo", side_effect=AssertionError("no network lookup")):
+            for model in (bt.InlineButton, bt.KeyboardButton):
+                for url in valid:
+                    expected = {"text": "مینی‌اپ", "web_app": {"url": url}, "style": "success"}
+                    self.assertEqual(model.web_app("مینی‌اپ", url, style="success").to_dict(), expected)
+                    self.assertEqual(model("مینی‌اپ", web_app_url=url, style="success").to_dict(), expected)
+        ordinary = "http://example.invalid/path"
+        self.assertEqual(bt.InlineButton.link("پیوند", ordinary).to_dict(),
+                         {"text": "پیوند", "url": ordinary})
 
 
 class ReplyKeyboardTransportTests(unittest.IsolatedAsyncioTestCase):
@@ -149,6 +197,20 @@ class ReplyKeyboardTransportTests(unittest.IsolatedAsyncioTestCase):
             ("editMessageReplyMarkup", {"inline_keyboard": []}),
         ])
         self.assertEqual(raw, {"keyboard": [["دکمه خام"]]})
+
+    async def test_raw_mini_app_markup_bypasses_typed_url_validation(self):
+        raw_url = "https://example.invalid:bad/demonstration only"
+        raw = {"inline_keyboard": [[{"text": "خام", "web_app": {"url": raw_url}}]]}
+        calls = []
+
+        def handle(request: httpx.Request) -> httpx.Response:
+            calls.append(json.loads(request.content)["reply_markup"])
+            return httpx.Response(200, json={"ok": True, "result": {"message_id": 7, "chat": {"id": 42}}})
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as http:
+            bot = bt.Bot("synthetic-token", http_client=http)
+            await bot.send_message(42, "خام", reply_markup=raw)
+        self.assertEqual(calls, [raw])
 
     async def test_new_keyboard_types_are_rejected_on_inline_only_edit_apis(self):
         def handle(request: httpx.Request) -> httpx.Response:
