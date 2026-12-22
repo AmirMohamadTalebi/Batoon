@@ -30,6 +30,7 @@ nav:
       - نصب و اولین ربات: quickstart.md
       - مفاهیم پایه: concepts.md
       - ساخت و اجرای App: app.md
+      - اولین پروژه؛ بازوی پشتیبانی: first-project.md
       - آزمایش ربات بدون شبکه: testing.md
       - رفع خطاهای رایج: troubleshooting.md
   - پیام‌ها و فایل‌ها:

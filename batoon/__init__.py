@@ -12,6 +12,8 @@ from .keyboard import (
 from .models import (
     BotCommand, CallbackQuery, Chat, ChatFullInfo, ChatMember, ChatPhoto, Document, File,
     Animation, Audio, Sticker, Voice,
+    MessageEntity,
+    Invoice, PreCheckoutQuery, SuccessfulPayment, Transaction,
     Contact, Location, WebAppData,
     ForumTopic, ForumTopicCreated, Message, PhotoSize, Update, User, Video, WebhookInfo,
 )
@@ -25,6 +27,8 @@ __all__ = [
     "File", "FileTooLargeError", "FileUnavailableError", "ForumTopic", "ForumTopicCreated", "InlineKeyboard",
     "InlineRow", "KeyboardButton", "Message", "NetworkError", "OffsetStore",
     "Animation", "Audio", "Sticker", "Voice",
+    "MessageEntity",
+    "Invoice", "PreCheckoutQuery", "SuccessfulPayment", "Transaction",
     "Contact", "Location", "WebAppData",
     "PhotoSize", "ReplyKeyboardMarkup", "ReplyKeyboardRemove", "ResponseError", "Router", "SQLiteOffsetStore", "Update", "User",
     "Video", "WebhookInfo", "filters", "run_polling", "start_polling",

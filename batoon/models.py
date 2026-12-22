@@ -208,6 +208,82 @@ class ChatFullInfo(Chat):
         )
 
 
+def _payment_record(
+    value: object, *, strings: tuple[str, ...] = (), integers: tuple[str, ...] = (),
+) -> dict[str, Any] | None:
+    if not isinstance(value, dict):
+        return None
+    if any(not isinstance(value.get(key), str) for key in strings):
+        return None
+    if any(type(value.get(key)) is not int for key in integers):
+        return None
+    return value
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class Invoice:
+    title: str
+    description: str
+    total_amount: int
+
+    @classmethod
+    def _from_optional_dict(cls, value: object) -> Self | None:
+        d = _payment_record(value, strings=("title", "description"), integers=("total_amount",))
+        return None if d is None else cls(d["title"], d["description"], d["total_amount"])
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class SuccessfulPayment:
+    currency: str
+    total_amount: int
+    invoice_payload: str
+    telegram_payment_charge_id: str
+    provider_payment_charge_id: str
+
+    @classmethod
+    def _from_optional_dict(cls, value: object) -> Self | None:
+        d = _payment_record(value, strings=("currency", "invoice_payload", "telegram_payment_charge_id",
+                                             "provider_payment_charge_id"), integers=("total_amount",))
+        if d is None:
+            return None
+        return cls(d["currency"], d["total_amount"], d["invoice_payload"], d["telegram_payment_charge_id"],
+                   d["provider_payment_charge_id"])
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class PreCheckoutQuery:
+    id: str
+    payer: User
+    currency: str
+    total_amount: int
+    invoice_payload: str
+
+    @classmethod
+    def _from_optional_dict(cls, value: object) -> Self | None:
+        d = _payment_record(value, strings=("id", "currency", "invoice_payload"), integers=("total_amount",))
+        who = _entity_data(d.get("from")) if d is not None else None
+        if d is None or who is None:
+            return None
+        return cls(d["id"], User.from_dict(who), d["currency"], d["total_amount"], d["invoice_payload"])
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class Transaction:
+    id: str
+    status: str
+    user_id: int
+    amount: int
+    created_at: int
+    raw: dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
+
+    @classmethod
+    def _from_optional_dict(cls, value: object) -> Self | None:
+        d = _payment_record(value, strings=("id", "status"), integers=("userID", "amount", "createdAt"))
+        if d is None:
+            return None
+        return cls(d["id"], d["status"], d["userID"], d["amount"], d["createdAt"], d)
+
+
 def _entity_data(value: object) -> dict[str, Any] | None:
     return value if isinstance(value, dict) and type(value.get("id")) is int else None
 
@@ -359,6 +435,46 @@ class Sticker:
 
 
 @dataclass(frozen=True, slots=True)
+class MessageEntity:
+    """A text span described by Bale in UTF-16 code units."""
+    type: str = field(repr=False)
+    offset: int
+    length: int
+
+    def extract(self, text: str | None) -> str | None:
+        """Read the span from its original, unmodified text; invalid boundaries return None."""
+        if not isinstance(text, str) or type(self.offset) is not int or type(self.length) is not int:
+            return None
+        if self.offset < 0 or self.length < 0:
+            return None
+        try:
+            encoded = text.encode("utf-16-le")  # No BOM: offset zero starts at the first character.
+            start, end = self.offset * 2, (self.offset + self.length) * 2
+            if end > len(encoded):
+                return None
+            # A low surrogate at the start means the offset splits a pair, even for an empty span.
+            if start < len(encoded) and 0xDC <= encoded[start + 1] <= 0xDF:
+                return None
+            return encoded[start:end].decode("utf-16-le")
+        except UnicodeError:
+            return None
+
+
+def _message_entities(value: object) -> tuple[MessageEntity, ...]:
+    if not isinstance(value, list):
+        return ()
+    entities = []
+    for item in value:
+        if not isinstance(item, dict):
+            continue
+        kind, offset, length = item.get("type"), item.get("offset"), item.get("length")
+        if (isinstance(kind, str) and kind and type(offset) is int and offset >= 0
+                and type(length) is int and length >= 0):
+            entities.append(MessageEntity(kind, offset, length))
+    return tuple(entities)
+
+
+@dataclass(frozen=True, slots=True)
 class Message:
     message_id: int
     chat: Chat
@@ -457,6 +573,14 @@ class Message:
         return Sticker.from_dict(data) if data is not None else None
 
     @property
+    def invoice(self) -> Invoice | None:
+        return Invoice._from_optional_dict(self.raw.get("invoice"))
+
+    @property
+    def successful_payment(self) -> SuccessfulPayment | None:
+        return SuccessfulPayment._from_optional_dict(self.raw.get("successful_payment"))
+
+    @property
     def contact(self) -> Contact | None:
         item = self.raw.get("contact")
         if not isinstance(item, dict):
@@ -490,6 +614,16 @@ class Message:
     @property
     def caption(self) -> str | None:
         return self.raw.get("caption")
+
+    @property
+    def entities(self) -> tuple[MessageEntity, ...]:
+        """Typed entities belonging to message.text (not the caption)."""
+        return _message_entities(self.raw.get("entities"))
+
+    @property
+    def typed_caption_entities(self) -> tuple[MessageEntity, ...]:
+        """Typed counterpart to the existing raw caption_entities accessor."""
+        return _message_entities(self.raw.get("caption_entities"))
 
     @property
     def caption_entities(self) -> tuple[dict[str, Any], ...]:
@@ -669,6 +803,11 @@ class Update:
     raw: dict[str, Any] = field(repr=False)
     callback_query: CallbackQuery | None = None
     edited_message: Message | None = field(default=None, kw_only=True)
+
+    @property
+    def pre_checkout_query(self) -> PreCheckoutQuery | None:
+        """Read a pre-checkout event; this neither approves nor rejects it."""
+        return PreCheckoutQuery._from_optional_dict(self.raw.get("pre_checkout_query"))
 
     @classmethod
     def from_dict(cls, bot: Bot, data: dict[str, Any]) -> Self:

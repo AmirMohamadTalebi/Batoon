@@ -52,6 +52,18 @@
 
 `await bot.send_audio(chat_id, audio, ...)`، `await bot.send_voice(chat_id, voice, ...)`، `await bot.send_animation(chat_id, animation, ...)` و `await bot.send_sticker(chat_id, sticker)` همگی مدل Message برمی‌گردانند؛ فایل محلی با Path، شناسه یا URL با رشته. گزینه‌های هر متد و محدودیت‌های بله در [راهنمای رسانه](media.md) توضیح داده شده‌اند.
 
+## استیکر، نظر و بخش‌های مشخص‌شدهٔ پیام
+
+- `await bot.upload_sticker_file(user_id, sticker: Path)` مقدار خام result را برمی‌گرداند؛ فرمت و اندازه را طبق [راهنمای بستهٔ استیکر](media.md) بررسی کنید.
+- `await bot.create_new_sticker_set(user_id, name, title, stickers)` و `await bot.add_sticker_to_set(user_id, name, sticker)` خروجی bool دارند. اجزای InputSticker باید ساختار خام تأییدشده باشند؛ مرجع بله فیلدهای داخلی را اعلام نکرده است.
+- `await bot.ask_review(user_id, delay_seconds)` خروجی bool درخواست را برمی‌گرداند؛ دریافت نظر را تضمین نمی‌کند. درخواست کاربر باید صریح باشد. [راهنمای کلاینت](client.md).
+- `MessageEntity(type, offset, length)` موقعیت برحسب واحد UTF-16 را نگه می‌دارد؛ `entity.extract(text)` متن آن بازه یا None می‌دهد. `message.entities` و `message.typed_caption_entities` مجموعهٔ مدل‌ها را می‌دهند؛ `message.caption_entities` خامِ قبلی حفظ شده است. [شرح و مثال فارسی](filters.md).
+
+## مشاهدهٔ کیف پول
+
+- `await bot.inquire_transaction(transaction_id: str) -> Transaction` یک درخواست فقط‌خواندنی انجام می‌دهد و مدل دارای id، status، user_id، amount به ریال و created_at خام برمی‌گرداند. وضعیت ناشناخته موفقیت نیست.
+- `message.invoice`، `message.successful_payment` و `update.pre_checkout_query` مدل‌های اختیاری برای خواندن داده هستند؛ در دادهٔ ناقص None. پیش‌پرداخت و نتیجهٔ مینی‌اپ مدرک پرداخت نیست. مسیر تأیید و هندلر اختصاصی پیش‌پرداخت هنوز وجود ندارد. [فیلدها و محدودیت‌ها](client.md).
+
 ## آلبوم عکس و ویدیو
 
 `AlbumPhoto(media: str | Path, caption=None)` و `AlbumVideo(media: str | Path, caption=None, width=None, height=None, duration=None, thumbnail=None)` مدل ورودی آلبوم هستند. برای فایل محلی `Path` و برای شناسه یا URL رشته بدهید. `await bot.send_media_group(chat_id, media, *, reply_to_message_id=None)` فهرست مدل‌های Message را برمی‌گرداند. [مثال، محدودیت‌ها و جزئیات ارسال آلبوم](media.md).

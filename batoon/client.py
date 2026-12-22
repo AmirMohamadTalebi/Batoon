@@ -1,5 +1,5 @@
 import json
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 import os
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -10,7 +10,7 @@ from urllib.parse import quote, urlsplit
 import httpx
 
 from .keyboard import InlineKeyboard, ReplyKeyboardMarkup, ReplyKeyboardRemove
-from .models import BotCommand, ChatFullInfo, ChatMember, File, ForumTopic, Message, Update, WebhookInfo
+from .models import BotCommand, ChatFullInfo, ChatMember, File, ForumTopic, Message, Transaction, Update, WebhookInfo
 from .album import AlbumPhoto, AlbumVideo, _prepare_album
 
 API_BASE_URL = "https://tapi.bale.ai"
@@ -164,8 +164,9 @@ class Bot:
         if response.is_error or payload.get("ok") is False:
             error_code = payload.get("error_code")
             description = payload.get("description")
-            # An invite error can echo a private link, even one not present in the request.
-            if method.lower() in {"createchatinvitelink", "revokechatinvitelink", "exportchatinvitelink"}:
+            # These methods can echo private links or financial identifiers in free-form errors.
+            if method.lower() in {"createchatinvitelink", "revokechatinvitelink", "exportchatinvitelink",
+                                  "inquiretransaction"}:
                 description = None
             parameters = payload.get("parameters")
             retry_after = parameters.get("retry_after") if isinstance(parameters, dict) else None
@@ -401,6 +402,18 @@ class Bot:
         if not isinstance(result, bool):
             raise ResponseError("deleteForumTopic did not return a boolean result.")
         return result
+
+    async def inquire_transaction(self, transaction_id: str) -> Transaction:
+        """Read one transaction for reconciliation; never approve a payment or fulfill an order."""
+        if not isinstance(transaction_id, str):
+            raise TypeError("transaction_id must be a string.")
+        if not transaction_id.strip():
+            raise ValueError("transaction_id must not be empty.")
+        result = await self.call("inquireTransaction", transaction_id=transaction_id)
+        transaction = Transaction._from_optional_dict(result)
+        if transaction is None or transaction.id != transaction_id:
+            raise ResponseError("inquireTransaction did not return the requested transaction.")
+        return transaction
 
     async def get_chat(self, chat_id: int | str) -> ChatFullInfo:
         result = await self.call("getChat", chat_id=chat_id)
@@ -677,6 +690,19 @@ class Bot:
     ) -> dict[str, Any]:
         return await self.call("sendMessage", chat_id=chat_id, text=text, **params)
 
+    async def ask_review(self, user_id: int, delay_seconds: int) -> bool:
+        """Ask Bale to show its review form to a user after the requested delay."""
+        if not isinstance(user_id, int) or isinstance(user_id, bool):
+            raise TypeError("user_id must be an integer.")
+        if not isinstance(delay_seconds, int) or isinstance(delay_seconds, bool):
+            raise TypeError("delay_seconds must be an integer.")
+        if delay_seconds < 0:
+            raise ValueError("delay_seconds must not be negative.")
+        result = await self.call("askReview", user_id=user_id, delay_seconds=delay_seconds)
+        if not isinstance(result, bool):
+            raise ResponseError("askReview did not return a boolean result.")
+        return result
+
     async def send_contact(
         self, chat_id: int | str, phone_number: str | int, first_name: str, *,
         last_name: str | None = None, reply_to_message_id: int | None = None,
@@ -805,6 +831,77 @@ class Bot:
     async def send_sticker(self, chat_id: int | str, sticker: Path | str) -> Message:
         """Send a static or animated sticker from a local file, file ID, or URL."""
         return await self._send_media("sendSticker", "sticker", chat_id, sticker, {}, validate_message=True)
+
+    async def upload_sticker_file(self, user_id: int, sticker: Path) -> Any:
+        """Upload a local sticker for a pack; return Bale's raw result."""
+        self._check_sticker_owner(user_id)
+        if not isinstance(sticker, Path):
+            raise TypeError("sticker must be a pathlib.Path.")
+        if sticker.suffix.casefold() not in {".webp", ".png", ".tgs", ".webm"}:
+            raise ValueError("sticker must have a .webp, .png, .tgs, or .webm extension.")
+        with sticker.open("rb") as stream:
+            return await self._request(
+                "uploadStickerFile", {"user_id": user_id},
+                files={"sticker": (sticker.name, stream)},
+            )
+
+    async def create_new_sticker_set(
+        self, user_id: int, name: str, title: str, stickers: Sequence[Mapping[str, Any]],
+    ) -> bool:
+        """Create a pack from 1–50 raw caller-provided Bale InputSticker objects."""
+        self._check_sticker_owner(user_id)
+        if not isinstance(name, str):
+            raise TypeError("name must be a string.")
+        if not (
+            name and len(name) <= 64 and name.isascii() and name[0].isalpha()
+            and all(char.isalnum() or char == "_" for char in name)
+        ):
+            raise ValueError("name must be 1–64 ASCII letters, digits or underscores, starting with a letter.")
+        if not isinstance(title, str):
+            raise TypeError("title must be a string.")
+        if not 1 <= len(title) <= 64:
+            raise ValueError("title must contain 1–64 characters.")
+        if not isinstance(stickers, Sequence) or isinstance(stickers, (str, bytes, bytearray)):
+            raise TypeError("stickers must be a sequence of raw InputSticker objects.")
+        if not 1 <= len(stickers) <= 50:
+            raise ValueError("stickers must contain 1–50 raw InputSticker objects.")
+        return await self._sticker_pack_action(
+            "createNewStickerSet", user_id=user_id, name=name, title=title,
+            sticker=[self._raw_input_sticker(sticker) for sticker in stickers],
+        )
+
+    async def add_sticker_to_set(
+        self, user_id: int, name: str, sticker: Mapping[str, Any],
+    ) -> bool:
+        """Add one raw caller-provided Bale InputSticker object to a pack."""
+        self._check_sticker_owner(user_id)
+        if not isinstance(name, str):
+            raise TypeError("name must be a string.")
+        if not name.strip():
+            raise ValueError("name must not be blank.")
+        return await self._sticker_pack_action(
+            "addStickerToSet", user_id=user_id, name=name,
+            sticker=self._raw_input_sticker(sticker),
+        )
+
+    @staticmethod
+    def _check_sticker_owner(user_id: int) -> None:
+        if not isinstance(user_id, int) or isinstance(user_id, bool):
+            raise TypeError("user_id must be an integer.")
+
+    @staticmethod
+    def _raw_input_sticker(sticker: Mapping[str, Any]) -> dict[str, Any]:
+        if not isinstance(sticker, Mapping) or any(not isinstance(key, str) for key in sticker):
+            raise TypeError("sticker must be a raw InputSticker object with string keys.")
+        if not sticker:
+            raise ValueError("The raw InputSticker object must not be empty.")
+        return dict(sticker)
+
+    async def _sticker_pack_action(self, method: str, **params: Any) -> bool:
+        result = await self.call(method, **params)
+        if not isinstance(result, bool):
+            raise ResponseError(f"{method} did not return a boolean result.")
+        return result
 
     async def _send_documented_media(
         self, method: str, field: str, chat_id: int | str, media: Path | str, *,
