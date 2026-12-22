@@ -35,12 +35,17 @@ class CLITests(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name)
 
-    def cli(self, *args):
+    def cli(self, *args, env_overrides=None):
+        env = {**os.environ, "PYTHONPATH": str(ROOT), "PYTHONDONTWRITEBYTECODE": "1",
+               "BALE_BOT_TOKEN": "synthetic-env-must-not-be-exposed"}
+        for name, value in (env_overrides or {}).items():
+            if value is None:
+                env.pop(name, None)
+            else:
+                env[name] = value
         return subprocess.run(
             [sys.executable, "-m", "batoon", *args], cwd=self.root, check=False,
-            capture_output=True, text=True, encoding="utf-8", timeout=15,
-            env={**os.environ, "PYTHONPATH": str(ROOT), "PYTHONDONTWRITEBYTECODE": "1",
-                 "BALE_BOT_TOKEN": "synthetic-env-must-not-be-exposed"},
+            capture_output=True, text=True, encoding="utf-8", timeout=15, env=env,
         )
 
     def call_local(self, *args):
@@ -65,6 +70,162 @@ class CLITests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue(result.stdout.startswith("Batoon "))
         self.assertNotIn("synthetic-env", result.stdout)
+
+    def test_doctor_subprocess_reports_only_setup_status_and_never_exposes_values(self):
+        default = "BALE_BOT_TOKEN"
+        custom = "BATOON-SYNTHETIC-PRIVATE-KEY"
+        unrelated = "synthetic-unrelated-private-value"
+        (self.root / ".env").write_text("BALE_BOT_TOKEN=synthetic-dotenv-secret\n", encoding="utf-8")
+        (self.root / "bot.py").write_text('raise RuntimeError("project file was imported")\n', encoding="utf-8")
+
+        for name in (default, custom):
+            options = () if name == default else ("--env", name)
+            for value, code in ((None, 1), ("", 1), ("  \t\u2003", 1), ("  synthetic-input-value  ", 0)):
+                with self.subTest(custom=name != default, status=code, missing=value is None):
+                    env = {name: value, "UNRELATED_VAR": unrelated}
+                    result = self.cli("doctor", "--json", *options, env_overrides=env)
+                    self.assertEqual(result.returncode, code, result.stderr)
+                    self.assertEqual(result.stderr, "")
+                    report = json.loads(result.stdout)
+                    self.assertEqual(set(report), {
+                        "schema_version", "python_version", "batoon_version", "virtual_environment",
+                        "token_configured", "online_validation_performed",
+                    })
+                    self.assertEqual(report["schema_version"], 1)
+                    self.assertEqual(report["python_version"], ".".join(map(str, sys.version_info[:3])))
+                    self.assertIs(report["virtual_environment"], sys.prefix != sys.base_prefix)
+                    self.assertIs(report["token_configured"], code == 0)
+                    self.assertIs(report["online_validation_performed"], False)
+                    self.assertTrue(report["batoon_version"] is None or isinstance(report["batoon_version"], str))
+                    for secret in (custom, unrelated, "synthetic-input-value",
+                                   "synthetic-env-must-not-be-exposed", "synthetic-dotenv-secret"):
+                        self.assertNotIn(secret, result.stdout)
+
+        result = self.cli("doctor", "--env", custom, env_overrides={custom: None})
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("Selected token variable: missing or blank", result.stdout)
+        self.assertIn("Token not validated online; no Bale request was made.", result.stdout)
+        self.assertIn("Next:", result.stdout)
+        self.assertNotIn(custom, result.stdout + result.stderr)
+        self.assertNotIn(str(self.root), result.stdout)
+        self.assertNotIn(sys.executable, result.stdout)
+        result = self.cli("doctor")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("BALE_BOT_TOKEN: present and nonblank", result.stdout)
+
+    def test_doctor_checks_only_the_selected_key_and_never_builds_a_client_or_reads_project(self):
+        class SelectedOnly:
+            def get(self, key):
+                self_key = "CUSTOM-PROBE"
+                if key != self_key:
+                    raise AssertionError("doctor checked a different key")
+                return "synthetic-private-value"
+
+        def unexpected(*args, **kwargs):
+            raise AssertionError("doctor must not open a project file or connect to anything")
+
+        out = io.StringIO()
+        parser = cli._CLIParser(prog="python -m batoon doctor")
+        parser.redact_errors = True
+        with (
+            contextlib.redirect_stdout(out),
+            patch.object(cli.os, "environ", SelectedOnly()),
+            patch.object(cli.sys, "prefix", "/private/venv"),
+            patch.object(cli.sys, "base_prefix", "/private/python"),
+            patch.object(cli, "version", side_effect=cli.PackageNotFoundError("batoon")),
+            patch("builtins.open", side_effect=unexpected),
+            patch.object(Path, "open", side_effect=unexpected),
+            patch.object(bt.Bot, "__init__", side_effect=unexpected),
+            patch.object(bt.Bot, "from_env", side_effect=unexpected),
+            patch.object(httpx.AsyncClient, "__init__", side_effect=unexpected),
+            patch.object(socket, "getaddrinfo", side_effect=unexpected),
+            patch.object(socket.socket, "connect", side_effect=unexpected),
+        ):
+            self.assertEqual(cli._doctor("CUSTOM-PROBE", as_json=True, parser=parser), 0)
+        report = json.loads(out.getvalue())
+        self.assertIsNone(report["batoon_version"])
+        self.assertIs(report["virtual_environment"], True)
+        self.assertIs(report["token_configured"], True)
+        self.assertNotIn("/private", out.getvalue())
+        self.assertNotIn("CUSTOM-PROBE", out.getvalue())
+        self.assertNotIn("synthetic-private-value", out.getvalue())
+
+    def test_doctor_parser_errors_and_help_never_check_or_echo_user_input(self):
+        secret = "synthetic-do-not-echo-argument"
+        errors = [
+            ("--env", ""), ("--env", f"CUSTOM={secret}"), ("--env", f"CUSTOM\0{secret}"),
+            ("--env", "SYNTHETIC_ONE", "--env", secret),
+            ("--env", "SYNTHETIC_ONE", secret), (f"--json={secret}",),
+            (f"--unrecognized-{secret}",), ("--js",), ("--env",),
+        ]
+        with patch.object(cli, "_doctor", side_effect=AssertionError("must not inspect environment")), \
+             patch.object(cli, "version", side_effect=AssertionError("must not read metadata")):
+            for args in errors:
+                out, err = io.StringIO(), io.StringIO()
+                with self.subTest(args=args), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                    with self.assertRaises(SystemExit) as exited:
+                        cli.main(("doctor", *args))
+                    self.assertEqual(exited.exception.code, 2)
+                    self.assertEqual(out.getvalue(), "")
+                    self.assertIn("Invalid doctor arguments.", err.getvalue())
+                    self.assertNotIn(secret, err.getvalue())
+                    self.assertNotIn("SYNTHETIC_ONE", err.getvalue())
+            with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(SystemExit) as helped:
+                cli.main(("doctor", "--help"))
+            self.assertEqual(helped.exception.code, 0)
+
+        for args in (("--env", f"NAME={secret}"), (f"--json={secret}",), (secret,)):
+            result = self.cli("doctor", *args)
+            self.assertEqual(result.returncode, 2, result.stderr)
+            self.assertEqual(result.stdout, "")
+            self.assertNotIn(secret, result.stderr)
+
+    def test_doctor_redacts_root_parser_errors_before_the_command_is_reached(self):
+        secret = "synthetic-do-not-echo-root-argument"
+        result = self.cli(f"--version={secret}", "doctor")
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertEqual(result.stdout, "")
+        self.assertIn("Invalid doctor arguments.", result.stderr)
+        self.assertNotIn(secret, result.stderr)
+        with contextlib.chdir(self.root):
+            self.assertEqual(self.call_local("init", "doctor")[0], 0)
+        self.assertTrue((self.root / "doctor" / "bot.py").is_file())
+
+    def test_doctor_lookup_encoding_failure_reports_neutral_usage_without_metadata(self):
+        name = "synthetic-private-unencodable-" + chr(0xD800)
+        getenv = os.environ.get
+        looked_up = []
+
+        def get(key, default=None):
+            if key == name:
+                looked_up.append(key)
+                raise UnicodeEncodeError("utf-8", key, len(key) - 1, len(key), "surrogate")
+            return getenv(key, default)
+
+        out, err = io.StringIO(), io.StringIO()
+        with (
+            contextlib.redirect_stdout(out), contextlib.redirect_stderr(err),
+            patch.object(os.environ, "get", side_effect=get),
+            patch.object(cli, "version", side_effect=AssertionError("no metadata lookup on bad name")),
+            self.assertRaises(SystemExit) as exited,
+        ):
+            cli.main(("doctor", "--env", name))
+        self.assertEqual(exited.exception.code, 2)
+        self.assertIsNone(exited.exception.__context__)
+        self.assertEqual(looked_up, [name])
+        self.assertEqual(out.getvalue(), "")
+        self.assertIn("Invalid doctor arguments.", err.getvalue())
+        self.assertNotIn("synthetic-private-unencodable", err.getvalue())
+
+    @unittest.skipUnless(os.supports_bytes_environ, "POSIX environment round-trip")
+    def test_doctor_preserves_a_valid_posix_surrogateescape_variable_name(self):
+        name = os.fsdecode(b"BATOON-SYNTHETIC-POSIX-\xff")
+        result = self.cli("doctor", "--env", name, "--json",
+                          env_overrides={name: "synthetic-posix-private-value"})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIs(json.loads(result.stdout)["token_configured"], True)
+        self.assertNotIn("BATOON-SYNTHETIC-POSIX", result.stdout + result.stderr)
+        self.assertNotIn("synthetic-posix-private-value", result.stdout + result.stderr)
 
     def test_version_reads_metadata_only_when_asked_and_source_fallback_is_truthful(self):
         with patch.object(cli, "version", return_value="99.1.2") as metadata:

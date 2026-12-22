@@ -1,6 +1,7 @@
 """Smoke-test the exact Batoon wheel outside the checkout, with no live bot."""
 import argparse
 import hashlib
+import json
 import os
 from pathlib import Path
 import re
@@ -69,6 +70,31 @@ def readme_command(project):
     return [shell, "--noprofile", "--norc", "-c", block]
 
 
+def verify_doctor(python, scratch, env, expected_version):
+    key = "BATOON_SYNTHETIC_DOCTOR_SMOKE_KEY"
+    value = "synthetic-doctor-smoke-value"
+    doctor_env = {name: item for name, item in env.items() if name.upper() != key}
+    python_version = ".".join(str(part) for part in sys.version_info[:3])
+    for configured in (False, True):
+        if configured:
+            doctor_env[key] = value
+        result = subprocess.run(
+            [str(python), "-I", "-X", "utf8", "-m", "batoon", "doctor", "--json", "--env", key],
+            cwd=scratch, env=doctor_env, capture_output=True, text=True, encoding="utf-8", timeout=30,
+        )
+        if any(secret in result.stdout + result.stderr for secret in (key, value)):
+            raise ValueError("Installed doctor printed its selected variable name or value.")
+        if result.returncode != (0 if configured else 1) or result.stderr:
+            raise ValueError("Installed doctor did not return the expected local check status.")
+        report = json.loads(result.stdout)
+        if report != {
+            "schema_version": 1, "python_version": python_version, "batoon_version": expected_version,
+            "virtual_environment": True, "token_configured": configured, "online_validation_performed": False,
+        }:
+            raise ValueError("Installed doctor returned unexpected JSON fields or values.")
+    print("Verified installed doctor without Bale credentials or network requests.", flush=True)
+
+
 def smoke(scratch, wheelhouse, with_windows_source_smoke, with_type_smoke):
     env = clean_environment()
     if wheelhouse is None:
@@ -114,6 +140,7 @@ def smoke(scratch, wheelhouse, with_windows_source_smoke, with_type_smoke):
         raise ValueError("Installed CLI help is missing the init command.")
     print(f"Verified installed {wheel.name}: {shown_version}", flush=True)
     print(f"Wheel SHA-256: {wheel_digest}", flush=True)
+    verify_doctor(python, scratch, env, expected_version)
 
     project = scratch / "starter bot with spaces"
     run("-m", "batoon", "init", str(project), "--with-test")

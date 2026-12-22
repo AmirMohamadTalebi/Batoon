@@ -2,8 +2,11 @@
 import argparse
 from collections.abc import Sequence
 from importlib.metadata import PackageNotFoundError, version
+import json
+import os
 from pathlib import Path
 import sys
+from typing import NoReturn
 
 
 _START_HANDLER = """\
@@ -206,29 +209,102 @@ def _init_project(directory: Path, *, with_test: bool = False) -> int:
     return 0
 
 
+class _CLIParser(argparse.ArgumentParser):
+    redact_errors = False
+
+    def error(self, message: str) -> NoReturn:
+        if self.redact_errors:
+            message = "Invalid doctor arguments. Use 'python -m batoon doctor --help'."
+        super().error(message)
+
+
+def _installed_batoon_version() -> str | None:
+    try:
+        return version("batoon")
+    except PackageNotFoundError:
+        return None
+
+
+def _doctor(variable: str | None, *, as_json: bool, parser: _CLIParser) -> int:
+    selected = variable if variable is not None else "BALE_BOT_TOKEN"
+    try:
+        token = os.environ.get(selected)
+    except UnicodeError:
+        token = None
+        valid_lookup = False
+    else:
+        valid_lookup = True
+    if not valid_lookup:
+        parser.error("invalid environment variable name")
+    configured = bool(token and token.strip())
+    installed = _installed_batoon_version()
+    python_version = ".".join(str(part) for part in sys.version_info[:3])
+    in_venv = sys.prefix != sys.base_prefix
+
+    if as_json:
+        print(json.dumps({
+            "schema_version": 1,
+            "python_version": python_version,
+            "batoon_version": installed,
+            "virtual_environment": in_venv,
+            "token_configured": configured,
+            "online_validation_performed": False,
+        }))
+    else:
+        print(f"Python: {python_version}")
+        print(f"Batoon (installed metadata): {installed if installed is not None else 'unknown'}")
+        print(f"Using a virtual environment: {'yes' if in_venv else 'no'}")
+        label = "Selected token variable" if variable is not None else "BALE_BOT_TOKEN"
+        print(f"{label}: {'present and nonblank' if configured else 'missing or blank'}")
+        print("Token not validated online; no Bale request was made.")
+        if configured:
+            print("Next: run your bot when you are ready to connect to Bale.")
+        else:
+            print("Next: set the token environment variable in this terminal and run doctor again.")
+    return 0 if configured else 1
+
+
 def main(argv: Sequence[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="python -m batoon", description="Offline Batoon project helpers.")
+    parser = _CLIParser(prog="python -m batoon", description="Offline Batoon project helpers.")
     parser.add_argument("--version", action="store_true", help="show the installed Batoon version")
     commands = parser.add_subparsers(dest="command")
     init = commands.add_parser("init", help="create starter files in a fresh directory")
     init.add_argument("directory", metavar="DIRECTORY", help="new project directory; its parent must exist")
     init.add_argument("--with-test", action="store_true", help="also create an offline starter test")
-    args = parser.parse_args(argv)
+    doctor = commands.add_parser("doctor", help="check local Python and token setup without connecting",
+                                 allow_abbrev=False)
+    doctor.redact_errors = True
+    doctor.add_argument("--env", action="append", metavar="NAME", help="check one token variable by name")
+    doctor.add_argument("--json", action="store_true", help="print machine-readable status only")
+    arguments = list(sys.argv[1:] if argv is None else argv)
+    first_command = next((argument for argument in arguments if argument in {"init", "doctor"}), None)
+    parser.redact_errors = first_command == "doctor"
+    args, extra = parser.parse_known_args(arguments)
+    if extra:
+        if args.command == "doctor":
+            doctor.error("unrecognized arguments")
+        parser.error("unrecognized arguments: " + " ".join(extra))
 
     if args.version:
         if args.command is not None:
             parser.error("--version cannot be combined with a command")
-        try:
-            installed = version("batoon")
-        except PackageNotFoundError:
-            installed = "unknown (package metadata not installed)"
-        print(f"Batoon {installed}")
+        installed = _installed_batoon_version()
+        suffix = installed if installed is not None else "unknown (package metadata not installed)"
+        print(f"Batoon {suffix}")
         return 0
 
     if args.command == "init":
         if not args.directory.strip():
             parser.error("DIRECTORY must not be blank")
         return _init_project(Path(args.directory), with_test=args.with_test)
+    if args.command == "doctor":
+        variables = args.env or []
+        if len(variables) > 1:
+            doctor.error("only one environment name is allowed")
+        chosen = variables[0] if variables else None
+        if chosen is not None and (not chosen or "=" in chosen or "\0" in chosen):
+            doctor.error("invalid environment variable name")
+        return _doctor(chosen, as_json=args.json, parser=doctor)
     parser.print_help()
     return 0
 
