@@ -422,6 +422,10 @@ class Bot:
                     raise FileUnavailableError(response.status_code, None, "Bale file is unavailable.")
                 if not response.is_success:
                     raise APIError(response.status_code, None, "Bale file download failed.")
+                if response.status_code != 200:
+                    raise ResponseError(
+                        f"Expected a complete file download (HTTP 200), got HTTP {response.status_code}."
+                    )
                 with NamedTemporaryFile(dir=target.parent, suffix=".part", delete=False) as stream:
                     temporary = Path(stream.name)
                     received_size = 0
@@ -430,6 +434,15 @@ class Bot:
                         if max_size is not None and received_size > max_size:
                             raise FileTooLargeError(max_size, received_size)
                         stream.write(chunk)
+                length = response.headers.get("Content-Length")
+                encoding = response.headers.get("Content-Encoding", "identity").lower().strip()
+                if length is not None and encoding == "identity":
+                    # Compare decimal strings, also accepting valid leading zeroes.
+                    expected = length.strip()
+                    if not expected.isascii() or not expected.isdecimal() or (
+                        expected.lstrip("0") or "0"
+                    ) != str(received_size):
+                        raise ResponseError("File download did not match Content-Length.")
             if os.name == "nt":
                 temporary.rename(target)
             else:
