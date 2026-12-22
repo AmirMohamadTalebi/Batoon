@@ -62,7 +62,7 @@ class OffsetValidationTests(unittest.IsolatedAsyncioTestCase):
         def fake(request):
             name = request.url.path.rsplit("/", 1)[-1]
             self.assertIn(name, ("getWebhookInfo", "getMe"))
-            return httpx.Response(200, json={"ok": True, "result": {}})
+            return httpx.Response(200, json={"ok": True, "result": {"url": ""} if request.url.path.endswith("/getWebhookInfo") else {}})
         async with httpx.AsyncClient(transport=httpx.MockTransport(fake)) as http:
             hook, router = AsyncMock(), AsyncMock(spec=bt.Router)
             with self.assertRaises(kind):
@@ -77,7 +77,7 @@ class OffsetValidationTests(unittest.IsolatedAsyncioTestCase):
                 if request.url.path.endswith("/getUpdates"):
                     seen.append(json.loads(request.content))
                     return httpx.Response(429, json={"ok": False})
-                return httpx.Response(200, json={"ok": True, "result": {}})
+                return httpx.Response(200, json={"ok": True, "result": {"url": ""} if request.url.path.endswith("/getWebhookInfo") else {}})
             async with httpx.AsyncClient(transport=httpx.MockTransport(fake)) as http:
                 s = AsyncMock(spec=bt.OffsetStore)
                 s.load.return_value = offset

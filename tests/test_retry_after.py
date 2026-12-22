@@ -67,7 +67,7 @@ class RetryAfterTests(unittest.IsolatedAsyncioTestCase):
             if method == "getUpdates":
                 return httpx.Response(429, json={"ok": False, "error_code": 429,
                                                   "parameters": {"retry_after": 12}})
-            return httpx.Response(200, json={"ok": True, "result": {}})
+            return httpx.Response(200, json={"ok": True, "result": {"url": ""} if method == "getWebhookInfo" else {}})
         async with httpx.AsyncClient(transport=httpx.MockTransport(transport)) as http:
             bot = bt.Bot("TEST_TOKEN", http_client=http)
             with patch("batoon.router.asyncio.sleep", new_callable=AsyncMock) as sleep:

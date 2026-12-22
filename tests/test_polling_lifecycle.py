@@ -26,7 +26,7 @@ class PollingLifecycleTests(unittest.IsolatedAsyncioTestCase):
             name = method(request)
             calls.append(name)
             if name != "getUpdates":
-                return response({})
+                return response({"url": ""} if method(request) == "getWebhookInfo" else {})
             waiting.set()
             await resume.wait()
             return httpx.Response(429, json={"ok": False, "error_code": 429})
@@ -63,7 +63,7 @@ class PollingLifecycleTests(unittest.IsolatedAsyncioTestCase):
         async def fake(request):
             nonlocal visits
             if method(request) != "getUpdates":
-                return response({})
+                return response({"url": ""} if method(request) == "getWebhookInfo" else {})
             visits += 1
             if visits == 1:
                 waiting.set()
@@ -95,7 +95,7 @@ class PollingLifecycleTests(unittest.IsolatedAsyncioTestCase):
             if method(request) == "getUpdates":
                 entered.set()
                 await asyncio.Event().wait()
-            return response({})
+            return response({"url": ""} if method(request) == "getWebhookInfo" else {})
 
         http = httpx.AsyncClient(transport=httpx.MockTransport(idle))
         with patch("batoon.client.httpx.AsyncClient", return_value=http):
@@ -140,6 +140,8 @@ class PollingBatchTests(unittest.IsolatedAsyncioTestCase):
             # A retry, including a hot loop on {}, fails immediately rather than hanging.
             if len(calls) > 3:
                 self.fail("unexpected retry after an invalid batch")
+            if name == "getWebhookInfo":
+                return response({"url": ""})
             return response(result if name == "getUpdates" else {})
         async with httpx.AsyncClient(transport=httpx.MockTransport(fake)) as http:
             app = bt.App(bt.Bot("TEST", http_client=http))
@@ -159,7 +161,7 @@ class PollingBatchTests(unittest.IsolatedAsyncioTestCase):
         a, b = {"update_id": 3, "future": {"sample": True}}, {"update_id": 4}
         def fake(request):
             if method(request) != "getUpdates":
-                return response({})
+                return response({"url": ""} if method(request) == "getWebhookInfo" else {})
             offsets.append(json.loads(request.content).get("offset"))
             if len(offsets) == 1:
                 return response([])

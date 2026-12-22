@@ -110,7 +110,7 @@ class PollingTests(unittest.IsolatedAsyncioTestCase):
                 def transport(request):
                     method = request.url.path.rsplit("/", 1)[-1]
                     if method in {"getWebhookInfo", "getMe"}:
-                        return httpx.Response(200, json={"ok": True, "result": {}})
+                        return httpx.Response(200, json={"ok": True, "result": {"url": ""} if method == "getWebhookInfo" else {}})
                     self.assertEqual(method, "getUpdates")
                     offsets.append(json.loads(request.content)["offset"])
                     if len(offsets) > len(attempts):

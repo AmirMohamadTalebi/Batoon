@@ -35,7 +35,9 @@ class MixedLaneTests(unittest.IsolatedAsyncioTestCase):
                 self.fail("Malformed batch must not be retried")
             result = [{"update_id": 7, "message": MSG},
                       {"update_id": 8, "message": MSG, "callback_query": {"id": "test"}}]
-            return httpx.Response(200, json={"ok": True, "result": result if method == "getUpdates" else {}})
+            if method != "getUpdates":
+                result = {"url": ""} if method == "getWebhookInfo" else {}
+            return httpx.Response(200, json={"ok": True, "result": result})
         async with httpx.AsyncClient(transport=httpx.MockTransport(serve)) as http:
             app = bt.App(bt.Bot("TEST", http_client=http))
             normal, callback, hook = AsyncMock(), AsyncMock(), AsyncMock()

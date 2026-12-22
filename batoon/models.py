@@ -187,6 +187,8 @@ class ChatFullInfo(Chat):
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> Self:
         photo = data.get("photo")
+        invite_link = data.get("invite_link")
+        linked_chat_id = data.get("linked_chat_id")
         return cls(
             id=data["id"],
             type=data.get("type"),
@@ -202,8 +204,8 @@ class ChatFullInfo(Chat):
             ) if isinstance(photo, dict) else None,
             bio=data.get("bio"),
             description=data.get("description"),
-            invite_link=data.get("invite_link"),
-            linked_chat_id=data.get("linked_chat_id"),
+            invite_link=invite_link if isinstance(invite_link, str) else None,
+            linked_chat_id=linked_chat_id if isinstance(linked_chat_id, str) else None,
             raw=data,
         )
 

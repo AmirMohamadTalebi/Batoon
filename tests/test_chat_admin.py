@@ -82,3 +82,64 @@ class ChatAdminTests(unittest.IsolatedAsyncioTestCase):
     async def test_single_unpin_path_still_sends_message_id(self):
         self.assertIs(await self.bot.unpin_chat_message(42, 9), True)
         self.assertEqual(self.calls, [("unpinChatMessage", {"chat_id": 42, "message_id": 9})])
+
+    async def test_chat_lookup_checks_numeric_target_without_string_coercion(self):
+        self.response["result"] = {"id": -42, "type": "channel", "title": "Synthetic channel"}
+        self.assertEqual((await self.bot.get_chat(-42)).id, -42)
+        self.assertEqual((await self.bot.get_chat("@example")).title, "Synthetic channel")
+        self.assertEqual((await self.bot.get_chat("-99")).id, -42)
+        with self.assertRaisesRegex(bt.ResponseError, "requested chat"):
+            await self.bot.get_chat(-99)
+        self.assertEqual(self.calls, [
+            ("getChat", {"chat_id": -42}),
+            ("getChat", {"chat_id": "@example"}),
+            ("getChat", {"chat_id": "-99"}),
+            ("getChat", {"chat_id": -99}),
+        ])
+
+    async def test_chat_lookup_optional_string_fields_keep_raw_payload(self):
+        payload = {"id": -42, "type": "channel", "invite_link": "synthetic:private",
+                   "linked_chat_id": "-123", "other_field": [0]}
+        self.response["result"] = payload
+        chat = await self.bot.get_chat(-42)
+        self.assertEqual((chat.invite_link, chat.linked_chat_id), ("synthetic:private", "-123"))
+        self.assertEqual(chat.raw, payload)
+        self.assertNotIn("synthetic:private", repr(chat))
+
+        for fields in ({}, {"invite_link": 3, "linked_chat_id": -123},
+                       {"invite_link": True, "linked_chat_id": []}):
+            payload = {"id": -42, "type": "channel", **fields}
+            self.response["result"] = payload
+            with self.subTest(fields=fields):
+                chat = await self.bot.get_chat(-42)
+                self.assertIsNone(chat.invite_link)
+                self.assertIsNone(chat.linked_chat_id)
+                self.assertEqual(chat.raw, payload)
+        self.assertEqual(await self.bot.call("getChat", chat_id=-42), payload)
+
+    async def test_chat_lookups_reject_invalid_targets_without_request(self):
+        for chat_id in (True, False, 4.0, None, [], "", " \t"):
+            error = ValueError if isinstance(chat_id, str) else TypeError
+            with self.subTest(chat_id=chat_id):
+                with self.assertRaisesRegex(error, "chat_id"):
+                    await self.bot.get_chat(chat_id)
+                with self.assertRaisesRegex(error, "chat_id"):
+                    await self.bot.get_chat_member(chat_id, 1)
+        for user_id in (True, False, 1.0, "1", None, []):
+            with self.subTest(user_id=user_id), self.assertRaisesRegex(TypeError, "user_id"):
+                await self.bot.get_chat_member(-42, user_id)
+        self.assertEqual(self.calls, [])
+
+    async def test_member_lookup_checks_exact_user_without_coercion(self):
+        self.response["result"] = {"status": "member", "user": {"id": 1, "first_name": "Synthetic"}}
+        self.assertEqual((await self.bot.get_chat_member("@example", 1)).user.id, 1)
+        with self.assertRaisesRegex(bt.ResponseError, "requested user"):
+            await self.bot.get_chat_member(-42, 2)
+        self.response["result"]["user"]["id"] = True
+        with self.assertRaisesRegex(bt.ResponseError, "valid member user"):
+            await self.bot.get_chat_member(-42, 1)
+        self.assertEqual(self.calls, [
+            ("getChatMember", {"chat_id": "@example", "user_id": 1}),
+            ("getChatMember", {"chat_id": -42, "user_id": 2}),
+            ("getChatMember", {"chat_id": -42, "user_id": 1}),
+        ])

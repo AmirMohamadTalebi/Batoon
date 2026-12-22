@@ -2,7 +2,7 @@ import asyncio
 from collections.abc import Awaitable, Callable
 from typing import Any, Protocol, overload
 
-from .client import APIError, Bot, NetworkError, _validated_update_batch
+from .client import APIError, Bot, NetworkError, _validated_update_batch, _webhook_info
 from .filters import MessageFilter
 from .models import CallbackQuery, Message, PreCheckoutQuery, Update, _has_mixed_update_types
 from .offset_store import AdvancingOffsetStore, SQLiteOffsetStore, _check_next_offset
@@ -266,7 +266,7 @@ async def _poll_loop(
 ) -> None:
     if timeout <= 0:
         raise ValueError("Polling timeout must be positive.")
-    if (await bot.call("getWebhookInfo")).get("url"):
+    if _webhook_info(await bot.call("getWebhookInfo")).is_active:
         raise RuntimeError("Disable the active webhook before starting polling.")
 
     username = (await bot.get_me()).get("username")

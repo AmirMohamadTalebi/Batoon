@@ -92,7 +92,7 @@ class AtomicOffsetTests(unittest.IsolatedAsyncioTestCase):
             def fake(req):
                 kind = req.url.path.rsplit("/",1)[-1]
                 if kind != "getUpdates":
-                    return httpx.Response(200,json={"ok":True,"result":{}})
+                    return httpx.Response(200, json={"ok": True, "result": {"url": ""} if kind == "getWebhookInfo" else {}})
                 batch = next(batches)
                 if batch is None:
                     return httpx.Response(429,json={"ok":False})
@@ -135,7 +135,7 @@ class AtomicOffsetTests(unittest.IsolatedAsyncioTestCase):
                 async def fake(req):
                     nonlocal polled
                     if not req.url.path.endswith("/getUpdates"):
-                        return httpx.Response(200, json={"ok": True, "result": {}})
+                        return httpx.Response(200, json={"ok": True, "result": {"url": ""} if req.url.path.endswith("/getWebhookInfo") else {}})
                     if polled:
                         return httpx.Response(429, json={"ok": False})
                     polled = True

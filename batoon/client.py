@@ -72,6 +72,13 @@ class FileTooLargeError(BatoonError):
         super().__init__(f"File download exceeded the {max_size}-byte limit.")
 
 
+def _webhook_info(result: object) -> WebhookInfo:
+    url = result.get("url") if isinstance(result, dict) else None
+    if not isinstance(url, str) or (url and not url.strip()):
+        raise ResponseError("getWebhookInfo did not return a valid webhook URL string.")
+    return WebhookInfo(url=url)
+
+
 def _validated_update_batch(result: object) -> list[dict[str, Any]]:
     """Validate the complete batch before callers route or acknowledge any update."""
     if not isinstance(result, list):
@@ -163,6 +170,8 @@ class Bot:
         self, method: str, params: dict[str, Any],
         *, files: dict[str, tuple[str, BinaryIO]] | None = None,
     ) -> Any:
+        if not isinstance(method, str):
+            raise TypeError("Bale API method name must be a string.")
         if not method.isascii() or not method.isalnum():
             raise ValueError("Invalid Bale API method name.")
 
@@ -190,6 +199,9 @@ class Bot:
             response = await self._http.post(f"{self._api_url}/{method}", **options)
         except httpx.RequestError:
             raise NetworkError(f"Network error while calling {method}.") from None
+
+        if not (response.is_success or response.is_error):
+            raise ResponseError(f"{method} returned an unexpected HTTP status ({response.status_code}).")
 
         try:
             payload = response.json()
@@ -241,7 +253,10 @@ class Bot:
         return payload["result"]
 
     async def get_me(self) -> dict[str, Any]:
-        return await self.call("getMe")
+        result = await self.call("getMe")
+        if not isinstance(result, dict):
+            raise ResponseError("getMe did not return an object.")
+        return result
 
     async def get_updates(
         self, *, offset: int | None = None, limit: int | None = None, timeout: int | None = None,
@@ -285,11 +300,7 @@ class Bot:
 
     async def get_webhook_info(self) -> WebhookInfo:
         """Return the webhook status without changing delivery mode."""
-        result = await self.call("getWebhookInfo")
-        url = result.get("url") if isinstance(result, dict) else None
-        if not isinstance(url, str):
-            raise ResponseError("getWebhookInfo did not return a webhook URL string.")
-        return WebhookInfo(url=url)
+        return _webhook_info(await self.call("getWebhookInfo"))
 
     async def delete_webhook(self) -> bool:
         """Remove the webhook explicitly; do not start polling."""
@@ -492,6 +503,7 @@ class Bot:
         return transaction
 
     async def get_chat(self, chat_id: int | str) -> ChatFullInfo:
+        self._validate_chat_id(chat_id)
         result = await self.call("getChat", chat_id=chat_id)
         if (
             not isinstance(result, dict)
@@ -499,6 +511,8 @@ class Bot:
             or not isinstance(result.get("type"), str)
         ):
             raise ResponseError("getChat did not return a valid chat.")
+        if type(chat_id) is int and result["id"] != chat_id:
+            raise ResponseError("getChat did not return the requested chat.")
         try:
             return ChatFullInfo.from_dict(result)
         except KeyError:
@@ -506,12 +520,12 @@ class Bot:
 
     async def create_chat_invite_link(self, chat_id: int | str) -> Any:
         """Create an invite link; Bale does not specify the result's JSON shape."""
-        self._validate_invite_chat(chat_id)
+        self._validate_chat_id(chat_id)
         return await self.call("createChatInviteLink", chat_id=chat_id)
 
     async def revoke_chat_invite_link(self, chat_id: int | str, invite_link: str) -> Any:
         """Invalidate the supplied link and return Bale's raw replacement result."""
-        self._validate_invite_chat(chat_id)
+        self._validate_chat_id(chat_id)
         if not isinstance(invite_link, str):
             raise TypeError("invite_link must be a string.")
         if not invite_link.strip():
@@ -520,17 +534,20 @@ class Bot:
 
     async def export_chat_invite_link(self, chat_id: int | str) -> Any:
         """Generate a new invite link, invalidating the previous one if present."""
-        self._validate_invite_chat(chat_id)
+        self._validate_chat_id(chat_id)
         return await self.call("exportChatInviteLink", chat_id=chat_id)
 
     @staticmethod
-    def _validate_invite_chat(chat_id: int | str) -> None:
+    def _validate_chat_id(chat_id: int | str) -> None:
         if type(chat_id) is not int and not isinstance(chat_id, str):
             raise TypeError("chat_id must be an integer or string.")
         if isinstance(chat_id, str) and not chat_id.strip():
             raise ValueError("chat_id must not be empty.")
 
     async def get_chat_member(self, chat_id: int | str, user_id: int) -> ChatMember:
+        self._validate_chat_id(chat_id)
+        if type(user_id) is not int:
+            raise TypeError("user_id must be an integer.")
         result = await self.call("getChatMember", chat_id=chat_id, user_id=user_id)
         member = self._parse_chat_member(result, "getChatMember")
         if member.user.id != user_id:
