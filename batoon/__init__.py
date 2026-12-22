@@ -1,5 +1,6 @@
 from . import filters
 from .album import AlbumPhoto, AlbumVideo
+from .action_spec import ActionSpec
 from .filter_spec import FilterSpec
 from .app import App
 from .client import (
@@ -31,7 +32,7 @@ from .webhook_receipts import SQLiteWebhookReceiptStore, WebhookClaim, WebhookRe
 __all__ = [
     "ProjectStores",
     "SQLiteWebhookReceiptStore", "WebhookClaim", "WebhookReceiptHandle", "WebhookReceiptStatus",
-    "FilterSpec", "CallbackLane", "CommandRoute", "MessageLane", "RouteManifest",
+    "ActionSpec", "FilterSpec", "CallbackLane", "CommandRoute", "MessageLane", "RouteManifest",
     "LabeledPrice",
     "AlbumPhoto", "AlbumVideo",
     "APIError", "App", "BatoonError", "Bot", "BotCommand", "ButtonStyle", "CallbackQuery", "Chat", "ChatAction",

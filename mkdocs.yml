@@ -37,6 +37,7 @@ nav:
       - پیام‌ها و مسیریابی: routing.md
       - فیلترهای پیام: filters.md
       - تعریف فیلتر با JSON: filter-spec.md
+      - پیش‌نمایش پاسخ متنی: action-spec.md
       - ارسال عکس، ویدیو و فایل: media.md
   - دکمه‌ها و تعامل:
       - انواع دکمه و ساخت کیبورد: keyboard.md
@@ -45,6 +46,7 @@ nav:
       - Polling و Webhook: updates.md
       - رسید محلی وب‌هوک: webhook-receipts.md
       - از آزمایش محلی تا اجرای واقعی: operator-checklist.md
+      - معیار آمادگی 1.0.0 Beta: beta-readiness.md
   - ربات‌های نمونه:
       - فهرست نمونه‌ها: examples/index.md
       - تأیید و لغو سفارش: examples/order-confirmation.md

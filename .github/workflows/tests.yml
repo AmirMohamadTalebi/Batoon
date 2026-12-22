@@ -54,10 +54,11 @@ jobs:
                   "test_message_entities", "test_passive_payments", "test_reply_keyboard",
                   "test_invoice_actions", "test_router_composition", "test_route_manifest", "test_pre_checkout_routing",
                   "test_bound_state", "test_sqlite_state", "test_conversation_state", "test_atomic_offset", "test_keyed_offsets",
-                  "test_webhook_receipts", "test_bot_api_docs", "test_cli", "test_filter_spec", "test_project_stores",
+                  "test_webhook_receipts", "test_bot_api_docs", "test_cli", "test_filter_spec", "test_project_stores", "test_action_spec",
               },
               "batoon/__main__.py": {"test_cli"},
               "batoon/filter_spec.py": {"test_filter_spec"},
+              "batoon/action_spec.py": {"test_action_spec"},
               "batoon/project_stores.py": {"test_project_stores"},
               "batoon/webhook_receipts.py": {"test_webhook_receipts"},
               "batoon/album.py": {"test_album"},
@@ -105,6 +106,7 @@ jobs:
               "docs/bot-api.md": {"test_bot_api_docs"},
               "docs/webhook-receipts.md": {"test_webhook_receipts"},
               "docs/filter-spec.md": {"test_filter_spec"},
+              "docs/action-spec.md": {"test_action_spec"},
               "docs/media.md": MEDIA,
           }
           NEUTRAL = {"pyproject.toml", ".gitignore", "AGENTS.md"}

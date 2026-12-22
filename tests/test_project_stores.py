@@ -2,7 +2,7 @@
 import sqlite3
 import tempfile
 import unittest
-from contextlib import closing
+from contextlib import chdir, closing
 from dataclasses import FrozenInstanceError
 from pathlib import Path
 from unittest.mock import patch
@@ -100,9 +100,9 @@ class ProjectStoresTests(unittest.IsolatedAsyncioTestCase):
         initial_dir = self.path.parent
         alternate_dir = initial_dir / "other"
         alternate_dir.mkdir()
-        with patch("pathlib.os.getcwd", return_value=str(initial_dir)):
+        with chdir(initial_dir):
             stores = bt.ProjectStores.sqlite(Path("relative.sqlite3"), project_key="relative")
-        with patch("pathlib.os.getcwd", return_value=str(alternate_dir)):
+        with chdir(alternate_dir):
             await stores.state.set(42, 5, "bound")
             await stores.offsets.save(10)
             self.assertEqual((await stores.receipts.claim(9)).outcome, "claimed")
