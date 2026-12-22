@@ -23,6 +23,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Test release version selection
+        run: python -m unittest discover -s .github/scripts -p 'test_ci_versions.py' -q
       - id: select
         name: Choose checks
         run: |
@@ -32,7 +34,11 @@ jobs:
           from pathlib import Path
           import re
           import subprocess
+          import sys
           import tomllib
+
+          sys.path.insert(0, str(Path(".github/scripts").resolve()))
+          from ci_versions import is_patch_upgrade
 
           FULL = {"full": True, "targets": [], "docs": True}
           SAFETY = {
@@ -121,12 +127,6 @@ jobs:
           def git(*args):
               return subprocess.check_output(["git", *args])
 
-          def package_version(config):
-              version = config["project"].pop("version")
-              if not re.fullmatch(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)", version):
-                  raise ValueError("Not a plain major.minor.patch version")
-              return tuple(map(int, version.split(".")))
-
           def choose(event_name, event):
               if event_name == "push":
                   base = event.get("before")
@@ -139,8 +139,9 @@ jobs:
 
               old = tomllib.loads(git("show", f"{base}:pyproject.toml").decode())
               new = tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))
-              previous, current = package_version(old), package_version(new)
-              if old != new or previous[:2] != current[:2] or current[2] <= previous[2]:
+              previous = old["project"].pop("version")
+              current = new["project"].pop("version")
+              if old != new or not is_patch_upgrade(previous, current):
                   return FULL
 
               paths = git("diff", "--name-only", "--no-renames", "-z", base, "HEAD").decode().split("\0")
