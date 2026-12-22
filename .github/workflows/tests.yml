@@ -40,16 +40,58 @@ jobs:
               "test_core.KeyboardTests.test_rejects_invalid_button_actions_and_http_miniapp",
               "test_webhook.WebhookTests.test_invalid_url_is_rejected_without_network",
           }
+          DOC_EXAMPLES = {"test_docs_examples", "test_first_project_docs"}
+          MEDIA = {
+              "test_album", "test_file_download", "test_common_media_send",
+              "test_send_sticker", "test_sticker_packs", "test_inbound_media",
+          }
+          GROUP_ADMIN = {
+              "test_chat_admin", "test_invite_links", "test_leave_chat", "test_member_management",
+          }
           COVERAGE = {
-              "batoon/app.py": {"test_app", "test_setup"},
-              "batoon/client.py": {"test_core", "test_setup", "test_webhook", "test_app.AppRunTests"},
-              "batoon/router.py": {"test_core.PollingTests", "test_core.RouterTests", "test_app", "test_setup"},
-              "batoon/models.py": {"test_core", "test_app"},
-              "batoon/keyboard.py": {"test_core.KeyboardTests"},
-              "batoon/filters.py": {"test_core.RouterTests", "test_app.AppRoutingTests"},
+              "batoon/__init__.py": DOC_EXAMPLES | {
+                  "test_setup", "test_album", "test_incoming_data", "test_inbound_media",
+                  "test_message_entities", "test_passive_payments", "test_reply_keyboard",
+                  "test_invoice_actions", "test_router_composition", "test_route_manifest", "test_pre_checkout_routing",
+              },
+              "batoon/album.py": {"test_album"},
+              "batoon/app.py": DOC_EXAMPLES | {"test_app", "test_setup", "test_edited_messages", "test_router_composition", "test_route_manifest", "test_pre_checkout_routing"},
+              "batoon/invoices.py": {"test_invoice_actions"},
+              "batoon/route_manifest.py": {"test_route_manifest", "test_router_composition"},
+              "batoon/client.py": DOC_EXAMPLES | MEDIA | GROUP_ADMIN | {
+                  "test_core.APIClientTests", "test_core.PollingTests", "test_setup",
+                  "test_webhook", "test_app.AppRunTests", "test_ask_review",
+                  "test_get_updates", "test_retry_after", "test_send_contact_location",
+                  "test_reply_keyboard", "test_passive_payments", "test_invoice_actions",
+              },
+              "batoon/router.py": DOC_EXAMPLES | {
+                  "test_core.PollingTests", "test_core.RouterTests", "test_app",
+                  "test_setup", "test_edited_messages", "test_incoming_data", "test_passive_payments", "test_router_composition", "test_route_manifest", "test_pre_checkout_routing",
+              },
+              "batoon/models.py": DOC_EXAMPLES | {
+                  "test_core.APIClientTests", "test_core.RouterTests", "test_app.AppRoutingTests",
+                  "test_album", "test_edited_messages", "test_get_updates", "test_inbound_media",
+                  "test_incoming_data", "test_invite_links", "test_message_entities",
+                  "test_passive_payments", "test_send_contact_location", "test_pre_checkout_routing",
+              },
+              "batoon/keyboard.py": {
+                  "test_core.KeyboardTests", "test_reply_keyboard", "test_first_project_docs",
+              },
+              "batoon/filters.py": {
+                  "test_core.RouterTests", "test_app.AppRoutingTests", "test_edited_messages",
+                  "test_inbound_media", "test_incoming_data", "test_first_project_docs",
+              },
               "batoon/offset_store.py": {"test_core.OffsetStoreTests", "test_core.PollingTests"},
           }
           DOC_FILES = {"README.md", "mkdocs.yml", "requirements-docs.txt"}
+          DOC_COVERAGE = {
+              "README.md": {"test_docs_examples"},
+              "docs/app.md": {"test_docs_examples"},
+              "docs/quickstart.md": {"test_docs_examples"},
+              "docs/testing.md": {"test_docs_examples"},
+              "docs/first-project.md": {"test_first_project_docs"},
+              "docs/media.md": MEDIA,
+          }
           NEUTRAL = {"pyproject.toml", ".gitignore", "AGENTS.md"}
 
           def git(*args):
@@ -86,6 +128,7 @@ jobs:
               for path in filter(None, paths):
                   if path in DOC_FILES or path.startswith("docs/"):
                       docs = True
+                      targets.update(DOC_COVERAGE.get(path, ()))
                   elif path in COVERAGE:
                       targets.update(COVERAGE[path])
                   elif re.fullmatch(r"tests/test_[a-zA-Z0-9_]+\.py", path) and Path(path).is_file():

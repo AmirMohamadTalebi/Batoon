@@ -257,14 +257,19 @@ class PreCheckoutQuery:
     currency: str
     total_amount: int
     invoice_payload: str
+    bot: Bot | None = field(default=None, kw_only=True, repr=False, compare=False)
+    update_id: int | None = field(default=None, kw_only=True, repr=False, compare=False)
 
     @classmethod
-    def _from_optional_dict(cls, value: object) -> Self | None:
+    def _from_optional_dict(
+        cls, value: object, *, bot: Bot | None = None, update_id: int | None = None,
+    ) -> Self | None:
         d = _payment_record(value, strings=("id", "currency", "invoice_payload"), integers=("total_amount",))
         who = _entity_data(d.get("from")) if d is not None else None
         if d is None or who is None:
             return None
-        return cls(d["id"], User.from_dict(who), d["currency"], d["total_amount"], d["invoice_payload"])
+        return cls(d["id"], User.from_dict(who), d["currency"], d["total_amount"], d["invoice_payload"],
+                   bot=bot, update_id=update_id)
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -803,11 +808,14 @@ class Update:
     raw: dict[str, Any] = field(repr=False)
     callback_query: CallbackQuery | None = None
     edited_message: Message | None = field(default=None, kw_only=True)
+    _pre_checkout_bot: Bot | None = field(default=None, kw_only=True, repr=False, compare=False)
 
     @property
     def pre_checkout_query(self) -> PreCheckoutQuery | None:
         """Read a pre-checkout event; this neither approves nor rejects it."""
-        return PreCheckoutQuery._from_optional_dict(self.raw.get("pre_checkout_query"))
+        return PreCheckoutQuery._from_optional_dict(
+            self.raw.get("pre_checkout_query"), bot=self._pre_checkout_bot, update_id=self.update_id,
+        )
 
     @classmethod
     def from_dict(cls, bot: Bot, data: dict[str, Any]) -> Self:
@@ -823,6 +831,8 @@ class Update:
             if isinstance(callback_data, dict) else None
         )
         edited_message = Message._from_optional_dict(bot, data.get("edited_message"), update_id=update_id)
+        if data.get("pre_checkout_query") is not None:
+            return cls(update_id, message, data, callback, edited_message=edited_message, _pre_checkout_bot=bot)
         if edited_message is None:
             return cls(update_id, message, data, callback)
         return cls(update_id, message, data, callback, edited_message=edited_message)

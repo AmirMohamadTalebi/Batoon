@@ -12,6 +12,7 @@ import httpx
 from .keyboard import InlineKeyboard, ReplyKeyboardMarkup, ReplyKeyboardRemove
 from .models import BotCommand, ChatFullInfo, ChatMember, File, ForumTopic, Message, Transaction, Update, WebhookInfo
 from .album import AlbumPhoto, AlbumVideo, _prepare_album
+from .invoices import LabeledPrice, _invoice_fields, _text
 
 API_BASE_URL = "https://tapi.bale.ai"
 ChatAction = Literal[
@@ -166,7 +167,7 @@ class Bot:
             description = payload.get("description")
             # These methods can echo private links or financial identifiers in free-form errors.
             if method.lower() in {"createchatinvitelink", "revokechatinvitelink", "exportchatinvitelink",
-                                  "inquiretransaction"}:
+                                  "inquiretransaction", "sendinvoice", "createinvoicelink", "answerprecheckoutquery"}:
                 description = None
             parameters = payload.get("parameters")
             retry_after = parameters.get("retry_after") if isinstance(parameters, dict) else None
@@ -401,6 +402,58 @@ class Bot:
         )
         if not isinstance(result, bool):
             raise ResponseError("deleteForumTopic did not return a boolean result.")
+        return result
+
+    async def send_invoice(
+        self, chat_id: int | str, *, title: str, description: str, payload: str,
+        provider_token: str, prices: Sequence[LabeledPrice], photo_url: str | None = None,
+        reply_to_message_id: int | None = None, message_thread_id: int | None = None,
+    ) -> Message:
+        """Send a payable invoice once. This is not evidence of payment."""
+        if type(chat_id) is not int:
+            _text(chat_id, "chat_id")
+        params = _invoice_fields(title, description, payload, provider_token, prices)
+        if photo_url is not None:
+            params["photo_url"] = _text(photo_url, "photo_url")
+        for key, value in (("reply_to_message_id", reply_to_message_id), ("message_thread_id", message_thread_id)):
+            if value is not None:
+                if type(value) is not int:
+                    raise TypeError(f"{key} must be an integer.")
+                params[key] = value
+        result = await self.call("sendInvoice", chat_id=chat_id, **params)
+        message = Message._from_optional_dict(self, result)
+        if message is None:
+            raise ResponseError("sendInvoice did not return a valid message.")
+        return message
+
+    async def create_invoice_link(
+        self, *, title: str, description: str, payload: str,
+        provider_token: str, prices: Sequence[LabeledPrice],
+    ) -> str:
+        """Create a payable invoice identifier once; its format is opaque."""
+        fields = _invoice_fields(title, description, payload, provider_token, prices)
+        result = await self.call("createInvoiceLink", **fields)
+        if not isinstance(result, str) or not result.strip():
+            raise ResponseError("createInvoiceLink did not return an invoice identifier.")
+        return result
+
+    async def answer_pre_checkout_query(
+        self, pre_checkout_query_id: str, *, ok: bool, error_message: str | None = None,
+    ) -> bool:
+        """Send the caller's explicit decision once. No implicit approval or retries."""
+        _text(pre_checkout_query_id, "pre_checkout_query_id")
+        if type(ok) is not bool:
+            raise TypeError("ok must be an explicit boolean.")
+        params: dict[str, Any] = {"pre_checkout_query_id": pre_checkout_query_id, "ok": ok}
+        if not ok:
+            if error_message is None:
+                raise ValueError("A user-facing error_message is required when rejecting.")
+            params["error_message"] = _text(error_message, "error_message")
+        elif error_message is not None:
+            raise ValueError("Supply error_message only when rejecting.")
+        result = await self.call("answerPreCheckoutQuery", **params)
+        if not isinstance(result, bool):
+            raise ResponseError("answerPreCheckoutQuery did not return a boolean result.")
         return result
 
     async def inquire_transaction(self, transaction_id: str) -> Transaction:

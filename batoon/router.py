@@ -4,10 +4,12 @@ from typing import Any, Protocol, overload
 
 from .client import APIError, Bot, NetworkError
 from .filters import MessageFilter
-from .models import CallbackQuery, Message, Update
+from .models import CallbackQuery, Message, PreCheckoutQuery, Update
+from .route_manifest import CallbackLane, CommandRoute, MessageLane, RouteManifest
 
 MessageHandler = Callable[[Message], Awaitable[None]]
 CallbackHandler = Callable[[CallbackQuery], Awaitable[None]]
+PreCheckoutHandler = Callable[[PreCheckoutQuery], Awaitable[None]]
 PollingErrorHandler = Callable[[int, Exception], Awaitable[None]]
 
 
@@ -20,19 +22,91 @@ class OffsetStore(Protocol):
 class Router:
     def __init__(self) -> None:
         self._commands: dict[str, tuple[MessageHandler, MessageFilter | None]] = {}
+        self._command_alias_of: dict[str, str] = {}
         self._message: MessageHandler | None = None
         self._filtered_messages: list[tuple[MessageFilter, MessageHandler]] = []
         self._edited_message: MessageHandler | None = None
         self._filtered_edited_messages: list[tuple[MessageFilter, MessageHandler]] = []
+        self._pre_checkout: PreCheckoutHandler | None = None
         self._callback: CallbackHandler | None = None
         self._callbacks_by_data: dict[str, CallbackHandler] = {}
+        self._router_sources = {object()}
+
+    def include_router(self, other: "Router") -> None:
+        """Copy a configured Router's registrations, rejecting conflicts before changing this Router."""
+        if not isinstance(other, Router):
+            raise TypeError("include_router expects a Router.")
+        if other is self:
+            raise ValueError("A Router cannot include itself.")
+        if not self._router_sources.isdisjoint(other._router_sources):
+            raise ValueError("A Router source can appear only once in a composition.")
+
+        collisions = self._commands.keys() & other._commands.keys()
+        if collisions:
+            keys = ", ".join(repr(key) for key in sorted(collisions))
+            raise ValueError(f"Duplicate command or alias: {keys}.")
+        collisions = self._callbacks_by_data.keys() & other._callbacks_by_data.keys()
+        if collisions:
+            raise ValueError(f"Duplicate callback data ({len(collisions)} conflicting keys).")
+        if self._pre_checkout is not None and other._pre_checkout is not None:
+            raise ValueError("Duplicate on_pre_checkout_query handler.")
+        for name, current, incoming in (
+            ("on_message", self._message, other._message),
+            ("on_edited_message", self._edited_message, other._edited_message),
+            ("on_callback", self._callback, other._callback),
+        ):
+            if current is not None and incoming is not None:
+                raise ValueError(f"Duplicate {name} fallback.")
+
+        self._commands.update(other._commands)
+        self._command_alias_of.update(other._command_alias_of)
+        self._callbacks_by_data.update(other._callbacks_by_data)
+        self._filtered_messages.extend(other._filtered_messages)
+        self._filtered_edited_messages.extend(other._filtered_edited_messages)
+        if other._message is not None:
+            self._message = other._message
+        if other._edited_message is not None:
+            self._edited_message = other._edited_message
+        if other._callback is not None:
+            self._callback = other._callback
+        if other._pre_checkout is not None:
+            self._pre_checkout = other._pre_checkout
+        self._router_sources.update(other._router_sources)
+
+    def describe_routes(self, *, include_callback_data: bool = False) -> RouteManifest:
+        """Describe the configured routes without invoking handlers or filters."""
+        if type(include_callback_data) is not bool:
+            raise TypeError("include_callback_data must be a boolean.")
+        return RouteManifest(
+            commands=tuple(
+                CommandRoute(name, self._command_alias_of.get(name), condition is not None)
+                for name, (_, condition) in self._commands.items()
+            ),
+            messages=MessageLane(
+                tuple(range(1, len(self._filtered_messages) + 1)), self._message is not None,
+            ),
+            edited_messages=MessageLane(
+                tuple(range(1, len(self._filtered_edited_messages) + 1)), self._edited_message is not None,
+            ),
+            pre_checkout_registered=self._pre_checkout is not None,
+            callbacks=CallbackLane(
+                len(self._callbacks_by_data), self._callback is not None,
+                tuple(self._callbacks_by_data) if include_callback_data else None,
+            ),
+        )
 
     def command(
         self, name: str, *, aliases: tuple[str, ...] = (), filter: MessageFilter | None = None,
     ) -> Callable[[MessageHandler], MessageHandler]:
         def register(handler: MessageHandler) -> MessageHandler:
+            primary = name.casefold()
             for command_name in (name, *aliases):
-                self._commands[command_name.casefold()] = (handler, filter)
+                key = command_name.casefold()
+                self._commands[key] = (handler, filter)
+                if key == primary:
+                    self._command_alias_of.pop(key, None)
+                else:
+                    self._command_alias_of[key] = primary
             return handler
 
         return register
@@ -78,6 +152,15 @@ class Router:
         self._edited_message = handler
         return handler
 
+    def on_pre_checkout_query(self, handler: PreCheckoutHandler) -> PreCheckoutHandler:
+        """Register the single pre-checkout handler. Registration does not answer payments."""
+        if not callable(handler):
+            raise TypeError("on_pre_checkout_query expects an async handler.")
+        if self._pre_checkout is not None:
+            raise ValueError("Duplicate on_pre_checkout_query handler.")
+        self._pre_checkout = handler
+        return handler
+
     def on_callback(self, handler: CallbackHandler) -> CallbackHandler:
         self._callback = handler
         return handler
@@ -99,6 +182,18 @@ class Router:
             for event in (update.message, update.callback_query, update.edited_message)
         ):
             raise ValueError("This Update belongs to a different Bot instance.")
+        if update.raw.get("pre_checkout_query") is not None:
+            query = update.pre_checkout_query
+            if query is None or not query.id.strip() or type(query.update_id) is not int or query.update_id < 0:
+                raise ValueError("Malformed pre-checkout event.")
+            if query.bot is not bot:
+                raise ValueError("Pre-checkout event has no owner or belongs to a different Bot instance.")
+            if (any(item is not None for item in (update.message, update.callback_query, update.edited_message))
+                    or any(update.raw.get(key) is not None for key in ("message", "edited_message", "callback_query"))):
+                raise ValueError("Ambiguous pre-checkout event.")
+            if self._pre_checkout is not None:
+                await self._pre_checkout(query)
+            return
         message = update.message
         if message is not None:
             handler = None

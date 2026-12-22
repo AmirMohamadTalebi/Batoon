@@ -6,8 +6,9 @@ import httpx
 from .client import Bot
 from .filters import MessageFilter
 from .models import Update
+from .route_manifest import RouteManifest
 from .router import (
-    CallbackHandler, MessageHandler, OffsetStore, PollingErrorHandler, Router,
+    CallbackHandler, MessageHandler, OffsetStore, PollingErrorHandler, PreCheckoutHandler, Router,
     run_polling, start_polling,
 )
 
@@ -26,6 +27,14 @@ class App:
         router: Router | None = None,
     ) -> Self:
         return cls(Bot.from_env(variable, http_client=http_client), router=router)
+
+    def include_router(self, router: Router) -> None:
+        """Copy a configured section into this App's Router."""
+        self.router.include_router(router)
+
+    def describe_routes(self, *, include_callback_data: bool = False) -> RouteManifest:
+        """Return a read-only snapshot of this App's configured routes."""
+        return self.router.describe_routes(include_callback_data=include_callback_data)
 
     def command(
         self, name: str, *, aliases: tuple[str, ...] = (), filter: MessageFilter | None = None,
@@ -65,6 +74,10 @@ class App:
 
     def callback(self, data: str) -> Callable[[CallbackHandler], CallbackHandler]:
         return self.router.callback(data)
+
+    def on_pre_checkout_query(self, handler: PreCheckoutHandler) -> PreCheckoutHandler:
+        """Register a pre-checkout handler, without implicitly making a financial decision."""
+        return self.router.on_pre_checkout_query(handler)
 
     def on_callback(self, handler: CallbackHandler) -> CallbackHandler:
         return self.router.on_callback(handler)

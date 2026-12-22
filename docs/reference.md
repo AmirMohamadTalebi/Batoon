@@ -62,7 +62,7 @@
 ## مشاهدهٔ کیف پول
 
 - `await bot.inquire_transaction(transaction_id: str) -> Transaction` یک درخواست فقط‌خواندنی انجام می‌دهد و مدل دارای id، status، user_id، amount به ریال و created_at خام برمی‌گرداند. وضعیت ناشناخته موفقیت نیست.
-- `message.invoice`، `message.successful_payment` و `update.pre_checkout_query` مدل‌های اختیاری برای خواندن داده هستند؛ در دادهٔ ناقص None. پیش‌پرداخت و نتیجهٔ مینی‌اپ مدرک پرداخت نیست. مسیر تأیید و هندلر اختصاصی پیش‌پرداخت هنوز وجود ندارد. [فیلدها و محدودیت‌ها](client.md).
+- `message.invoice`، `message.successful_payment` و `update.pre_checkout_query` مدل‌های اختیاری برای خواندن داده هستند؛ در دادهٔ ناقص None. پیش‌پرداخت و نتیجهٔ مینی‌اپ مدرک پرداخت نیست. هندلر مستقل `on_pre_checkout_query` اختیاری است؛ خودش هیچ تصمیم مالی یا پاسخی نمی‌فرستد. [فیلدها و محدودیت‌ها](client.md).
 
 ## آلبوم عکس و ویدیو
 
@@ -167,6 +167,8 @@ if event.callback_query is not None:
 
 | عضو | قرارداد |
 | --- | --- |
+| `Router.describe_routes(*, include_callback_data=False)` | [گزارش فقط‌خواندنی](routing.md#route-manifest) از نوع `RouteManifest`؛ دادهٔ callback پیش‌فرض پنهان است |
+| `Router.include_router(other)` | [ترکیب مسیرهای روترها](routing.md#router-composition) با بررسی تداخل؛ بدون تغییر مسیرهای مبدأ |
 | `Router.command(name, *, aliases=(), filter=None)` | ثبت هندلر فرمان و نام‌های جایگزین با شرط اختیاری |
 | `Router.on_message` | دکوراتور پیام عمومی با یک Message |
 | `Router.on_message(filter)` | دکوراتور پیام با [شرط متن یا رسانه](filters.md) |

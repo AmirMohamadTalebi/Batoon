@@ -17,10 +17,14 @@ from .models import (
     Contact, Location, WebAppData,
     ForumTopic, ForumTopicCreated, Message, PhotoSize, Update, User, Video, WebhookInfo,
 )
+from .invoices import LabeledPrice
 from .offset_store import SQLiteOffsetStore
+from .route_manifest import CallbackLane, CommandRoute, MessageLane, RouteManifest
 from .router import OffsetStore, Router, run_polling, start_polling
 
 __all__ = [
+    "CallbackLane", "CommandRoute", "MessageLane", "RouteManifest",
+    "LabeledPrice",
     "AlbumPhoto", "AlbumVideo",
     "APIError", "App", "BatoonError", "Bot", "BotCommand", "ButtonStyle", "CallbackQuery", "Chat", "ChatAction",
     "ChatFullInfo", "ChatMember", "ChatPhoto", "Document", "InlineButton",
