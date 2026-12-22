@@ -9,7 +9,7 @@ from .models import Update
 from .route_manifest import RouteManifest
 from .router import (
     CallbackHandler, MessageHandler, OffsetStore, PollingErrorHandler, PreCheckoutHandler, Router,
-    run_polling, start_polling,
+    _managed_polling, run_polling,
 )
 
 
@@ -98,10 +98,9 @@ class App:
         on_error: PollingErrorHandler | None = None,
     ) -> None:
         """Run polling in an existing event loop, with the same lifecycle as run()."""
-        async with self.bot:
-            await start_polling(
-                self.bot, self.router, offset_store=offset_store, timeout=timeout, on_error=on_error,
-            )
+        await _managed_polling(
+            self.bot, self.router, offset_store=offset_store, timeout=timeout, on_error=on_error,
+        )
 
     async def aclose(self) -> None:
         """Close the HTTP client owned by the bot, if any."""

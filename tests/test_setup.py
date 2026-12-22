@@ -72,7 +72,7 @@ class RunPollingTests(unittest.TestCase):
         router = bt.Router()
         store = AsyncMock(spec=bt.OffsetStore)
         on_error = AsyncMock()
-        with patch("batoon.router.start_polling", new_callable=AsyncMock) as start:
+        with patch("batoon.router._poll_loop", new_callable=AsyncMock) as start:
             bt.run_polling(bot, router, timeout=45, offset_store=store, on_error=on_error)
         start.assert_awaited_once_with(bot, router, timeout=45, offset_store=store, on_error=on_error)
         bot.__aenter__.assert_awaited_once()
@@ -81,7 +81,7 @@ class RunPollingTests(unittest.TestCase):
     def test_default_timeout_preserves_legacy_call(self):
         bot = AsyncMock(spec=bt.Bot)
         router = bt.Router()
-        with patch("batoon.router.start_polling", new_callable=AsyncMock) as start:
+        with patch("batoon.router._poll_loop", new_callable=AsyncMock) as start:
             bt.run_polling(bot, router)
         start.assert_awaited_once_with(bot, router, offset_store=None, timeout=20, on_error=None)
 

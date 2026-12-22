@@ -2,7 +2,7 @@ import asyncio
 from collections.abc import Awaitable, Callable
 from typing import Any, Protocol, overload
 
-from .client import APIError, Bot, NetworkError
+from .client import APIError, Bot, NetworkError, _validated_update_batch
 from .filters import MessageFilter
 from .models import CallbackQuery, Message, PreCheckoutQuery, Update
 from .route_manifest import CallbackLane, CommandRoute, MessageLane, RouteManifest
@@ -234,6 +234,25 @@ async def start_polling(
     bot: Bot, router: Router, *, offset_store: OffsetStore | None = None,
     timeout: int = 20, on_error: PollingErrorHandler | None = None,
 ) -> None:
+    """Poll without managing the caller's HTTP client."""
+    with bot._polling_lease():
+        await _poll_loop(bot, router, offset_store=offset_store, timeout=timeout, on_error=on_error)
+
+
+async def _managed_polling(
+    bot: Bot, router: Router, *, offset_store: OffsetStore | None = None,
+    timeout: int = 20, on_error: PollingErrorHandler | None = None,
+) -> None:
+    # A rejected start must not enter/exit the active caller's bot context.
+    with bot._polling_lease():
+        async with bot:
+            await _poll_loop(bot, router, offset_store=offset_store, timeout=timeout, on_error=on_error)
+
+
+async def _poll_loop(
+    bot: Bot, router: Router, *, offset_store: OffsetStore | None = None,
+    timeout: int = 20, on_error: PollingErrorHandler | None = None,
+) -> None:
     if timeout <= 0:
         raise ValueError("Polling timeout must be positive.")
     if (await bot.call("getWebhookInfo")).get("url"):
@@ -259,7 +278,7 @@ async def start_polling(
             continue
 
         failures = 0
-        for update in sorted(updates, key=lambda item: item["update_id"]):
+        for update in sorted(_validated_update_batch(updates), key=lambda item: item["update_id"]):
             update_id = update["update_id"]
             if offset is not None and update_id < offset:
                 continue
@@ -281,10 +300,4 @@ def run_polling(
     bot: Bot, router: Router, *, offset_store: OffsetStore | None = None,
     timeout: int = 20, on_error: PollingErrorHandler | None = None,
 ) -> None:
-    async def run() -> None:
-        async with bot:
-            await start_polling(
-                bot, router, offset_store=offset_store, timeout=timeout, on_error=on_error,
-            )
-
-    asyncio.run(run())
+    asyncio.run(_managed_polling(bot, router, offset_store=offset_store, timeout=timeout, on_error=on_error))

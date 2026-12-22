@@ -118,7 +118,7 @@ class AppRoutingTests(unittest.IsolatedAsyncioTestCase):
         with patch.dict(os.environ, {"BALE_BOT_TOKEN": "SYNTHETIC"}, clear=True):
             app = bt.App.from_env()
         store, on_error = AsyncMock(spec=bt.OffsetStore), AsyncMock()
-        with patch("batoon.app.start_polling", new_callable=AsyncMock) as start:
+        with patch("batoon.router._poll_loop", new_callable=AsyncMock) as start:
             await app.start(timeout=35, offset_store=store, on_error=on_error)
         start.assert_awaited_once_with(app.bot, app.router, timeout=35, offset_store=store, on_error=on_error)
         self.assertTrue(app.bot._http.is_closed)

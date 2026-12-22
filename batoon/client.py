@@ -1,8 +1,10 @@
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
+from contextlib import contextmanager
 import os
 from pathlib import Path
 from tempfile import NamedTemporaryFile
+from threading import Lock
 from types import TracebackType
 from typing import Any, BinaryIO, Literal, Self
 from urllib.parse import quote, urlsplit
@@ -10,7 +12,7 @@ from urllib.parse import quote, urlsplit
 import httpx
 
 from .keyboard import InlineKeyboard, ReplyKeyboardMarkup, ReplyKeyboardRemove
-from .models import BotCommand, ChatFullInfo, ChatMember, File, ForumTopic, Message, Transaction, Update, WebhookInfo
+from .models import BotCommand, ChatFullInfo, ChatMember, File, ForumTopic, Message, PreCheckoutQuery, Transaction, Update, WebhookInfo
 from .album import AlbumPhoto, AlbumVideo, _prepare_album
 from .invoices import LabeledPrice, _invoice_fields, _text
 
@@ -70,6 +72,38 @@ class FileTooLargeError(BatoonError):
         super().__init__(f"File download exceeded the {max_size}-byte limit.")
 
 
+def _validated_update_batch(result: object) -> list[dict[str, Any]]:
+    """Validate the complete batch before callers route or acknowledge any update."""
+    if not isinstance(result, list):
+        raise ResponseError("getUpdates did not return an array of updates.")
+    for item in result:
+        if not isinstance(item, dict) or type(item.get("update_id")) is not int or item["update_id"] < 0:
+            raise ResponseError("getUpdates returned an invalid update identifier.")
+        for key in ("message", "edited_message"):
+            body = item.get(key)
+            if body is None:
+                continue
+            if (
+                not isinstance(body, dict) or type(body.get("message_id")) is not int
+                or not isinstance(body.get("chat"), dict) or type(body["chat"].get("id")) is not int
+                or (body.get("text") is not None and not isinstance(body["text"], str))
+            ):
+                raise ResponseError(f"getUpdates returned an invalid {key}.")
+        callback = item.get("callback_query")
+        if callback is not None and (
+            not isinstance(callback, dict) or not isinstance(callback.get("id"), str)
+            or (callback.get("data") is not None and not isinstance(callback["data"], str))
+        ):
+            raise ResponseError("getUpdates returned an invalid callback query.")
+        if item.get("pre_checkout_query") is not None:
+            query = PreCheckoutQuery._from_optional_dict(item["pre_checkout_query"])
+            if query is None or not query.id.strip() or any(
+                item.get(key) is not None for key in ("message", "edited_message", "callback_query")
+            ):
+                raise ResponseError("getUpdates returned an invalid pre-checkout query.")
+    return result
+
+
 class Bot:
     def __init__(self, token: str, *, http_client: httpx.AsyncClient | None = None):
         token = token.strip()
@@ -78,10 +112,21 @@ class Bot:
 
         self._api_url = f"{API_BASE_URL}/bot{token}"
         self._token = token
+        self._polling_lock = Lock()
         self._owns_http_client = http_client is None
         self._http = http_client if http_client is not None else httpx.AsyncClient(
             timeout=10.0,
         )
+
+    @contextmanager
+    def _polling_lease(self) -> Iterator[None]:
+        # Non-blocking, even when sync run_polling is started in another thread.
+        if not self._polling_lock.acquire(blocking=False):
+            raise RuntimeError("Polling is already running for this Bot instance.")
+        try:
+            yield
+        finally:
+            self._polling_lock.release()
 
     @classmethod
     def from_env(
@@ -213,30 +258,7 @@ class Bot:
             raise ValueError("timeout must be non-negative.")
 
         result = await self.call("getUpdates", **params)
-        if not isinstance(result, list):
-            raise ResponseError("getUpdates did not return an array of updates.")
-        updates: list[Update] = []
-        for item in result:
-            if not isinstance(item, dict) or type(item.get("update_id")) is not int or item["update_id"] < 0:
-                raise ResponseError("getUpdates returned an invalid update identifier.")
-            for key in ("message", "edited_message"):
-                body = item.get(key)
-                if body is None:
-                    continue
-                if (
-                    not isinstance(body, dict) or type(body.get("message_id")) is not int
-                    or not isinstance(body.get("chat"), dict) or type(body["chat"].get("id")) is not int
-                    or (body.get("text") is not None and not isinstance(body["text"], str))
-                ):
-                    raise ResponseError(f"getUpdates returned an invalid {key}.")
-            callback = item.get("callback_query")
-            if callback is not None and (
-                not isinstance(callback, dict) or not isinstance(callback.get("id"), str)
-                or (callback.get("data") is not None and not isinstance(callback["data"], str))
-            ):
-                raise ResponseError("getUpdates returned an invalid callback query.")
-            updates.append(Update.from_dict(self, item))
-        return updates
+        return [Update.from_dict(self, item) for item in _validated_update_batch(result)]
 
     async def set_webhook(self, url: str) -> bool:
         """Set the webhook URL; an empty string unsets it."""

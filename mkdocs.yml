@@ -42,6 +42,7 @@ nav:
       - دریافت و پاسخ به callback: callbacks.md
   - اجرا و استقرار:
       - Polling و Webhook: updates.md
+      - از آزمایش محلی تا اجرای واقعی: operator-checklist.md
   - ربات‌های نمونه:
       - فهرست نمونه‌ها: examples/index.md
       - تأیید و لغو سفارش: examples/order-confirmation.md
