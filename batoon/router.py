@@ -1,5 +1,5 @@
 import asyncio
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterable
 from typing import Any, Protocol, overload
 
 from .client import APIError, Bot, NetworkError, _validated_update_batch, _webhook_info
@@ -109,12 +109,20 @@ class Router:
         )
 
     def command(
-        self, name: str, *, aliases: tuple[str, ...] = (), filter: MessageFilter | None = None,
+        self, name: str, *, aliases: str | Iterable[str] = (), filter: MessageFilter | None = None,
     ) -> Callable[[MessageHandler], MessageHandler]:
         def register(handler: MessageHandler) -> MessageHandler:
+            if type(name) is not str or not name:
+                raise ValueError("Command name must be a nonempty string.")
             primary = name.casefold()
-            for command_name in (name, *aliases):
-                key = command_name.casefold()
+            alias_names = (aliases,) if isinstance(aliases, str) else aliases
+            keys = [primary]
+            for alias in alias_names:
+                if type(alias) is not str or not alias:
+                    raise ValueError("Each command alias must be a nonempty string.")
+                keys.append(alias.casefold())
+
+            for key in keys:
                 self._commands[key] = (handler, filter)
                 if key == primary:
                     self._command_alias_of.pop(key, None)

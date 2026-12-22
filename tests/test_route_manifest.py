@@ -118,6 +118,76 @@ class RouteManifestTests(unittest.IsolatedAsyncioTestCase):
         direct.assert_awaited_once()
         self.assertEqual(alternate.await_count, 2)
 
+    async def test_single_string_alias_is_one_key_and_matches_tuple_form_in_app(self):
+        for aliases in ("SuPpOrT", ("SuPpOrT",)):
+            app = bt.App(self.bot)
+            seen = []
+
+            @app.command("HeLP", aliases=aliases)
+            async def help_user(message):
+                seen.append(message.text)
+
+            expected = (bt.CommandRoute("help", None, False),
+                        bt.CommandRoute("support", "help", False))
+            self.assertEqual(app.describe_routes().commands, expected)
+            for i, text in enumerate(("/s", "/support", "/SUPPORT", "/HELP")):
+                await app.dispatch({"update_id": i, "message": {
+                    "message_id": i, "chat": {"id": 42}, "text": text,
+                }})
+            self.assertEqual(seen, ["/support", "/SUPPORT", "/HELP"])
+        self.bot.assert_not_called()
+
+    async def test_invalid_late_alias_preserves_routes_handlers_and_filters(self):
+        router = bt.Router()
+        previous, rejected = AsyncMock(), AsyncMock()
+        router.command("Guide", aliases=["Support"])(previous)
+        before = router.describe_routes()
+        for bad_aliases in (("SUPPORT", None), ["SUPPORT", ""],
+                            iter(("SUPPORT", False))):
+            register = router.command("GUIDE", aliases=bad_aliases, filter=bt.filters.text)
+            with self.assertRaisesRegex(ValueError, "alias.*nonempty string"):
+                register(rejected)
+            self.assertEqual(router.describe_routes(), before)
+        register = router.command("New", aliases=("SUPPORT", None))
+        with self.assertRaises(ValueError):
+            register(rejected)
+        self.assertEqual(router.describe_routes(), before)
+        for i, text in enumerate(("/guide", "/support", "/new")):
+            await router.dispatch(self.bot, {"update_id": i, "message": {
+                "message_id": i, "chat": {"id": 42}, "text": text,
+            }})
+        self.assertEqual([call.args[0].text for call in previous.await_args_list],
+                         ["/guide", "/support"])
+        rejected.assert_not_called()
+
+    def test_command_validation_and_iterable_timing_preserve_existing_behavior(self):
+        class NonPlainString(str):
+            def casefold(self):
+                raise AssertionError("must not casefold non-plain values")
+
+        router = bt.Router()
+        for bad in ("", None, False, NonPlainString("name")):
+            with self.assertRaisesRegex(ValueError, "Command name.*nonempty string"):
+                router.command(bad)(self.handler)
+        for bad in ("", [NonPlainString("alias")], NonPlainString("alias")):
+            with self.assertRaisesRegex(ValueError, "alias.*nonempty string"):
+                router.command("ok", aliases=bad)(self.handler)
+        self.assertEqual(router.describe_routes().commands, ())
+
+        mutable = ["SUPPORT"]
+        decorate = router.command("Guide", aliases=mutable)
+        mutable.extend(["guidE", "خبر!"])
+        self.assertEqual(router.describe_routes().commands, ())
+        self.assertIs(decorate(self.handler), self.handler)
+
+        replacement = AsyncMock()
+        router.command("Other", aliases=iter(("support", "NEWS")))(replacement)
+        self.assertEqual(router.describe_routes().commands, (
+            bt.CommandRoute("guide", None, False), bt.CommandRoute("support", "other", False),
+            bt.CommandRoute("خبر!", "guide", False), bt.CommandRoute("other", None, False),
+            bt.CommandRoute("news", "other", False),
+        ))
+
     def test_composed_order_and_alias_metadata_survive_snapshot(self):
         root, child = bt.Router(), bt.Router()
         root.command("a", aliases=("aa",))(self.handler)

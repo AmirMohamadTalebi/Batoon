@@ -1,4 +1,4 @@
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from typing import Any, Self, overload
 
 import httpx
@@ -73,7 +73,7 @@ class App:
         return self.router.describe_routes(include_callback_data=include_callback_data)
 
     def command(
-        self, name: str, *, aliases: tuple[str, ...] = (), filter: MessageFilter | None = None,
+        self, name: str, *, aliases: str | Iterable[str] = (), filter: MessageFilter | None = None,
     ) -> Callable[[MessageHandler], MessageHandler]:
         return self.router.command(name, aliases=aliases, filter=filter)
 

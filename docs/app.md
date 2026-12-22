@@ -23,7 +23,7 @@ app.run()
 ## فرمان، فیلتر و callback
 
 ```python
-@app.command("help", aliases=("h",))
+@app.command("help", aliases="support")
 async def help_message(message):
     await message.reply("فرمان /start را بفرستید.")
 
@@ -44,6 +44,8 @@ async def confirm(callback):
 async def other_callback(callback):
     await callback.answer("این گزینه شناخته نشد")
 ```
+
+`/help` و `/support` به همان تابع می‌رسند. برای یک نام، رشته بدهید؛ برای چند نام، tuple یا list. [مثال نام‌های جایگزین و خطای ثبت](routing.md#command-aliases).
 
 مثل Router، فرمان تطبیق‌یافته در اولویت است؛ سپس اولین فیلتر منطبق و در صورت نبود آن هندلر عمومی پیام بررسی می‌شود. برای callback نیز تطبیق دقیق داده بر هندلر عمومی اولویت دارد. [مسیریابی](routing.md)، [فیلترهای پیام](filters.md) و [callback](callbacks.md) جزئیات را توضیح می‌دهند.
 
