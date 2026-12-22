@@ -766,6 +766,14 @@ class Bot:
             raise ResponseError("sendMessage did not return a message object.")
         return result
 
+    async def send_text(self, chat_id: int | str, text: str, **params: Any) -> Message:
+        """Send text once and return the sent Message instead of the raw dictionary."""
+        result = await self.send_message(chat_id, text, **params)
+        sent = Message._from_optional_dict(self, result)
+        if sent is None:
+            raise ResponseError("sendMessage did not return a message.")
+        return sent
+
     async def ask_review(self, user_id: int, delay_seconds: int) -> bool:
         """Ask Bale to show its review form to a user after the requested delay."""
         if not isinstance(user_id, int) or isinstance(user_id, bool):

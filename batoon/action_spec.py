@@ -6,6 +6,15 @@ from typing import Any, Self
 
 _MAX_JSON_BYTES = 32 * 1024
 _MAX_TEXT = 4096
+_REPLY = "reply_text"
+_TARGET = "triggering_chat"
+
+
+def _action_palette() -> dict[str, Any]:
+    return {"operators": {_REPLY: {"text": {"type": "string", "required": True,
+                                            "nonblank": True, "min_codepoints": 1,
+                                            "max_codepoints": _MAX_TEXT}}},
+            "fixed_target": _TARGET, "max_json_bytes": _MAX_JSON_BYTES}
 
 
 def _fields(raw: object, first: str, second: str) -> dict[str, Any]:
@@ -35,7 +44,7 @@ class ActionSpec:
         if type(root["schema_version"]) is not int or root["schema_version"] != 1:
             raise ValueError("Unsupported action schema version.")
         action = _fields(root["action"], "op", "text")
-        if type(action["op"]) is not str or action["op"] != "reply_text":
+        if type(action["op"]) is not str or action["op"] != _REPLY:
             raise ValueError("Unsupported action operator.")
         text = action["text"]
         if type(text) is not str or not 1 <= len(text) <= _MAX_TEXT or not text.strip():
@@ -47,7 +56,7 @@ class ActionSpec:
     @classmethod
     def reply_text(cls, text: str) -> Self:
         """Describe a literal reply to the triggering chat, without sending anything."""
-        return cls({"schema_version": 1, "action": {"op": "reply_text", "text": text}})
+        return cls({"schema_version": 1, "action": {"op": _REPLY, "text": text}})
 
     @classmethod
     def from_dict(cls, document: dict[str, Any]) -> Self:
@@ -68,11 +77,11 @@ class ActionSpec:
         raise ValueError("Invalid or oversized action JSON.")
 
     def to_dict(self) -> dict[str, Any]:
-        return {"schema_version": 1, "action": {"op": "reply_text", "text": self._text}}
+        return {"schema_version": 1, "action": {"op": _REPLY, "text": self._text}}
 
     def to_json(self) -> str:
         return json.dumps(self.to_dict(), ensure_ascii=False, separators=(",", ":"))
 
     def preview(self) -> dict[str, str]:
         """Fresh display data only. No chat ID lookup and no action invocation."""
-        return {"operation": "reply_text", "target": "triggering_chat", "text": self._text}
+        return {"operation": _REPLY, "target": _TARGET, "text": self._text}

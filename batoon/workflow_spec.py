@@ -3,11 +3,12 @@ import json
 from dataclasses import dataclass, field
 from typing import Any, Self, cast
 
-from .action_spec import ActionSpec
-from .filter_spec import FilterSpec
+from .action_spec import ActionSpec, _action_palette
+from .filter_spec import FilterSpec, _CHAT_TYPES, _filter_palette
 from .models import Message
 
 
+_MAX_FIXTURE_TEXT = 4096
 _MAX_RULES = 16
 _MAX_JSON_BYTES = 512 * 1024
 
@@ -42,9 +43,9 @@ class _MessageFixture:
     def parse(cls, raw: object) -> Self:
         obj = _fields(raw, "text", "chat_type")
         chat_type, text = obj["chat_type"], obj["text"]
-        if type(chat_type) is not str or chat_type not in ("private", "group", "channel"):
+        if type(chat_type) is not str or chat_type not in _CHAT_TYPES:
             raise ValueError("Unsupported synthetic chat type.")
-        if text is not None and (type(text) is not str or len(text) > 4096
+        if text is not None and (type(text) is not str or len(text) > _MAX_FIXTURE_TEXT
                                  or any(0xD800 <= ord(c) <= 0xDFFF for c in text)):
             raise ValueError("Invalid synthetic message text.")
         return cls(text, _ChatFixture(chat_type))
@@ -71,6 +72,22 @@ class WorkflowSpec:
         object.__setattr__(self, "_rules", tuple(parsed))
         if len(self.to_json().encode("utf-8")) > _MAX_JSON_BYTES:
             raise ValueError("Workflow exceeds the 512 KiB size limit.")
+
+    @staticmethod
+    def capabilities() -> dict[str, Any]:
+        """Fresh JSON-safe metadata about v1 preview blocks; not a workflow or a validator."""
+        return {
+            "schema_version": 1,
+            "max_json_bytes": _MAX_JSON_BYTES,
+            "rules": {"min_items": 1, "max_items": _MAX_RULES, "match": "first"},
+            "filter": _filter_palette(),
+            "action": _action_palette(),
+            "fixture": {
+                "text": {"type": "string", "nullable": True, "required": True,
+                         "max_codepoints": _MAX_FIXTURE_TEXT},
+                "chat_type": {"type": "string", "required": True, "choices": list(_CHAT_TYPES)},
+            },
+        }
 
     @classmethod
     def from_dict(cls, document: dict[str, Any]) -> Self:

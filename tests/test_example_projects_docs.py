@@ -1,12 +1,11 @@
 """Run the complete example-project snippets using synthetic updates only."""
 
 import asyncio
-from contextlib import ExitStack, chdir, closing
+from contextlib import chdir, closing
 import json
 import os
 from pathlib import Path
 import re
-import socket
 import sqlite3
 from tempfile import TemporaryDirectory
 import unittest
@@ -17,6 +16,7 @@ import httpx
 
 import batoon as bt
 import batoon.client as batoon_client
+from test_offline_network import block_external_network
 
 
 DOCS = Path(__file__).resolve().parents[1] / "docs" / "examples"
@@ -56,15 +56,7 @@ class ExampleProjectsDocsTest(unittest.TestCase):
         }))
         work = self.enterContext(TemporaryDirectory(prefix="batoon-doc-projects-"))
         self.enterContext(chdir(work))
-        guards = self.enterContext(ExitStack())
-        for owner, method in (
-            (socket, "getaddrinfo"), (socket, "gethostbyname"),
-            (socket, "create_connection"), (socket.socket, "connect"),
-            (socket.socket, "connect_ex"), (socket.socket, "sendto"),
-        ):
-            guards.enter_context(patch.object(
-                owner, method, side_effect=AssertionError(f"Network is forbidden: {method}"),
-            ))
+        self.enterContext(block_external_network())
 
     def compile_doc(self, name):
         path = DOCS / name

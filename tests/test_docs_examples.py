@@ -1,16 +1,16 @@
-"""Execute the documented starters unchanged with synthetic updates and no sockets."""
+"""Execute the documented starters unchanged with synthetic updates and no external network."""
 
-from contextlib import ExitStack, redirect_stdout
+from contextlib import redirect_stdout
 import io
 import json
 import os
 from pathlib import Path
 import re
-import socket
 import unittest
 from unittest.mock import patch
 
 import httpx
+from test_offline_network import block_external_network
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -26,19 +26,7 @@ class EndOfScriptedUpdates(Exception):
 class DocumentationExamplesTest(unittest.TestCase):
     def setUp(self):
         self.enterContext(patch.dict(os.environ, {"BALE_BOT_TOKEN": TOKEN}))
-        guards = self.enterContext(ExitStack())
-        for owner, method in (
-            (socket, "getaddrinfo"),
-            (socket, "gethostbyname"),
-            (socket, "create_connection"),
-            (socket.socket, "connect"),
-            (socket.socket, "connect_ex"),
-            (socket.socket, "sendto"),
-        ):
-            guards.enter_context(patch.object(
-                owner, method,
-                side_effect=AssertionError(f"Network is forbidden in this test: {method}"),
-            ))
+        self.enterContext(block_external_network())
 
     def read_python_blocks(self, document):
         markdown = (ROOT / document).read_text(encoding="utf-8")

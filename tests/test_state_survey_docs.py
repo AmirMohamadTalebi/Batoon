@@ -4,10 +4,11 @@ from contextlib import ExitStack, redirect_stdout
 import io
 from pathlib import Path
 import re
-import socket
 import sys
 import unittest
 from unittest.mock import patch
+
+from test_offline_network import block_external_network
 
 
 class StateSurveyDocsTest(unittest.TestCase):
@@ -20,14 +21,7 @@ class StateSurveyDocsTest(unittest.TestCase):
         with ExitStack() as guards:
             guards.enter_context(redirect_stdout(output))
             guards.enter_context(patch.object(sys, "argv", ["survey_demo.py", *flags]))
-            for owner, name in (
-                (socket, "getaddrinfo"), (socket, "gethostbyname"),
-                (socket, "create_connection"), (socket.socket, "connect"),
-                (socket.socket, "connect_ex"), (socket.socket, "sendto"),
-            ):
-                guards.enter_context(patch.object(
-                    owner, name, side_effect=AssertionError(f"No network in the state demo: {name}"),
-                ))
+            guards.enter_context(block_external_network())
             exec(compile(source, str(path), "exec"), {"__name__": "__main__"})
         lines = output.getvalue().splitlines()
         self.assertEqual(lines[:-1], [

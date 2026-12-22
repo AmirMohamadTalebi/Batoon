@@ -48,6 +48,10 @@
 - `await bot.send_contact(chat_id, phone_number, first_name, *, last_name=None, reply_to_message_id=None, reply_markup=None)` مدل Message برمی‌گرداند.
 - `await bot.send_location(chat_id, latitude, longitude, *, horizontal_accuracy=None, reply_to_message_id=None, reply_markup=None)` مدل Message برمی‌گرداند. [نمونه‌ها و نکات حریم خصوصی](client.md).
 
+## ارسال مستقیم متن
+
+`await bot.send_text(chat_id, text, **params)` مدل `Message` را برای ویرایش یا سنجاق بعدی برمی‌گرداند. `await bot.send_message(chat_id, text, **params)` همان درخواست را با خروجی دیکشنری خام انجام می‌دهد. [نمونهٔ ارسال و ویرایش](client.md#send-text)
+
 ## ارسال رسانه‌های دیگر
 
 `await bot.send_audio(chat_id, audio, ...)`، `await bot.send_voice(chat_id, voice, ...)`، `await bot.send_animation(chat_id, animation, ...)` و `await bot.send_sticker(chat_id, sticker)` همگی مدل Message برمی‌گردانند؛ فایل محلی با Path، شناسه یا URL با رشته. گزینه‌های هر متد و محدودیت‌های بله در [راهنمای رسانه](media.md) توضیح داده شده‌اند.

@@ -23,6 +23,7 @@ HELPERS = {
     "from_env": "bt.Bot.from_env",
     "aclose": "bot.aclose",
     "call": "bot.call",
+    "send_text": "bot.send_text",
     "download_file": "bot.download_file",
 }
 

@@ -6,9 +6,10 @@ import io
 import os
 from pathlib import Path
 import re
-import socket
 import unittest
 from unittest.mock import patch
+
+from test_offline_network import block_external_network
 
 
 class HelpdeskTutorialTest(unittest.TestCase):
@@ -25,16 +26,7 @@ class HelpdeskTutorialTest(unittest.TestCase):
                 "BATOON_DEMO_TOKEN": "previous-demo-value",
                 "BALE_BOT_TOKEN": "unused-value",
             }))
-            for owner, method in (
-                (socket, "getaddrinfo"),
-                (socket, "create_connection"),
-                (socket.socket, "connect"),
-                (socket.socket, "connect_ex"),
-                (socket.socket, "sendto"),
-            ):
-                stack.enter_context(patch.object(
-                    owner, method, side_effect=AssertionError(f"Unexpected network path: {method}"),
-                ))
+            stack.enter_context(block_external_network())
             exec(compile(source, str(path), "exec"), namespace)
             requests = None if name == "__main__" else asyncio.run(namespace["run_demo"]())
             self.assertEqual(os.environ["BATOON_DEMO_TOKEN"], "previous-demo-value")

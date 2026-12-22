@@ -1,6 +1,6 @@
 # مرجع امضای متدهای Bot
 
-امضاها از کد **Batoon 0.18.0** آمده‌اند. از ۶۵ متدِ [دامنهٔ بررسی در مرجع رسمی بله](api-coverage.md)، **۶۱ متد روی `Bot`** هستند، سه ویرایش روی `Message` و پاسخ به callback روی `CallbackQuery`. پنج سازنده و کمک‌تابعِ پایان صفحه در آن شمارش نیامده‌اند. وجود رابط اختصاصی به‌معنی پشتیبانی از همهٔ گزینه‌های بله یا تأیید کارکرد در محیط واقعی نیست.
+امضاها از کد **Batoon 0.19.0** آمده‌اند. از ۶۵ متدِ [دامنهٔ بررسی در مرجع رسمی بله](api-coverage.md)، **۶۱ متد روی `Bot`** هستند، سه ویرایش روی `Message` و پاسخ به callback روی `CallbackQuery`. شش سازنده و کمک‌تابعِ پایان صفحه در آن شمارش نیامده‌اند. وجود رابط اختصاصی به‌معنی پشتیبانی از همهٔ گزینه‌های بله یا تأیید کارکرد در محیط واقعی نیست.
 
 `bot` یعنی یک شیء `bt.Bot` و `bt` نام کوتاه `batoon` است. همهٔ ردیف‌ها به‌جز ساخت `bt.Bot(...)` و `bt.Bot.from_env(...)` ناهمگام‌اند و در تابع `async` با `await` اجرا می‌شوند. `*` یعنی پارامترهای بعد از آن باید با نام فرستاده شوند؛ `**params` یعنی پارامترهای کلیدی اضافه، نه پشتیبانی تضمینی از هر گزینه. `Any` یعنی نوع خروجی آن متد تضمین نشده است؛ برای رابط‌های با خروجی خام، آن را بدون بررسی رشته یا دیکشنری فرض نکنید. `Self` یعنی نمونه‌ای از همان کلاس.
 
@@ -124,7 +124,7 @@
 
 ## سازنده و کمک‌تابع‌ها
 
-[ساخت کلاینت](client.md) · [فراخوانی خام](client.md#raw-api-call) · [دانلود فایل](media.md). `download_file` کمک‌تابع کتابخانه است، نه یک نام فراخواندنی جدا در API بله.
+[ساخت کلاینت](client.md) · [فراخوانی خام](client.md#raw-api-call) · [دانلود فایل](media.md). `download_file` و `send_text` کمک‌تابع‌های کتابخانه‌اند، نه نام‌های فراخواندنی جدا در API بله. `send_text` از همان `sendMessage` استفاده می‌کند.
 
 | نام در API بله | امضای پایتون | نوع خروجی |
 | --- | --- | --- |
@@ -132,4 +132,5 @@
 | — | <code>bt.Bot.from_env(variable: str = 'BALE_BOT_TOKEN', *, http_client: httpx.AsyncClient &#124; None = None)</code> | <code>Self</code> |
 | — | <code>bot.aclose()</code> | <code>None</code> |
 | — | <code>bot.call(method: str, **params: Any)</code> | <code>Any</code> |
+| — | <code>bot.send_text(chat_id: int &#124; str, text: str, **params: Any)</code> | <code>Message</code> |
 | — | <code>bot.download_file(file_id: str, destination: Path &#124; str, *, max_size: int &#124; None = None)</code> | <code>Path</code> |

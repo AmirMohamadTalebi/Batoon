@@ -10,6 +10,29 @@ _MAX_DEPTH = 8
 _MAX_CHILDREN = 8
 _MAX_NODES = 64
 _MAX_TEXT = 512
+_TEXT_OPS = ("text_exact", "text_contains")
+_GROUP_OPS = ("and", "or")
+_CHAT_TYPES = ("private", "group", "channel")
+
+
+def _filter_palette() -> dict[str, Any]:
+    """Field descriptors exclude the discriminator (the operator key itself)."""
+    operators = {
+        op: {
+            "value": {"type": "string", "required": True, "min_codepoints": 1,
+                      "max_codepoints": _MAX_TEXT},
+            "ignore_case": {"type": "boolean", "required": False, "default": False},
+        } for op in _TEXT_OPS
+    }
+    operators["chat_type"] = {
+        "value": {"type": "string", "required": True, "choices": list(_CHAT_TYPES)},
+    }
+    operators["not"] = {"child": {"type": "filter_node", "required": True}}
+    for op in _GROUP_OPS:
+        operators[op] = {"children": {"type": "array", "items": "filter_node", "required": True,
+                                      "min_items": 1, "max_items": _MAX_CHILDREN}}
+    return {"operators": operators, "max_depth": _MAX_DEPTH, "max_nodes": _MAX_NODES,
+            "max_json_bytes": _MAX_JSON_BYTES}
 
 
 def _object(value: object) -> dict[str, Any]:
@@ -36,7 +59,7 @@ def _canonical(document: object) -> dict[str, Any]:
         op = node.get("op")
         if type(op) is not str:
             raise ValueError("A filter operator must be a string.")
-        if op in ("text_exact", "text_contains"):
+        if op in _TEXT_OPS:
             if node.keys() not in ({"op", "value"}, {"op", "value", "ignore_case"}):
                 raise ValueError("Invalid fields on text filter.")
             text = node["value"]
@@ -50,14 +73,14 @@ def _canonical(document: object) -> dict[str, Any]:
             return {"op": op, "value": text, "ignore_case": option}
         if op == "chat_type":
             if (node.keys() != {"op", "value"} or type(node["value"]) is not str
-                    or node["value"] not in ("private", "group", "channel")):
+                    or node["value"] not in _CHAT_TYPES):
                 raise ValueError("chat_type requires one supported chat type.")
             return {"op": op, "value": node["value"]}
         if op == "not":
             if node.keys() != {"op", "child"}:
                 raise ValueError("not requires exactly one child.")
             return {"op": op, "child": visit(node["child"], depth + 1)}
-        if op in ("and", "or"):
+        if op in _GROUP_OPS:
             if node.keys() != {"op", "children"}:
                 raise ValueError("and/or require a children array.")
             children = node["children"]
@@ -88,7 +111,7 @@ def _compile(node: dict[str, Any]) -> filters.MessageFilter:
         return filters.chat_type(node["value"])
     if op == "not":
         return ~_compile(node["child"])
-    if op in ("and", "or"):
+    if op in _GROUP_OPS:
         children = iter(node["children"])
         condition = _compile(next(children))
         for child in children:

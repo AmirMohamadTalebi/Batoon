@@ -63,7 +63,8 @@
 | گرفتن عنوان و نوع گفتگو | `await bot.get_chat(chat_id)` |
 | گرفتن فهرست مدیران گفتگو | `await bot.get_chat_administrators(chat_id)` |
 | گرفتن تعداد اعضای گفتگو | `await bot.get_chat_members_count(chat_id)` |
-| ارسال به یک گفتگوی مشخص | `await bot.send_message(chat_id, "سلام")` |
+| ارسال به گفتگوی مشخص و گرفتن مدل قابل ویرایش | `await bot.send_text(chat_id, "سلام")` |
+| ارسال متن و گرفتن دیکشنری خام | `await bot.send_message(chat_id, "سلام")` |
 | صدا زدن متد مستقیم بله | `await bot.call("getChat", chat_id=chat_id)` |
 
 [مدل پیام و Update](routing.md) · [کلاینت و خطاها](client.md)
