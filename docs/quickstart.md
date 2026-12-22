@@ -61,7 +61,25 @@ python3 -m venv .venv
 ./.venv/bin/python "./my first bot/bot.py"
 ```
 
-اگر فایل‌ها را با `init` ساخته‌اید، نیاز نیست `bot.py` را در مرحلهٔ ۳ دوباره بنویسید. `python -m batoon` یا `python -m batoon --help` راهنما را نشان می‌دهد. `python -m batoon --version` نسخهٔ بستهٔ نصب‌شده را از اطلاعات نصب می‌خواند. اگر از روی سورس بدون نصب اجرا شود و اطلاعات بسته موجود نباشد، `unknown` نشان می‌دهد.
+اگر فایل‌ها را با `init` ساخته‌اید، در مرحلهٔ ۳ دوباره `bot.py` ننویسید. اگر در README ساخته‌شده اجرای نمونه را با `python` یا `python3` دیدید، از همان فرمانِ اجرای فایل با پایتونِ `.venv` که بالاتر آمده استفاده کنید.
+
+برای دیدن راهنما و نسخهٔ نصب‌شده هم از **همان پایتونِ داخل `.venv`** استفاده کنید:
+
+**ویندوز (PowerShell)**
+
+```powershell
+.\.venv\Scripts\python.exe -m batoon --help
+.\.venv\Scripts\python.exe -m batoon --version
+```
+
+**لینوکس و macOS (Bash)**
+
+```bash
+./.venv/bin/python -m batoon --help
+./.venv/bin/python -m batoon --version
+```
+
+`--version` نسخه را از اطلاعات نصب بسته می‌خواند. اگر از سورسِ نصب‌نشده اجرا کنید و اطلاعات نصب در دسترس نباشد، `unknown` نشان می‌دهد.
 
 ## ۲. وارد کردن توکن بدون نمایش روی صفحه
 
