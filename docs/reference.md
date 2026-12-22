@@ -194,6 +194,7 @@ if event.callback_query is not None:
 | `on_error` | تابع ناهمگام اختیاری با ورودی `(update_id: int, error: Exception)`. [مثال ثبت خطا](updates.md) |
 | `OffsetStore` | پروتکل دارای `async load() -> int \| None` و `async save(offset: int) -> None` |
 | `AdvancingOffsetStore` | کلاس پایهٔ اختیاری برای ذخیره‌سازهای سفارشی با `async advance(next_offset)` اتمی و غیرکاهشی، علاوه بر `load/save`. [راهنما](updates.md) |
+| `ProjectStores.sqlite(path, *, project_key)` | [سه ذخیره‌ساز محلی با فایل و کلید یکسان](app.md#project-stores)، بدون باز کردن فایل در زمان ساخت |
 | `SQLiteOffsetStore(path, *, project_key=None)` | پیاده‌سازی آمادهٔ `OffsetStore` برای فایل SQLite محلی. [مثال استفاده در polling](updates.md) |
 
 ## دکمه و کیبورد

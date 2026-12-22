@@ -54,9 +54,11 @@ jobs:
                   "test_message_entities", "test_passive_payments", "test_reply_keyboard",
                   "test_invoice_actions", "test_router_composition", "test_route_manifest", "test_pre_checkout_routing",
                   "test_bound_state", "test_sqlite_state", "test_conversation_state", "test_atomic_offset", "test_keyed_offsets",
-                  "test_webhook_receipts", "test_bot_api_docs", "test_cli",
+                  "test_webhook_receipts", "test_bot_api_docs", "test_cli", "test_filter_spec", "test_project_stores",
               },
               "batoon/__main__.py": {"test_cli"},
+              "batoon/filter_spec.py": {"test_filter_spec"},
+              "batoon/project_stores.py": {"test_project_stores"},
               "batoon/webhook_receipts.py": {"test_webhook_receipts"},
               "batoon/album.py": {"test_album"},
               "batoon/app.py": DOC_EXAMPLES | {"test_app", "test_setup", "test_edited_messages", "test_router_composition", "test_route_manifest", "test_pre_checkout_routing", "test_bound_state", "test_conversation_state", "test_polling_lifecycle"},
@@ -86,7 +88,7 @@ jobs:
               },
               "batoon/filters.py": {
                   "test_core.RouterTests", "test_app.AppRoutingTests", "test_edited_messages",
-                  "test_inbound_media", "test_incoming_data", "test_first_project_docs",
+                  "test_inbound_media", "test_incoming_data", "test_first_project_docs", "test_filter_spec",
               },
               "batoon/offset_store.py": {"test_core.OffsetStoreTests", "test_core.PollingTests", "test_offset_validation", "test_atomic_offset", "test_keyed_offsets"},
           }
@@ -102,6 +104,7 @@ jobs:
               "docs/examples/state-survey.md": {"test_state_survey_docs"},
               "docs/bot-api.md": {"test_bot_api_docs"},
               "docs/webhook-receipts.md": {"test_webhook_receipts"},
+              "docs/filter-spec.md": {"test_filter_spec"},
               "docs/media.md": MEDIA,
           }
           NEUTRAL = {"pyproject.toml", ".gitignore", "AGENTS.md"}

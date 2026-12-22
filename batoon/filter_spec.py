@@ -1,0 +1,137 @@
+"""Strict, local version-1 message filter descriptions. No Python object reconstruction."""
+import json
+from dataclasses import dataclass, field
+from typing import Any, Self
+
+from . import filters
+
+_MAX_JSON_BYTES = 256 * 1024
+_MAX_DEPTH = 8
+_MAX_CHILDREN = 8
+_MAX_NODES = 64
+_MAX_TEXT = 512
+
+
+def _object(value: object) -> dict[str, Any]:
+    # Do not call mapping adapters, iterators or user-defined comparisons.
+    if type(value) is not dict or len(value) > 3 or any(type(k) is not str for k in value):
+        raise ValueError("Expected a plain filter object with supported fields.")
+    return value
+
+
+def _canonical(document: object) -> dict[str, Any]:
+    doc = _object(document)
+    if doc.keys() != {"schema_version", "filter"}:
+        raise ValueError("A filter document requires exactly schema_version and filter.")
+    if type(doc["schema_version"]) is not int or doc["schema_version"] != 1:
+        raise ValueError("Unsupported filter schema version.")
+    count = 0
+
+    def visit(raw: object, depth: int) -> dict[str, Any]:
+        nonlocal count
+        count += 1
+        if depth > _MAX_DEPTH or count > _MAX_NODES:
+            raise ValueError("Filter tree exceeds the size or depth limit.")
+        node = _object(raw)
+        op = node.get("op")
+        if type(op) is not str:
+            raise ValueError("A filter operator must be a string.")
+        if op in ("text_exact", "text_contains"):
+            if node.keys() not in ({"op", "value"}, {"op", "value", "ignore_case"}):
+                raise ValueError("Invalid fields on text filter.")
+            text = node["value"]
+            if type(text) is not str or not 1 <= len(text) <= _MAX_TEXT:
+                raise ValueError("Filter text must contain 1 to 512 characters.")
+            if any(0xD800 <= ord(ch) <= 0xDFFF for ch in text):
+                raise ValueError("Filter text must contain valid Unicode.")
+            option = node.get("ignore_case", False)
+            if type(option) is not bool:
+                raise ValueError("ignore_case must be a boolean.")
+            return {"op": op, "value": text, "ignore_case": option}
+        if op == "chat_type":
+            if (node.keys() != {"op", "value"} or type(node["value"]) is not str
+                    or node["value"] not in ("private", "group", "channel")):
+                raise ValueError("chat_type requires one supported chat type.")
+            return {"op": op, "value": node["value"]}
+        if op == "not":
+            if node.keys() != {"op", "child"}:
+                raise ValueError("not requires exactly one child.")
+            return {"op": op, "child": visit(node["child"], depth + 1)}
+        if op in ("and", "or"):
+            if node.keys() != {"op", "children"}:
+                raise ValueError("and/or require a children array.")
+            children = node["children"]
+            if type(children) is not list or not 1 <= len(children) <= _MAX_CHILDREN:
+                raise ValueError("and/or require 1 to 8 children.")
+            return {"op": op, "children": [visit(child, depth + 1) for child in children]}
+        raise ValueError("Unsupported filter operator.")
+
+    return {"schema_version": 1, "filter": visit(doc["filter"], 1)}
+
+
+def _pairs(items: list[tuple[str, object]]) -> dict[str, object]:
+    obj = {}
+    for key, value in items:
+        if key in obj:
+            raise ValueError("Repeated field in filter document.")
+        obj[key] = value
+    return obj
+
+
+def _compile(node: dict[str, Any]) -> filters.MessageFilter:
+    op = node["op"]
+    if op == "text_exact":
+        return filters.text(node["value"], ignore_case=node["ignore_case"])
+    if op == "text_contains":
+        return filters.text(contains=node["value"], ignore_case=node["ignore_case"])
+    if op == "chat_type":
+        return filters.chat_type(node["value"])
+    if op == "not":
+        return ~_compile(node["child"])
+    if op in ("and", "or"):
+        children = iter(node["children"])
+        condition = _compile(next(children))
+        for child in children:
+            part = _compile(child)
+            condition = condition & part if op == "and" else condition | part
+        return condition
+    raise ValueError("Unsupported filter operator.")
+
+
+@dataclass(frozen=True, slots=True, init=False)
+class FilterSpec:
+    """An immutable, validated description. Exported JSON contains the configured literals."""
+    _json: str = field(repr=False)
+
+    def __init__(self, document: object):
+        valid = _canonical(document)
+        object.__setattr__(self, "_json", json.dumps(valid, ensure_ascii=False, separators=(",", ":")))
+
+    @classmethod
+    def from_dict(cls, document: dict[str, Any]) -> Self:
+        return cls(document)
+
+    @classmethod
+    def from_json(cls, text: str) -> Self:
+        if type(text) is not str or len(text) > _MAX_JSON_BYTES:
+            raise ValueError("Expected a UTF-8 filter document no larger than 256 KiB.")
+        try:
+            if len(text.encode("utf-8")) > _MAX_JSON_BYTES:
+                raise ValueError
+            document = json.loads(text, object_pairs_hook=_pairs)
+        except (ValueError, RecursionError):
+            pass
+        else:
+            return cls(document)
+        raise ValueError("Invalid or oversized filter JSON.")
+
+    def to_dict(self) -> dict[str, Any]:
+        """Return a fresh JSON-compatible description; never inspect live predicates."""
+        return json.loads(self._json)
+
+    def to_json(self) -> str:
+        return self._json
+
+    def compile(self) -> filters.MessageFilter:
+        """Construct ordinary filters. Evaluation occurs only when a message is matched."""
+        return _compile(self.to_dict()["filter"])

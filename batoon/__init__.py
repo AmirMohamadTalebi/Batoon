@@ -1,5 +1,6 @@
 from . import filters
 from .album import AlbumPhoto, AlbumVideo
+from .filter_spec import FilterSpec
 from .app import App
 from .client import (
     APIError, BatoonError, Bot, ChatAction, FileTooLargeError, FileUnavailableError,
@@ -19,6 +20,7 @@ from .models import (
 )
 from .invoices import LabeledPrice
 from .offset_store import AdvancingOffsetStore, SQLiteOffsetStore
+from .project_stores import ProjectStores
 from .route_manifest import CallbackLane, CommandRoute, MessageLane, RouteManifest
 from .router import OffsetStore, Router, run_polling, start_polling
 from .sqlite_state import SQLiteStateStore
@@ -27,8 +29,9 @@ from .state import BoundState, ConversationState, MemoryStateStore, StateStore
 from .webhook_receipts import SQLiteWebhookReceiptStore, WebhookClaim, WebhookReceiptHandle, WebhookReceiptStatus
 
 __all__ = [
+    "ProjectStores",
     "SQLiteWebhookReceiptStore", "WebhookClaim", "WebhookReceiptHandle", "WebhookReceiptStatus",
-    "CallbackLane", "CommandRoute", "MessageLane", "RouteManifest",
+    "FilterSpec", "CallbackLane", "CommandRoute", "MessageLane", "RouteManifest",
     "LabeledPrice",
     "AlbumPhoto", "AlbumVideo",
     "APIError", "App", "BatoonError", "Bot", "BotCommand", "ButtonStyle", "CallbackQuery", "Chat", "ChatAction",
