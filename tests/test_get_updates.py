@@ -105,3 +105,34 @@ class GetUpdatesTests(unittest.IsolatedAsyncioTestCase):
                 await bt.Bot("TEST", http_client=http).get_updates(timeout=1)
             self.assertEqual(ctx.exception.status_code, 409)
         self.assertEqual(requests, ["getUpdates"])
+
+    async def test_raw_getupdates_case_variants_share_read_margin_without_rewriting_or_retrying(self):
+        seen = []
+        def serve(req):
+            seen.append((req.url.path.rsplit("/", 1)[-1], json.loads(req.content), req.extensions["timeout"].copy()))
+            return httpx.Response(200, json={"ok": True, "result": []})
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(serve), timeout=13.0) as http:
+            bot = bt.Bot("TEST", http_client=http)
+            for name, delay, read in (("getUpdates",45,50), ("GETUPDATES",45,50),
+                                      ("getupdates",0,10), ("gEtUpDaTeS",5,10), ("getUpDaTes",6,11)):
+                params = {"timeout": delay, "limit": 2, "offset": 0}
+                await bot.call(name, **params)
+                self.assertEqual(seen[-1], (name, params, {"connect":10.0,"pool":10.0,"read":read,"write":10.0}))
+            for name, params in (("GETUPDATES", {}), ("getupdates", {"timeout":"45"}), ("getMe", {"timeout":45})):
+                await bot.call(name, **params)
+                self.assertEqual(seen[-1][:2], (name, params))
+                self.assertEqual(seen[-1][2]["read"], 13.0)
+        self.assertEqual(len(seen), 8)
+
+    async def test_raw_noncanonical_getupdates_error_is_propagated_once(self):
+        count = 0
+        def fail(req):
+            nonlocal count
+            count += 1
+            self.assertEqual(req.extensions["timeout"]["read"], 50)
+            raise httpx.ReadTimeout("synthetic timeout", request=req)
+        async with httpx.AsyncClient(transport=httpx.MockTransport(fail), timeout=10) as http:
+            with self.assertRaises(bt.NetworkError):
+                await bt.Bot("TEST",http_client=http).call("GETUPDATES",timeout=45)
+        self.assertEqual(count, 1)

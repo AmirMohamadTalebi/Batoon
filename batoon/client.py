@@ -12,7 +12,7 @@ from urllib.parse import quote, urlsplit
 import httpx
 
 from .keyboard import InlineKeyboard, ReplyKeyboardMarkup, ReplyKeyboardRemove
-from .models import BotCommand, ChatFullInfo, ChatMember, File, ForumTopic, Message, PreCheckoutQuery, Transaction, Update, WebhookInfo
+from .models import BotCommand, ChatFullInfo, ChatMember, File, ForumTopic, Message, PreCheckoutQuery, Transaction, Update, WebhookInfo, _has_mixed_update_types
 from .album import AlbumPhoto, AlbumVideo, _prepare_album
 from .invoices import LabeledPrice, _invoice_fields, _text
 
@@ -79,6 +79,8 @@ def _validated_update_batch(result: object) -> list[dict[str, Any]]:
     for item in result:
         if not isinstance(item, dict) or type(item.get("update_id")) is not int or item["update_id"] < 0:
             raise ResponseError("getUpdates returned an invalid update identifier.")
+        if _has_mixed_update_types(item):
+            raise ResponseError("getUpdates returned an update with multiple known event types.")
         for key in ("message", "edited_message"):
             body = item.get(key)
             if body is None:
@@ -97,9 +99,7 @@ def _validated_update_batch(result: object) -> list[dict[str, Any]]:
             raise ResponseError("getUpdates returned an invalid callback query.")
         if item.get("pre_checkout_query") is not None:
             query = PreCheckoutQuery._from_optional_dict(item["pre_checkout_query"])
-            if query is None or not query.id.strip() or any(
-                item.get(key) is not None for key in ("message", "edited_message", "callback_query")
-            ):
+            if query is None or not query.id.strip():
                 raise ResponseError("getUpdates returned an invalid pre-checkout query.")
     return result
 
@@ -177,7 +177,7 @@ class Bot:
         try:
             options: dict[str, Any] = {}
             poll_timeout = params.get("timeout")
-            if method == "getUpdates" and isinstance(poll_timeout, int):
+            if method.lower() == "getupdates" and isinstance(poll_timeout, int):
                 options["timeout"] = httpx.Timeout(10.0, read=max(10, poll_timeout + 5))
             if files is None:
                 options["json"] = params
@@ -764,7 +764,10 @@ class Bot:
     async def send_message(
         self, chat_id: int | str, text: str, **params: Any,
     ) -> dict[str, Any]:
-        return await self.call("sendMessage", chat_id=chat_id, text=text, **params)
+        result = await self.call("sendMessage", chat_id=chat_id, text=text, **params)
+        if not isinstance(result, dict):
+            raise ResponseError("sendMessage did not return a message object.")
+        return result
 
     async def ask_review(self, user_id: int, delay_seconds: int) -> bool:
         """Ask Bale to show its review form to a user after the requested delay."""
@@ -906,7 +909,7 @@ class Bot:
 
     async def send_sticker(self, chat_id: int | str, sticker: Path | str) -> Message:
         """Send a static or animated sticker from a local file, file ID, or URL."""
-        return await self._send_media("sendSticker", "sticker", chat_id, sticker, {}, validate_message=True)
+        return await self._send_media("sendSticker", "sticker", chat_id, sticker, {})
 
     async def upload_sticker_file(self, user_id: int, sticker: Path) -> Any:
         """Upload a local sticker for a pack; return Bale's raw result."""
@@ -991,12 +994,11 @@ class Bot:
         return await self._send_media(
             method, field, chat_id, media,
             {key: value for key, value in params.items() if value is not None},
-            validate_message=True,
         )
 
     async def _send_media(
         self, method: str, field: str, chat_id: int | str,
-        media: Path | str, params: dict[str, Any], *, validate_message: bool = False,
+        media: Path | str, params: dict[str, Any],
     ) -> Message:
         params["chat_id"] = chat_id
         if isinstance(media, Path):
@@ -1006,9 +1008,7 @@ class Bot:
             result = await self.call(method, **params, **{field: media})
         else:
             raise TypeError("Media must be a pathlib.Path or a string.")
-        if validate_message:
-            message = Message._from_optional_dict(self, result)
-            if message is None:
-                raise ResponseError(f"{method} did not return a message.")
-            return message
-        return Message.from_dict(self, result)
+        message = Message._from_optional_dict(self, result)
+        if message is None:
+            raise ResponseError(f"{method} did not return a message.")
+        return message

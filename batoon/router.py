@@ -4,7 +4,7 @@ from typing import Any, Protocol, overload
 
 from .client import APIError, Bot, NetworkError, _validated_update_batch
 from .filters import MessageFilter
-from .models import CallbackQuery, Message, PreCheckoutQuery, Update
+from .models import CallbackQuery, Message, PreCheckoutQuery, Update, _has_mixed_update_types
 from .offset_store import AdvancingOffsetStore, SQLiteOffsetStore, _check_next_offset
 from .route_manifest import CallbackLane, CommandRoute, MessageLane, RouteManifest
 
@@ -187,6 +187,8 @@ class Router:
     async def dispatch(
         self, bot: Bot, update: Update | dict[str, Any], *, username: str | None = None,
     ) -> None:
+        if _has_mixed_update_types(update):
+            raise ValueError("Update contains multiple known event types.")
         if isinstance(update, dict):
             update = Update.from_dict(bot, update)
         elif any(
@@ -200,9 +202,6 @@ class Router:
                 raise ValueError("Malformed pre-checkout event.")
             if query.bot is not bot:
                 raise ValueError("Pre-checkout event has no owner or belongs to a different Bot instance.")
-            if (any(item is not None for item in (update.message, update.callback_query, update.edited_message))
-                    or any(update.raw.get(key) is not None for key in ("message", "edited_message", "callback_query"))):
-                raise ValueError("Ambiguous pre-checkout event.")
             if self._pre_checkout is not None:
                 await self._pre_checkout(query)
             return

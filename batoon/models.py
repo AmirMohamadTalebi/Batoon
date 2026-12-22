@@ -702,7 +702,12 @@ class Message:
     async def reply(self, text: str, **params: Any) -> Self:
         self._set_reply_defaults(params)
         result = await self._bot.send_message(self.chat.id, text, **params)
-        return type(self).from_dict(self._bot, result)
+        sent = type(self)._from_optional_dict(self._bot, result)
+        if sent is None:
+            from .client import ResponseError
+
+            raise ResponseError("sendMessage did not return a message.")
+        return sent
 
     async def reply_photo(self, photo: Path | str, **params: Any) -> Message:
         self._set_reply_defaults(params)
@@ -798,7 +803,12 @@ class CallbackQuery:
             params["text"] = text
         if show_alert:
             params["show_alert"] = True
-        return await self._bot.call("answerCallbackQuery", **params)
+        result = await self._bot.call("answerCallbackQuery", **params)
+        if not isinstance(result, bool):
+            from .client import ResponseError
+
+            raise ResponseError("answerCallbackQuery did not return a boolean result.")
+        return result
 
 
 @dataclass(frozen=True, slots=True)
@@ -836,3 +846,17 @@ class Update:
         if edited_message is None:
             return cls(update_id, message, data, callback)
         return cls(update_id, message, data, callback, edited_message=edited_message)
+
+
+def _has_mixed_update_types(event: Update | dict[str, Any]) -> bool:
+    """Check only known, non-null event lanes. Preserve unknown fields for inspection."""
+    lanes = ("message", "edited_message", "callback_query", "pre_checkout_query")
+    raw = event.raw if isinstance(event, Update) else event
+    present = {lane for lane in lanes if raw.get(lane) is not None}
+    if isinstance(event, Update):
+        # A caller can build a typed Update independently of its raw dictionary.
+        for name, value in (("message", event.message), ("edited_message", event.edited_message),
+                            ("callback_query", event.callback_query)):
+            if value is not None:
+                present.add(name)
+    return len(present) > 1

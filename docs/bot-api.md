@@ -4,7 +4,7 @@
 
 `bot` یعنی یک شیء `bt.Bot` و `bt` نام کوتاه `batoon` است. همهٔ ردیف‌ها به‌جز ساخت `bt.Bot(...)` و `bt.Bot.from_env(...)` ناهمگام‌اند و در تابع `async` با `await` اجرا می‌شوند. `*` یعنی پارامترهای بعد از آن باید با نام فرستاده شوند؛ `**params` یعنی پارامترهای کلیدی اضافه، نه پشتیبانی تضمینی از هر گزینه. `Any` یعنی نوع خروجی آن متد تضمین نشده است؛ برای رابط‌های با خروجی خام، آن را بدون بررسی رشته یا دیکشنری فرض نکنید. `Self` یعنی نمونه‌ای از همان کلاس.
 
-در امضا، `_ReplyMarkup` نام داخلیِ نوع «`InlineKeyboard`، `ReplyKeyboardMarkup`، `ReplyKeyboardRemove` یا `dict[str, Any]`» است. `_MarkupDefault.KEEP` مقدار داخلیِ «کیبورد قبلی را حفظ کن» است؛ برای این رفتار، `reply_markup` را ندهید. برای حذف کیبورد اینلاین در ویرایش، `None` را صریح بدهید. این نام‌های داخلی را در کد خودتان import نکنید. `ChatAction` یکی از مقادیر `typing`، `upload_photo`، `record_video`، `upload_video`، `record_voice`، `upload_voice` یا `choose_sticker` است.
+در امضا، `_ReplyMarkup` نام داخلیِ نوع «`InlineKeyboard`، `ReplyKeyboardMarkup`، `ReplyKeyboardRemove` یا `dict[str, Any]`» است. `_MarkupDefault.KEEP` یعنی با ندادن `reply_markup`، ویرایش متن یا کپشن کیبورد ثبت‌شده در همان مدل پیام را دوباره می‌فرستد؛ اگر مدل کیبورد نداشته باشد فیلد را نمی‌فرستد. این مقدار آخرین وضعیت کیبورد را از سرور نمی‌خواند. برای حذف کیبورد اینلاین در ویرایش، `None` را صریح بدهید. این نام‌های داخلی را در کد خودتان import نکنید. `ChatAction` یکی از مقادیر `typing`، `upload_photo`، `record_video`، `upload_video`، `record_voice`، `upload_voice` یا `choose_sticker` است.
 
 ## دریافت رویداد و وب‌هوک
 
@@ -20,6 +20,8 @@
 ## پیام، ویرایش و تعامل
 
 [پیام و مسیریابی](routing.md) · [ویرایش و پاسخ callback](callbacks.md) · [درخواست اختیاری نظر](client.md#ask-review).
+
+در [ارسال متن بله](https://docs.bale.ai/#sendmessage)، `reply_to_message_id`، `message_thread_id` و `reply_markup` گزینه‌های مستندند و از `**params` به درخواست می‌رسند. `parse_mode` در جدول این متد ذکر نشده است. طبق [راهنمای پاسخ callback بله](https://docs.bale.ai/#answercallbackquery)، کلاینت‌های قدیمی ممکن است اعلان را نشان ندهند؛ پذیرفتن درخواست به‌معنی نمایش اعلان نیست.
 
 | نام در API بله | امضای پایتون | نوع خروجی |
 | --- | --- | --- |
