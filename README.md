@@ -41,3 +41,13 @@ python -m mkdocs serve
 ```
 
 سایت محلی روی [localhost:8000](http://127.0.0.1:8000/) باز می‌شود.
+
+## آزمایش کتابخانه
+
+بدون توکن واقعی اجرا کنید:
+
+```bash
+python -m unittest discover -s tests -v
+```
+
+[راهنمای آزمایش بدون شبکه](docs/testing.md)

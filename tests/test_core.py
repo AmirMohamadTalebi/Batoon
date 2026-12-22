@@ -1,0 +1,243 @@
+"""Offline regression tests for the public Batoon API (no real bot token)."""
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import AsyncMock, patch
+
+import httpx
+
+import batoon as bt
+
+
+def message_update(update_id, text, **extra):
+    return {
+        "update_id": update_id,
+        "message": {
+            "message_id": update_id + 100,
+            "chat": {"id": 42, "type": "private"},
+            "from": {"id": 7},
+            "text": text,
+            **extra,
+        },
+    }
+
+
+class StopPolling(Exception):
+    """Deliberately end the otherwise infinite polling loop."""
+
+
+class PollingTests(unittest.IsolatedAsyncioTestCase):
+    def bot(self, side_effect):
+        bot = AsyncMock(spec=bt.Bot)
+        bot.call.side_effect = side_effect
+        bot.get_me.return_value = {"username": "TestBot"}
+        return bot
+
+    async def test_sorts_deduplicates_and_saves_next_offset(self):
+        bot = self.bot([{"url": ""}, [
+            {"update_id": 12}, {"update_id": 9}, {"update_id": 11},
+            {"update_id": 11},
+        ], StopPolling()])
+        router = AsyncMock(spec=bt.Router)
+        store = AsyncMock(spec=bt.OffsetStore)
+        store.load.return_value = 10
+        with self.assertRaises(StopPolling):
+            await bt.start_polling(bot, router, offset_store=store, timeout=5)
+        self.assertEqual(
+            [call.args[1]["update_id"] for call in router.dispatch.await_args_list],
+            [11, 12],
+        )
+        self.assertEqual([call.args[0] for call in store.save.await_args_list], [12, 13])
+        self.assertEqual(bot.call.await_args_list[-1].kwargs, {"timeout": 5, "offset": 13})
+
+    async def test_handler_failure_does_not_acknowledge_update(self):
+        bot = self.bot([{"url": ""}, [{"update_id": 15}]])
+        router = AsyncMock(spec=bt.Router)
+        error = ValueError("bad handler")
+        router.dispatch.side_effect = error
+        store = AsyncMock(spec=bt.OffsetStore)
+        store.load.return_value = 15
+        report = AsyncMock()
+        with self.assertRaises(ValueError) as raised:
+            await bt.start_polling(bot, router, offset_store=store, on_error=report)
+        self.assertIs(raised.exception, error)
+        report.assert_awaited_once_with(15, error)
+        store.save.assert_not_awaited()
+
+    async def test_reporter_failure_preserves_original_exception(self):
+        bot = self.bot([{"url": ""}, [{"update_id": 16}]])
+        router = AsyncMock(spec=bt.Router)
+        error = ValueError("original")
+        reporter_error = RuntimeError("reporter")
+        router.dispatch.side_effect = error
+        report = AsyncMock(side_effect=reporter_error)
+        with self.assertRaises(ValueError) as raised:
+            await bt.start_polling(bot, router, on_error=report)
+        self.assertIs(raised.exception, error)
+        self.assertIs(raised.exception.__cause__, reporter_error)
+
+    async def test_active_webhook_prevents_polling(self):
+        bot = self.bot([{"url": "https://example.invalid/webhook"}])
+        with self.assertRaisesRegex(RuntimeError, "webhook"):
+            await bt.start_polling(bot, AsyncMock(spec=bt.Router))
+        bot.get_me.assert_not_awaited()
+
+    async def test_invalid_timeout_rejected_before_api_request(self):
+        bot = self.bot([])
+        with self.assertRaises(ValueError):
+            await bt.start_polling(bot, AsyncMock(spec=bt.Router), timeout=0)
+        bot.call.assert_not_awaited()
+
+    async def test_retry_backoff_is_bounded(self):
+        bot = self.bot([{"url": ""}, *[bt.NetworkError("offline") for _ in range(4)]])
+        with patch("batoon.router.asyncio.sleep", new_callable=AsyncMock) as sleep:
+            with self.assertRaises(bt.NetworkError):
+                await bt.start_polling(bot, AsyncMock(spec=bt.Router))
+        self.assertEqual([call.args[0] for call in sleep.await_args_list], [1, 2, 4])
+
+    async def test_api_429_is_not_retried(self):
+        bot = self.bot([{"url": ""}, bt.APIError(429, 429, "rate limited")])
+        with patch("batoon.router.asyncio.sleep", new_callable=AsyncMock) as sleep:
+            with self.assertRaises(bt.APIError):
+                await bt.start_polling(bot, AsyncMock(spec=bt.Router))
+        sleep.assert_not_awaited()
+
+
+class RouterTests(unittest.IsolatedAsyncioTestCase):
+    async def test_command_alias_args_and_case(self):
+        router = bt.Router()
+        handler = AsyncMock()
+        router.command("start", aliases=("hello",))(handler)
+        await router.dispatch(AsyncMock(spec=bt.Bot), message_update(1, "/HELLO@TestBot  sample"), username="testbot")
+        handler.assert_awaited_once()
+        self.assertEqual(handler.await_args.args[0].command_args, "sample")
+
+    async def test_command_targeted_at_another_bot_is_not_dispatched_as_command(self):
+        router = bt.Router()
+        command, fallback = AsyncMock(), AsyncMock()
+        router.command("start")(command)
+        router.on_message(fallback)
+        await router.dispatch(AsyncMock(spec=bt.Bot), message_update(1, "/start@other"), username="testbot")
+        command.assert_not_awaited()
+        fallback.assert_awaited_once()
+
+    async def test_message_filters_first_match_and_fallback(self):
+        router = bt.Router()
+        first, second, fallback = AsyncMock(), AsyncMock(), AsyncMock()
+        router.on_message(bt.filters.chat_type("private") & bt.filters.text(contains="hi", ignore_case=True))(first)
+        router.on_message(bt.filters.text)(second)
+        router.on_message(fallback)
+        bot = AsyncMock(spec=bt.Bot)
+        await router.dispatch(bot, message_update(1, "HI"))
+        await router.dispatch(bot, message_update(2, "other"))
+        await router.dispatch(bot, message_update(3, None))
+        for handler in (first, second, fallback):
+            handler.assert_awaited_once()
+
+    async def test_callback_specific_and_fallback(self):
+        router = bt.Router()
+        specific, fallback = AsyncMock(), AsyncMock()
+        router.callback("confirm")(specific)
+        router.on_callback(fallback)
+        bot = AsyncMock(spec=bt.Bot)
+        await router.dispatch(bot, {"update_id": 1, "callback_query": {"id": "synthetic-1", "data": "confirm"}})
+        await router.dispatch(bot, {"update_id": 2, "callback_query": {"id": "synthetic-2", "data": "other"}})
+        specific.assert_awaited_once()
+        fallback.assert_awaited_once()
+
+
+class APIClientTests(unittest.IsolatedAsyncioTestCase):
+    async def test_first_bot_routes_start_and_replies_in_same_thread(self):
+        requests = []
+
+        async def transport(request):
+            requests.append((request.url.path, json.loads(request.content)))
+            return httpx.Response(200, json={"ok": True, "result": {
+                "message_id": 201,
+                "chat": {"id": 42, "type": "private"},
+                "text": "سلام!",
+            }})
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(transport)) as http:
+            async with bt.Bot("TEST_TOKEN", http_client=http) as bot:
+                router = bt.Router()
+
+                @router.command("start")
+                async def start(message):
+                    await message.reply("سلام!")
+
+                await router.dispatch(bot, message_update(1, "/start", message_thread_id=3))
+            self.assertFalse(http.is_closed, "injected clients remain caller-owned")
+        self.assertEqual(requests, [("/botTEST_TOKEN/sendMessage", {
+            "chat_id": 42, "text": "سلام!", "reply_to_message_id": 101,
+            "message_thread_id": 3,
+        })])
+
+    async def test_network_errors_do_not_expose_token(self):
+        def transport(request):
+            raise httpx.ConnectError("simulated " + str(request.url), request=request)
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(transport)) as http:
+            with self.assertRaises(bt.NetworkError) as raised:
+                await bt.Bot("TEST_TOKEN", http_client=http).get_me()
+        self.assertNotIn("TEST_TOKEN", str(raised.exception))
+
+    async def test_api_error_redacts_token(self):
+        def transport(request):
+            return httpx.Response(400, json={"ok": False, "error_code": 400, "description": "bad TEST_TOKEN"})
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(transport)) as http:
+            with self.assertRaises(bt.APIError) as raised:
+                await bt.Bot("TEST_TOKEN", http_client=http).get_me()
+        self.assertEqual(raised.exception.status_code, 400)
+        self.assertNotIn("TEST_TOKEN", str(raised.exception))
+
+    async def test_invalid_json_is_response_error(self):
+        async with httpx.AsyncClient(transport=httpx.MockTransport(
+            lambda request: httpx.Response(200, text="not json")
+        )) as http:
+            with self.assertRaises(bt.ResponseError):
+                await bt.Bot("TEST_TOKEN", http_client=http).get_me()
+
+    async def test_get_updates_read_timeout_exceeds_poll_duration(self):
+        observed = []
+
+        def transport(request):
+            observed.append(request.extensions["timeout"]["read"])
+            return httpx.Response(200, json={"ok": True, "result": []})
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(transport)) as http:
+            await bt.Bot("TEST_TOKEN", http_client=http).call("getUpdates", timeout=40)
+        self.assertEqual(observed, [45])
+
+
+class OffsetStoreTests(unittest.IsolatedAsyncioTestCase):
+    async def test_offset_survives_reopening_real_sqlite_file(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "offset.sqlite3"
+            store = bt.SQLiteOffsetStore(path)
+            self.assertIsNone(await store.load())
+            await store.save(12)
+            restored = bt.SQLiteOffsetStore(path)
+            self.assertEqual(await restored.load(), 12)
+            await restored.save(21)
+            self.assertEqual(await bt.SQLiteOffsetStore(path).load(), 21)
+
+
+class KeyboardTests(unittest.TestCase):
+    def test_keyboard_fluent_syntax_and_payload(self):
+        keyboard = bt.InlineKeyboard().row(bt.InlineButton.callback("تأیید", "confirm", style="success"))
+        self.assertEqual(keyboard.to_dict(), {"inline_keyboard": [[{
+            "text": "تأیید", "callback_data": "confirm", "style": "success",
+        }]]})
+
+    def test_rejects_invalid_button_actions_and_http_miniapp(self):
+        with self.assertRaises(ValueError):
+            bt.InlineButton("bad", callback_data="a", url="https://example.invalid")
+        with self.assertRaises(ValueError):
+            bt.InlineButton.web_app("bad", "http://example.invalid")
+
+
+if __name__ == "__main__":
+    unittest.main()
