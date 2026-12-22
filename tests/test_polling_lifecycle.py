@@ -1,7 +1,9 @@
 """Polling entry points tested with a synthetic Bale HTTP transport only."""
 import asyncio
+import gc
 import json
 import unittest
+import warnings
 from unittest.mock import AsyncMock, patch
 
 import httpx
@@ -18,6 +20,76 @@ def method(request):
 
 
 class PollingLifecycleTests(unittest.IsolatedAsyncioTestCase):
+    async def test_sync_calls_in_running_loop_fail_without_leaking_or_touching_bot(self):
+        calls = []
+
+        def fake(request):
+            name = method(request)
+            calls.append(name)
+            if name == "getUpdates":
+                return httpx.Response(429, json={"ok": False})
+            return response({"url": ""} if name == "getWebhookInfo" else {})
+
+        http = httpx.AsyncClient(transport=httpx.MockTransport(fake))
+        try:
+            with patch("batoon.client.httpx.AsyncClient", return_value=http):
+                bot = bt.Bot("TEST")
+            app = bt.App(bot)
+            store, on_error = AsyncMock(spec=bt.OffsetStore), AsyncMock()
+            store.load.return_value = None
+            with patch.object(bot, "_polling_lease", wraps=bot._polling_lease) as lease, \
+                 patch.object(http, "aclose", wraps=http.aclose) as close:
+                with warnings.catch_warnings(record=True) as caught:
+                    warnings.simplefilter("always", RuntimeWarning)
+                    with self.assertRaisesRegex(RuntimeError, r"App\.run\(\).*await app\.start\(\)"):
+                        app.run(offset_store=store, on_error=on_error)
+                    with self.assertRaisesRegex(
+                        RuntimeError, r"run_polling\(\).*await start_polling\(\.\.\.\).*caller-managed Bot"
+                    ):
+                        bt.run_polling(bot, app.router, offset_store=store, on_error=on_error)
+                    gc.collect()
+                self.assertEqual([w for w in caught if issubclass(w.category, RuntimeWarning)], [])
+                self.assertEqual(calls, [])
+                self.assertFalse(http.is_closed)
+                lease.assert_not_called()
+                close.assert_not_awaited()
+                store.load.assert_not_awaited()
+                store.save.assert_not_awaited()
+                on_error.assert_not_awaited()
+
+                with self.assertRaises(bt.APIError):
+                    await app.start(offset_store=store, on_error=on_error)
+                self.assertEqual(calls, ["getWebhookInfo", "getMe", "getUpdates"])
+                lease.assert_called_once_with()
+                close.assert_awaited_once()
+                self.assertTrue(http.is_closed)
+        finally:
+            await http.aclose()
+
+    async def test_both_sync_entrypoints_can_run_in_thread_while_other_loop_is_active(self):
+        for primary in ("app", "standalone"):
+            with self.subTest(entrypoint=primary):
+                received = []
+
+                def fake(request):
+                    name = method(request)
+                    if name != "getUpdates":
+                        return response({"url": ""} if name == "getWebhookInfo" else {})
+                    received.append(json.loads(request.content))
+                    return httpx.Response(429, json={"ok": False})
+
+                async with httpx.AsyncClient(transport=httpx.MockTransport(fake)) as http:
+                    bot = bt.Bot("TEST", http_client=http)
+                    app = bt.App(bot)
+                    with self.assertRaises(bt.APIError) as caught:
+                        if primary == "app":
+                            await asyncio.to_thread(app.run, timeout=8)
+                        else:
+                            await asyncio.to_thread(bt.run_polling, bot, app.router, timeout=8)
+                    self.assertEqual(caught.exception.status_code, 429)
+                    self.assertEqual(received, [{"timeout": 8}])
+                    self.assertFalse(http.is_closed)
+
     async def test_invalid_timeouts_do_no_work_and_same_app_can_start_after_correction(self):
         class IntegerSubclass(int):
             def __le__(self, other):

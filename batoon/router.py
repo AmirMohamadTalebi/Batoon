@@ -365,8 +365,17 @@ async def _poll_loop(
                 await persist(offset)
 
 
+def _require_no_running_loop(entrypoint: str, alternative: str) -> None:
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return
+    raise RuntimeError(f"{entrypoint} cannot run inside an active event loop; use {alternative} instead.")
+
+
 def run_polling(
     bot: Bot, router: Router, *, offset_store: OffsetStore | None = None,
     timeout: int = 20, on_error: PollingErrorHandler | None = None,
 ) -> None:
+    _require_no_running_loop("run_polling()", "await start_polling(...) with a caller-managed Bot")
     asyncio.run(_managed_polling(bot, router, offset_store=offset_store, timeout=timeout, on_error=on_error))

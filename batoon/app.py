@@ -10,7 +10,7 @@ from .route_manifest import RouteManifest
 from .router import (
     CallbackGroupHandler, CallbackHandler, MessageHandler, OffsetStore, PollingErrorHandler,
     PreCheckoutHandler, Router,
-    _managed_polling, run_polling,
+    _managed_polling, _require_no_running_loop, run_polling,
 )
 from .state import BoundState, MemoryStateStore, StateStore
 
@@ -134,6 +134,7 @@ class App:
         on_error: PollingErrorHandler | None = None,
     ) -> None:
         """Run standalone polling and close any HTTP client owned by the bot."""
+        _require_no_running_loop("App.run()", "await app.start()")
         run_polling(self.bot, self.router, offset_store=offset_store, timeout=timeout, on_error=on_error)
 
     async def start(
