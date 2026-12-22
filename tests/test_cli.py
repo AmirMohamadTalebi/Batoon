@@ -9,7 +9,9 @@ import shutil
 import socket
 import subprocess
 import sys
+import sysconfig
 import tempfile
+import types
 import unittest
 import venv
 from unittest.mock import patch
@@ -58,6 +60,7 @@ class CLITests(unittest.TestCase):
         result = self.cli("init", "--help")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("DIRECTORY", result.stdout)
+        self.assertIn("--with-test", result.stdout)
         result = self.cli("--version")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue(result.stdout.startswith("Batoon "))
@@ -166,6 +169,50 @@ class CLITests(unittest.TestCase):
         prefix = os.fsdecode(bytes.fromhex(run.stdout.strip()))
         self.assertEqual(Path(prefix).resolve(), environment.resolve())
 
+    def test_with_test_readme_powershell_runs_real_offline_test_without_activation(self):
+        if os.name != "nt":
+            self.skipTest("This fixture exercises the native Windows virtual environment layout.")
+        powershell = shutil.which("pwsh") or shutil.which("powershell")
+        if powershell is None:
+            self.skipTest("PowerShell is not installed.")
+
+        checkout = self.root / "checkout with spaces"
+        checkout.mkdir()
+        venv.EnvBuilder(with_pip=False).create(checkout / ".venv")
+        project = checkout / "my first tested bot"
+        result = self.cli("init", str(project), "--with-test")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        readme = (project / "README.md").read_text(encoding="utf-8")
+        powershell_block = readme.split("```powershell\n", 1)[1].split("```", 1)[0]
+        run_line = powershell_block.strip()
+        self.assertEqual(run_line, r"& '..\.venv\Scripts\python.exe' -m unittest -v test_bot")
+
+        # Reuse local packages already available to this test runner in a fresh
+        # unactivated venv. This is not a dependency installation or network test.
+        package_paths = dict.fromkeys((
+            str(Path(bt.__file__).resolve().parents[1]),
+            str(Path(httpx.__file__).resolve().parents[1]),
+            sysconfig.get_path("purelib"),
+            sysconfig.get_path("platlib"),
+        ))
+        empty_path = self.root / "no default python"
+        empty_path.mkdir()
+        env = {**os.environ, "PATH": str(empty_path), "PYTHONUTF8": "1",
+               "PYTHONPATH": os.pathsep.join(package_paths), "PYTHONDONTWRITEBYTECODE": "1"}
+        for name in ("BALE_BOT_TOKEN", "VIRTUAL_ENV", "PYTHONHOME"):
+            env.pop(name, None)
+        tested = subprocess.run(
+            [powershell, "-NoLogo", "-NoProfile", "-NonInteractive", "-Command",
+             run_line + "; exit $LASTEXITCODE"],
+            cwd=project, env=env, capture_output=True, text=True, encoding="utf-8",
+            errors="replace", timeout=30, check=False,
+        )
+        report = tested.stdout + tested.stderr
+        self.assertEqual(tested.returncode, 0, report)
+        self.assertIn("test_start_replies_but_unknown_text_does_not", report)
+        self.assertIn("Ran 1 test", report)
+        self.assertIn("OK", report)
+
     def test_quickstart_windows_command_has_a_portable_literal_script_path(self):
         guide = (ROOT / "docs" / "quickstart.md").read_text(encoding="utf-8")
         self.assertNotRegex(guide, r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
@@ -244,9 +291,91 @@ class CLITests(unittest.TestCase):
             self.assertEqual(self.call_local("init", str(project))[0], 0)
             runpy.run_path(str(project / "bot.py"), run_name="not_main")
 
+    def test_with_test_starter_runs_offline_and_detects_a_changed_handler(self):
+        checkout = self.root / "checkout with spaces"
+        checkout.mkdir()
+        relative = Path(checkout.name) / "my first tested bot"
+        project = self.root / relative
+        result = self.cli("init", str(relative), "--with-test")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("test_bot.py", result.stdout)
+        self.assertEqual(sorted(path.name for path in project.iterdir()),
+                         [".gitignore", "README.md", "bot.py", "test_bot.py"])
+
+        guide = (project / "README.md").read_text(encoding="utf-8")
+        lines = guide.splitlines()
+        powershell = r"& '..\.venv\Scripts\python.exe' -m unittest -v test_bot"
+        bash = "'../.venv/bin/python' -m unittest -v test_bot"
+        for line in (powershell, bash):
+            self.assertLess(lines.index(line), guide[:guide.index("Read-Host")].count("\n"))
+        self.assertNotRegex(guide, r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+        self.assertNotIn("synthetic-env-must-not-be-exposed", guide + result.stdout + result.stderr)
+
+        config = {**os.environ, "PYTHONPATH": str(ROOT), "PYTHONUTF8": "1",
+                  "PYTHONDONTWRITEBYTECODE": "1"}
+        for name in ("BALE_BOT_TOKEN", "VIRTUAL_ENV", "PYTHONHOME"):
+            config.pop(name, None)
+
+        def run_test():
+            return subprocess.run(
+                [sys.executable, "-m", "unittest", "-v", "test_bot"],
+                cwd=project, env=config, check=False,
+                capture_output=True, text=True, encoding="utf-8", timeout=15,
+            )
+
+        passed = run_test()
+        self.assertEqual(passed.returncode, 0, passed.stderr)
+        self.assertIn("Ran 1 test", passed.stderr)
+        self.assertIn("OK", passed.stderr)
+
+        starter = project / "bot.py"
+        contents = starter.read_text(encoding="utf-8")
+        original_reply = 'await message.reply("سلام!")'
+        self.assertEqual(contents.count(original_reply), 1)
+        starter.write_text(contents.replace(original_reply, 'await message.reply("پاسخ جدید")'),
+                           encoding="utf-8")
+        failed = run_test()
+        self.assertEqual(failed.returncode, 1, failed.stderr)
+        self.assertIn("FAILED (failures=1)", failed.stderr)
+        self.assertIn("پاسخ جدید", failed.stderr)
+
+    def test_with_test_init_and_import_are_inert_and_do_not_overwrite(self):
+        project = self.root / "new project"
+        unrelated = self.root / "keep.txt"
+        unrelated.write_bytes(b"unchanged")
+        with (
+            patch.object(bt.App, "from_env", side_effect=AssertionError("no credential reads")),
+            patch.object(bt.App, "__init__", side_effect=AssertionError("no app at scaffold time")),
+            patch.object(httpx.AsyncClient, "__init__", side_effect=AssertionError("no client")),
+            patch.object(socket, "getaddrinfo", side_effect=AssertionError("no network")),
+            patch.object(os, "getenv", side_effect=AssertionError("no env reads")),
+        ):
+            self.assertEqual(self.call_local("init", "--with-test", str(project))[0], 0)
+            # Load both generated files without running them as scripts or test modules.
+            starter = runpy.run_path(str(project / "bot.py"), run_name="starter_probe")
+            bot_module = types.ModuleType("bot")
+            bot_module.register_handlers = starter["register_handlers"]
+            with patch.dict(sys.modules, {"bot": bot_module}):
+                test_script = runpy.run_path(str(project / "test_bot.py"), run_name="test_probe")
+            self.assertTrue(issubclass(test_script["StarterTests"], unittest.IsolatedAsyncioTestCase))
+            (project / "test_bot.py").write_bytes(b"keep existing tests")
+            before = {path.name: path.read_bytes() for path in project.iterdir()}
+            code, stdout, stderr = self.call_local("init", "--with-test", str(project))
+            self.assertEqual(code, 1)
+            self.assertEqual(stdout, "")
+            self.assertIn("No files were changed.", stderr)
+            self.assertEqual({path.name: path.read_bytes() for path in project.iterdir()}, before)
+        self.assertEqual(unrelated.read_bytes(), b"unchanged")
+
     def test_generated_script_runs_public_polling_offline_and_replies_to_start(self):
-        project = self.root / "new"
-        self.assertEqual(self.call_local("init", str(project))[0], 0)
+        for with_test in (False, True):
+            with self.subTest(with_test=with_test):
+                self.assert_generated_starter_polls(with_test=with_test)
+
+    def assert_generated_starter_polls(self, *, with_test):
+        project = self.root / ("with test" if with_test else "default")
+        options = ("--with-test",) if with_test else ()
+        self.assertEqual(self.call_local("init", str(project), *options)[0], 0)
         methods, replies = [], []
         chat = {"id": 42, "type": "private"}
 

@@ -6,6 +6,12 @@ from pathlib import Path
 import sys
 
 
+_START_HANDLER = """\
+    @app.command("start")
+    async def start(message: bt.Message) -> None:
+        await message.reply("سلام!")
+"""
+
 _BOT_PY = """\
 import batoon as bt
 
@@ -13,15 +19,70 @@ import batoon as bt
 def main() -> None:
     app = bt.App.from_env()
 
-    @app.command("start")
-    async def start(message: bt.Message) -> None:
-        await message.reply("سلام!")
+""" + _START_HANDLER + """\
 
     app.run()
 
 
 if __name__ == "__main__":
     main()
+"""
+
+_BOT_WITH_TEST_PY = """\
+import batoon as bt
+
+
+def register_handlers(app: bt.App) -> None:
+""" + _START_HANDLER + """\
+
+
+def main() -> None:
+    app = bt.App.from_env()
+    register_handlers(app)
+    app.run()
+
+
+if __name__ == "__main__":
+    main()
+"""
+
+_TEST_BOT_PY = """\
+import json
+import unittest
+
+import httpx
+
+import batoon as bt
+from bot import register_handlers
+
+
+class StarterTests(unittest.IsolatedAsyncioTestCase):
+    async def test_start_replies_but_unknown_text_does_not(self):
+        requests = []
+
+        def respond(request: httpx.Request) -> httpx.Response:
+            method = request.url.path.rsplit("/", 1)[-1]
+            self.assertEqual(method, "sendMessage")
+            params = json.loads(request.content)
+            requests.append(params)
+            return httpx.Response(200, json={"ok": True, "result": {
+                "message_id": 12, "chat": {"id": 42, "type": "private"},
+                "text": params["text"],
+            }})
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(respond), trust_env=False) as http:
+            app = bt.App(bt.Bot("synthetic-starter-test-token", http_client=http))
+            register_handlers(app)
+            await app.dispatch({"update_id": 1, "message": {
+                "message_id": 11, "chat": {"id": 42, "type": "private"}, "text": "/start",
+            }})
+            expected = [{"chat_id": 42, "reply_to_message_id": 11, "text": "سلام!"}]
+            self.assertEqual(requests, expected)
+
+            await app.dispatch({"update_id": 2, "message": {
+                "message_id": 22, "chat": {"id": 43, "type": "private"}, "text": "ناشناخته",
+            }})
+            self.assertEqual(requests, expected)
 """
 
 _GITIGNORE = """\
@@ -81,7 +142,31 @@ export BALE_BOT_TOKEN
 """
 
 
-def _init_project(directory: Path) -> int:
+_OFFLINE_TEST_GUIDE = """\
+- `test_bot.py`: بدون توکن یا اتصال، با یک درخواست ساختگی بررسی می‌کند که `/start` پاسخ درست می‌دهد و متن ناشناخته پاسخی نمی‌گیرد.
+
+## ابتدا آزمایش آفلاین
+
+ترمینال را در همین پوشه باز کنید. اگر پروژه زیرپوشهٔ مستقیمِ پوشهٔ دارای `.venv` است، بدون فعال‌کردن محیط مجازی یکی از این فرمان‌ها را اجرا کنید:
+
+**ویندوز، PowerShell**
+
+```powershell
+& '..\\.venv\\Scripts\\python.exe' -m unittest -v test_bot
+```
+
+**لینوکس و macOS، Bash**
+
+```bash
+'../.venv/bin/python' -m unittest -v test_bot
+```
+
+اگر محیط مجازی جای دیگری است، مسیر داخل گیومهٔ اول را با مسیر دقیق **همان پایتونی** جایگزین کنید که `-m batoon init` را با آن اجرا کردید. برای این آزمایش توکن وارد نکنید. دیدن `OK` یعنی آزمون گذشت. اگر متن پاسخ `/start` را در `bot.py` عوض کردید، مقدار موردانتظار را هم در `test_bot.py` به‌روز کنید.
+
+"""
+
+
+def _init_project(directory: Path, *, with_test: bool = False) -> int:
     try:
         directory.mkdir()
     except FileExistsError:
@@ -94,19 +179,30 @@ def _init_project(directory: Path) -> int:
         print("Could not create the project directory. Check the path and permissions.", file=sys.stderr)
         return 1
 
+    readme = _README
+    if with_test:
+        live_heading = "## اجرای آزمایشی"
+        readme = readme.replace("\n" + live_heading, _OFFLINE_TEST_GUIDE + live_heading, 1)
+    files = (
+        ("bot.py", _BOT_WITH_TEST_PY if with_test else _BOT_PY),
+        (".gitignore", _GITIGNORE),
+        ("README.md", readme),
+    )
+    if with_test:
+        files += (("test_bot.py", _TEST_BOT_PY),)
+
     try:
-        for name, contents in (
-            ("bot.py", _BOT_PY),
-            (".gitignore", _GITIGNORE),
-            ("README.md", _README),
-        ):
+        for name, contents in files:
             with (directory / name).open("x", encoding="utf-8", newline="\n") as file:
                 file.write(contents)
     except OSError:
         print("Could not write all starter files. Inspect the new directory; no files were removed.", file=sys.stderr)
         return 1
 
-    print("Created bot.py, .gitignore and README.md. Follow README.md to run your bot.")
+    if with_test:
+        print("Created bot.py, .gitignore, README.md and test_bot.py. Follow README.md to test your bot offline.")
+    else:
+        print("Created bot.py, .gitignore and README.md. Follow README.md to run your bot.")
     return 0
 
 
@@ -116,6 +212,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     commands = parser.add_subparsers(dest="command")
     init = commands.add_parser("init", help="create starter files in a fresh directory")
     init.add_argument("directory", metavar="DIRECTORY", help="new project directory; its parent must exist")
+    init.add_argument("--with-test", action="store_true", help="also create an offline starter test")
     args = parser.parse_args(argv)
 
     if args.version:
@@ -131,7 +228,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command == "init":
         if not args.directory.strip():
             parser.error("DIRECTORY must not be blank")
-        return _init_project(Path(args.directory))
+        return _init_project(Path(args.directory), with_test=args.with_test)
     parser.print_help()
     return 0
 
