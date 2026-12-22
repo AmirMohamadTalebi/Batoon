@@ -16,22 +16,22 @@ $env:BALE_BOT_TOKEN = "توکن بازو"
 ```python
 import batoon as bt
 
-router = bt.Router()
+app = bt.App.from_env()
 
 
-@router.command("start")
+@app.command("start")
 async def start(message):
     await message.reply("سلام!")
 
 
-bt.run_polling(bt.Bot.from_env(), router)
+app.run()
 ```
 
 با `python bot.py` اجرا کنید و در بله `/start` بفرستید.
 
 ## مستندات
 
-از [فهرست راهنما](docs/index.md) شروع کنید. برای باز کردن سایت فارسی با منو و جست‌وجو، از ریشهٔ پروژه اجرا کنید.
+از [مفاهیم پایه (env، Bot، Router و App)](docs/concepts.md) یا [فهرست راهنما](docs/index.md) شروع کنید. برای باز کردن سایت فارسی با منو و جست‌وجو، از ریشهٔ پروژه اجرا کنید.
 
 ```powershell
 python -m pip install -r requirements-docs.txt

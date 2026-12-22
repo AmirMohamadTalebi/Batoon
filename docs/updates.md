@@ -2,6 +2,8 @@
 
 ## اجرای مستقل و اجرای async
 
+اگر با App شروع کرده‌اید، از `app.run()` برای اجرای مستقل یا `await app.start()` در حلقهٔ رویداد موجود استفاده کنید؛ گزینه‌های polling یکسان‌اند. [راهنمای App](app.md).
+
 ```python
 bt.run_polling(bot, router)
 ```

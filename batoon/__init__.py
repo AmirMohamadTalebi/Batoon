@@ -1,4 +1,5 @@
 from . import filters
+from .app import App
 from .client import (
     APIError, BatoonError, Bot, ChatAction, FileTooLargeError, FileUnavailableError,
     NetworkError, ResponseError,
@@ -12,7 +13,7 @@ from .offset_store import SQLiteOffsetStore
 from .router import OffsetStore, Router, run_polling, start_polling
 
 __all__ = [
-    "APIError", "BatoonError", "Bot", "BotCommand", "ButtonStyle", "CallbackQuery", "Chat", "ChatAction",
+    "APIError", "App", "BatoonError", "Bot", "BotCommand", "ButtonStyle", "CallbackQuery", "Chat", "ChatAction",
     "ChatFullInfo", "ChatMember", "ChatPhoto", "Document", "InlineButton",
     "File", "FileTooLargeError", "FileUnavailableError", "ForumTopic", "ForumTopicCreated", "InlineKeyboard",
     "InlineRow", "Message", "NetworkError", "OffsetStore",

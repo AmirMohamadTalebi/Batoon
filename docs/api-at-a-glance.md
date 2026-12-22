@@ -6,6 +6,8 @@
 
 | کار | سینتکس |
 | --- | --- |
+| ساخت و اجرای سادهٔ بازو | `app = bt.App.from_env()` و `app.run()` |
+| ثبت فرمان از طریق App | `@app.command("start")` |
 | ساخت کلاینت با توکن | `bot = bt.Bot(token)` |
 | خواندن امن توکن از محیط | `bot = bt.Bot.from_env()` یا `bt.Bot.from_env("SUPPORT_BOT_TOKEN")` |
 | تنظیم و خواندن نام نمایشی بازو | `await bot.set_my_name("آمار گروه")` و `await bot.get_my_name()` |
