@@ -7,7 +7,10 @@ from collections.abc import Iterator
 from contextlib import closing, contextmanager
 from pathlib import Path
 
-from .state import ConversationState, _encode_state, _state_key, _StateData, _validate_json
+from .state import (
+    ConversationState, TransitionStateStore, _encode_state, _state_key, _StateData,
+    _transition_data, _validate_json,
+)
 
 
 _TABLE_NAME = "batoon_conversation_state_v1"
@@ -27,7 +30,7 @@ def _decode_object(items: list[tuple[str, object]]) -> dict[str, object]:
     return result
 
 
-class SQLiteStateStore:
+class SQLiteStateStore(TransitionStateStore):
     """Persist one project's conversation state in an explicit local SQLite file."""
 
     def __init__(self, path: str | Path, *, project_key: str) -> None:
@@ -54,6 +57,14 @@ class SQLiteStateStore:
 
     async def clear(self, chat_id: int, user_id: int) -> bool:
         return await asyncio.to_thread(self._clear, self._key(chat_id, user_id))
+
+    async def transition(
+        self, chat_id: int, user_id: int, expected: str | None, new_state: str, *,
+        data: _StateData | None = None,
+    ) -> bool:
+        key = self._key(chat_id, user_id)
+        name, encoded = _transition_data(expected, new_state, data)
+        return await asyncio.to_thread(self._transition, key, expected, name, encoded)
 
     def _key(self, chat_id: int, user_id: int) -> _RecordKey:
         chat, user = _state_key(chat_id, user_id)
@@ -83,10 +94,14 @@ class SQLiteStateStore:
 
     def _get(self, key: _RecordKey) -> ConversationState | None:
         with self._connect() as db:
-            row = db.execute("""
-                SELECT state, data FROM batoon_conversation_state_v1
-                WHERE project_key = ? AND chat_id = ? AND user_id = ?
-            """, key).fetchone()
+            return self._read(db, key)
+
+    @staticmethod
+    def _read(db: sqlite3.Connection, key: _RecordKey) -> ConversationState | None:
+        row = db.execute("""
+            SELECT state, data FROM batoon_conversation_state_v1
+            WHERE project_key = ? AND chat_id = ? AND user_id = ?
+        """, key).fetchone()
         if row is None:
             return None
         state, encoded = row
@@ -103,12 +118,25 @@ class SQLiteStateStore:
 
     def _set(self, key: _RecordKey, state: str, encoded: str) -> None:
         with self._connect() as db:
-            db.execute("""
-                INSERT INTO batoon_conversation_state_v1 (project_key, chat_id, user_id, state, data)
-                VALUES (?, ?, ?, ?, ?)
-                ON CONFLICT (project_key, chat_id, user_id)
-                DO UPDATE SET state = excluded.state, data = excluded.data
-            """, (*key, state, encoded))
+            self._write(db, key, state, encoded)
+
+    @staticmethod
+    def _write(db: sqlite3.Connection, key: _RecordKey, state: str, encoded: str) -> None:
+        db.execute("""
+            INSERT INTO batoon_conversation_state_v1 (project_key, chat_id, user_id, state, data)
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT (project_key, chat_id, user_id)
+            DO UPDATE SET state = excluded.state, data = excluded.data
+        """, (*key, state, encoded))
+
+    def _transition(self, key: _RecordKey, expected: str | None, state: str, encoded: str) -> bool:
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            current = self._read(db, key)
+            if (current.state if current is not None else None) != expected:
+                return False
+            self._write(db, key, state, encoded)
+            return True
 
     def _clear(self, key: _RecordKey) -> bool:
         with self._connect() as db:

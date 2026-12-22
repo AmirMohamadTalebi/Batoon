@@ -78,6 +78,9 @@ def chat_type(value: str) -> MessageFilter:
 contact = MessageFilter(lambda message: message.contact is not None)
 location = MessageFilter(lambda message: message.location is not None)
 web_app_data = MessageFilter(lambda message: message.web_app_data is not None)
+new_chat_members = MessageFilter(lambda message: bool(message.new_chat_members))
+left_chat_member = MessageFilter(lambda message: message.left_chat_member is not None)
+forum_topic_created = MessageFilter(lambda message: message.forum_topic_created is not None)
 has_sender = MessageFilter(lambda message: message.sender is not None)
 
 

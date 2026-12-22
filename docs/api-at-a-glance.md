@@ -16,7 +16,7 @@
 | اجازهٔ عضویت در گروه و فعال‌کردن تاپیک خصوصی | `await bot.set_my_settings(can_join_groups=True, has_topics_enabled=True)` |
 | ساخت تاپیک در گفتگوی خصوصی | `await bot.create_forum_topic(chat_id, "پشتیبانی")` |
 | خواندن شناسهٔ تاپیک پیام دریافتی | `message.message_thread_id` |
-| تشخیص پیام سرویس ساخت تاپیک | `message.forum_topic_created is not None` |
+| تشخیص پیام سرویس ساخت تاپیک | `message.forum_topic_created` یا فیلتر `bt.filters.forum_topic_created` |
 | محدود کردن هندلر به تاپیک یک گفتگو | `f.chat_id(chat_id) & f.thread_id(topic_id)` با `f = bt.filters` |
 | تغییر نام تاپیک موجود | `await bot.edit_forum_topic(chat_id, thread_id, "پشتیبانی · حل شد")` |
 | حذف تاپیک در گفتگوی خصوصی | `await bot.delete_forum_topic(chat_id, thread_id)` |
@@ -51,6 +51,7 @@
 | --- | --- |
 | خواندن متن، کپشن یا شناسهٔ گفتگو | `message.text`، `message.caption` یا `message.chat.id` |
 | گرفتن کاربر فرستنده یا کاربری که دکمه را زده | `message.sender` یا `callback.sender` |
+| خواندن عضوهای تازه یا عضو خارج‌شده | `message.new_chat_members` یا `message.left_chat_member`. [فیلتر و تمرین آفلاین](filters.md#membership-events) |
 | فیلتر پیام بر اساس مشخص بودن فرستنده | `bt.filters.has_sender` یا `~bt.filters.has_sender` |
 | پاسخ به پیام ورودی | `await message.reply("سلام")` |
 | نمایش وضعیت «در حال نوشتن» | `await bot.send_chat_action(chat_id, "typing")` |

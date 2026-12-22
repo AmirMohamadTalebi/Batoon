@@ -1,7 +1,9 @@
 """Application-owned, opt-in conversation state."""
+from abc import ABC, abstractmethod
 import json
 import math
 from dataclasses import dataclass, field
+from threading import Lock
 from typing import Protocol, TypeAlias
 
 _JSONValue: TypeAlias = (
@@ -29,6 +31,17 @@ class StateStore(Protocol):
     async def clear(self, chat_id: int, user_id: int) -> bool: ...
 
 
+class TransitionStateStore(ABC):
+    """Opt in to an atomic state-name change without extending the legacy store protocol."""
+
+    @abstractmethod
+    async def transition(
+        self, chat_id: int, user_id: int, expected: str | None, new_state: str, *,
+        data: _StateData | None = None,
+    ) -> bool:
+        """Replace name and data iff the current name matches; None expects no record."""
+
+
 @dataclass(frozen=True, slots=True)
 class BoundState:
     """Explicit state operations for one captured conversation key."""
@@ -43,6 +56,13 @@ class BoundState:
 
     async def clear(self) -> bool:
         return await self._store.clear(*self._key)
+
+    async def transition(
+        self, expected: str | None, new_state: str, *, data: _StateData | None = None,
+    ) -> bool:
+        if not isinstance(self._store, TransitionStateStore):
+            raise NotImplementedError("This state store does not support atomic transitions.")
+        return await self._store.transition(*self._key, expected, new_state, data=data)
 
 
 def _state_key(chat_id: int, user_id: int) -> tuple[int, int]:
@@ -88,12 +108,16 @@ def _validate_json(value: object, ancestors: set[int]) -> None:
         ancestors.remove(identity)
 
 
-def _encode_state(state: str, data: _StateData | None) -> tuple[str, str]:
+def _validate_state_name(state: str) -> None:
     if type(state) is not str:
         raise TypeError("state must be a string.")
     if not state.strip():
         raise ValueError("state must not be blank.")
     _validate_utf8(state)
+
+
+def _encode_state(state: str, data: _StateData | None) -> tuple[str, str]:
+    _validate_state_name(state)
     if data is None:
         data = {}
     if type(data) is not dict:
@@ -105,14 +129,26 @@ def _encode_state(state: str, data: _StateData | None) -> tuple[str, str]:
         raise ValueError("State data is nested too deeply.") from None
 
 
-class MemoryStateStore:
+def _transition_data(expected: str | None, new_state: str, data: _StateData | None) -> tuple[str, str]:
+    if expected is not None:
+        _validate_state_name(expected)
+    record = _encode_state(new_state, data)
+    if expected == new_state:
+        raise ValueError("A transition must change the state name.")
+    return record
+
+
+class MemoryStateStore(TransitionStateStore):
     """In-process state. Operations do not suspend; the last completed set wins."""
 
     def __init__(self) -> None:
+        self._lock = Lock()
         self._states: dict[tuple[int, int], tuple[str, str]] = {}
 
     async def get(self, chat_id: int, user_id: int) -> ConversationState | None:
-        record = self._states.get(_state_key(chat_id, user_id))
+        key = _state_key(chat_id, user_id)
+        with self._lock:
+            record = self._states.get(key)
         if record is None:
             return None
         state, encoded = record
@@ -122,7 +158,24 @@ class MemoryStateStore:
         self, chat_id: int, user_id: int, state: str, *, data: _StateData | None = None,
     ) -> None:
         key = _state_key(chat_id, user_id)
-        self._states[key] = _encode_state(state, data)
+        record = _encode_state(state, data)
+        with self._lock:
+            self._states[key] = record
 
     async def clear(self, chat_id: int, user_id: int) -> bool:
-        return self._states.pop(_state_key(chat_id, user_id), None) is not None
+        key = _state_key(chat_id, user_id)
+        with self._lock:
+            return self._states.pop(key, None) is not None
+
+    async def transition(
+        self, chat_id: int, user_id: int, expected: str | None, new_state: str, *,
+        data: _StateData | None = None,
+    ) -> bool:
+        key = _state_key(chat_id, user_id)
+        record = _transition_data(expected, new_state, data)
+        with self._lock:
+            current = self._states.get(key)
+            if (current[0] if current is not None else None) != expected:
+                return False
+            self._states[key] = record
+            return True

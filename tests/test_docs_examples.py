@@ -1,5 +1,6 @@
 """Execute the documented starters unchanged with synthetic updates and no external network."""
 
+import asyncio
 from contextlib import redirect_stdout
 import io
 import json
@@ -106,6 +107,25 @@ class DocumentationExamplesTest(unittest.TestCase):
         self.assertEqual(replies, expected_replies)
         self.assertEqual(len(clients), 1)
         self.assertTrue(clients[0].is_closed, "App.run did not close its own HTTP client")
+
+    def test_membership_demo_sends_one_group_reply_and_no_private_messages(self):
+        document = "docs/filters.md"
+        source, = [block for block in self.read_python_blocks(document)
+                   if "def register_membership_routes(" in block]
+        namespace = {"__name__": "membership_example"}
+        exec(compile(source, document, "exec"), namespace)
+        output = io.StringIO()
+        with redirect_stdout(output):
+            sent = asyncio.run(namespace["demo"]())
+
+        self.assertEqual(sent, [{
+            "chat_id": -42, "reply_to_message_id": 10,
+            "text": "به گروه آزمایشی خوش آمدید.",
+        }])
+        self.assertEqual(output.getvalue().splitlines(), [
+            "به گروه آزمایشی خوش آمدید.",
+            "رویداد خروج آزمایشی دریافت شد.",
+        ])
 
     def test_readme_starter(self):
         self.run_starter("README.md")

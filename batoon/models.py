@@ -297,6 +297,23 @@ def _entity_data(value: object) -> dict[str, Any] | None:
     return value if isinstance(value, dict) and type(value.get("id")) is int else None
 
 
+def _service_member(value: object) -> User | None:
+    data = _entity_data(value)
+    if data is None:
+        return None
+    # Keep the User model's optional-field behavior without accepting type mismatches.
+    for names, expected in (
+        (("first_name", "last_name", "username", "language_code"), str),
+        (("is_bot", "has_main_web_app", "has_topics_enabled",
+          "allows_users_to_create_topics", "can_join_groups"), bool),
+    ):
+        for name in names:
+            field_value = data.get(name)
+            if field_value is not None and not isinstance(field_value, expected):
+                return None
+    return User.from_dict(data)
+
+
 @dataclass(frozen=True, slots=True)
 class PhotoSize:
     file_id: str
@@ -512,6 +529,19 @@ class Message:
     def forum_topic_created(self) -> ForumTopicCreated | None:
         event = self.raw.get("forum_topic_created")
         return ForumTopicCreated(raw=event) if isinstance(event, dict) else None
+
+    @property
+    def new_chat_members(self) -> tuple[User, ...]:
+        """Valid new members in wire order, separate from the service message sender."""
+        data = self.raw.get("new_chat_members")
+        if not isinstance(data, list):
+            return ()
+        return tuple(member for item in data if (member := _service_member(item)) is not None)
+
+    @property
+    def left_chat_member(self) -> User | None:
+        """The member who left or was removed, not the service message sender."""
+        return _service_member(self.raw.get("left_chat_member"))
 
     @property
     def sender(self) -> User | None:

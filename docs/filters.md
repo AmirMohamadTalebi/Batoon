@@ -246,6 +246,76 @@ async def read_mentions(message):
 
 این قابلیت مخصوص **خواندن** است. مرجع فعلی بله آرایهٔ `entities` یا `caption_entities` را در جدول پارامترهای ارسال متن یا ویرایش متن/کپشن مستند نکرده است؛ Batoon از روی فیلدهای دریافتی، گزینهٔ ارسالی حدس نمی‌زند. برای نوشتن متن قالب‌دار از [قالب‌بندی مستند بله](https://docs.bale.ai/#sendmessage) استفاده کنید. [مرجع MessageEntity](https://docs.bale.ai/#messageentity)
 
+<a id="membership-events"></a>
+
+## ورود و خروج عضو گروه
+
+بله ورود یا خروج عضو را در یک **پیام سرویس** می‌فرستد؛ آن را از متن‌هایی مثل «علی عضو شد» حدس نزنید. `message.new_chat_members` یک tuple از مدل‌های `User` است و ممکن است بیش از یک عضو داشته باشد. `message.left_chat_member` یک `User` یا `None` است؛ این فیلد می‌گوید چه کسی خارج یا حذف شده، نه دلیل یا عامل خروج. این افراد لزوماً `message.sender` نیستند. بله ممکن است خودِ بازو را هم در فهرست عضوهای جدید یا در فیلد خروج بفرستد. [ساختار پیام در بله](https://docs.bale.ai/#message)
+
+فیلترهای آمادهٔ `bt.filters.new_chat_members` و `bt.filters.left_chat_member` را بدون پرانتز به `@app.on_message(...)` بدهید. دادهٔ ناقص به‌جای تبدیل حدسی کنار گذاشته می‌شود؛ اگر هیچ عضو قابل‌خواندنی نباشد، tuple خالی یا `None` می‌گیرید و فیلتر مربوط تطبیق ندارد. در فهرست ورود، ترتیب عضوهای معتبر حفظ می‌شود. دادهٔ اصلی در `message.raw` می‌ماند.
+
+### تمرین آفلاین: یک خوش‌آمد برای یک رویداد
+
+کد را با نام `offline_membership.py` ذخیره و با پایتونِ همان محیطی که Batoon در آن نصب است اجرا کنید: در PowerShell با `.\.venv\Scripts\python.exe offline_membership.py` و در Bash با `./.venv/bin/python offline_membership.py`. همهٔ داده‌ها ساختگی‌اند. این برنامه به بله وصل نمی‌شود و پیام خصوصی نمی‌فرستد.
+
+```python
+import asyncio
+import json
+
+import batoon as bt
+import httpx
+
+DEMO_GROUP = {"id": -42, "type": "group"}
+
+
+def register_membership_routes(app):
+    group = bt.filters.chat_id(DEMO_GROUP["id"])
+
+    @app.on_message(bt.filters.new_chat_members & group)
+    async def welcome(message: bt.Message):
+        if any(member.is_bot is False for member in message.new_chat_members):
+            await message.reply("به گروه آزمایشی خوش آمدید.")
+
+    @app.on_message(bt.filters.left_chat_member & group)
+    async def left(message: bt.Message):
+        print("رویداد خروج آزمایشی دریافت شد.")
+
+
+async def demo():
+    sent = []
+
+    def fake_bale(request):
+        assert request.url.path.endswith("/sendMessage")
+        payload = json.loads(request.content)
+        sent.append(payload)
+        print(payload["text"])
+        return httpx.Response(200, json={"ok": True, "result": {
+            "message_id": 99, "chat": DEMO_GROUP, "text": payload["text"],
+        }})
+
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(fake_bale), trust_env=False,
+    ) as http:
+        app = bt.App(bt.Bot("SYNTHETIC_ONLY", http_client=http))
+        register_membership_routes(app)
+        await app.dispatch({"update_id": 1, "message": {
+            "message_id": 10, "chat": DEMO_GROUP,
+            "new_chat_members": [{"id": 5, "is_bot": False}, {"id": 6, "is_bot": False}],
+        }})
+        await app.dispatch({"update_id": 2, "message": {
+            "message_id": 11, "chat": DEMO_GROUP, "left_chat_member": {"id": 5},
+        }})
+    return sent
+
+
+if __name__ == "__main__":
+    asyncio.run(demo())
+```
+
+خروجی باید یک «به گروه آزمایشی خوش آمدید.» و سپس یک «رویداد خروج آزمایشی دریافت شد.» باشد. دو عضو در یک رویداد آمده‌اند، ولی یک خوش‌آمد شبیه‌سازی می‌شود. اگر `is_bot` نامعلوم باشد یا همهٔ تازه‌واردان بازو باشند، مثال پیام نمی‌فرستد. شناسهٔ گروه نمونه ساختگی است. در اجرای واقعی، ابتدا از اجازهٔ مدیریت همان گروه و بازو مطمئن شوید؛ دریافت این داده مجوز ارسال پیام خصوصی یا ذخیرهٔ اطلاعات عضو نیست.
+
+این فیلترها مثل بقیه به ترتیب ثبت بررسی می‌شوند؛ اگر قبل از آن‌ها فیلتری دارید که با هر نوع پیام تطبیق می‌کند، آن را بعد از فیلترهای ورود و خروج ثبت کنید. این‌ها مدل و فیلتر **دریافت** هستند، نه متد API تازه یا فهرست کامل اعضای گروه.
+
 ## شرط‌های قابل استفاده
 
 | فیلتر | شرط‌ها و نمونه |
@@ -257,6 +327,9 @@ async def read_mentions(message):
 | `thread_id` | تطبیق دقیق شناسهٔ عددی تاپیک، مثل `f.thread_id(topic_id)` |
 | `sender_id` | شناسهٔ عددی کاربر فرستنده، مثل `f.sender_id(123456789)` |
 | `has_sender` | وجود فرستندهٔ کاربری. با `~f.has_sender` پیام‌های بدون کاربر مشخص را بگیرید |
+| `new_chat_members` | ورود یک یا چند عضو قابل‌خواندن. [مثال آفلاین](#membership-events) |
+| `left_chat_member` | خروج یا حذف یک عضو قابل‌خواندن. [مثال آفلاین](#membership-events) |
+| `forum_topic_created` | پیام سرویس ساخت تاپیک. برای ارسال به تاپیک وجود شناسهٔ آن را هم بررسی کنید. [مثال تاپیک](client.md) |
 | `reply_to` | بررسی شرط روی پیام اصلی. مثلاً `f.reply_to(f.photo)` فقط ریپلای به عکس را می‌پذیرد. [مثال فرمان /save](routing.md) |
 | `photo` | حجم، شناسهٔ فایل، عرض، ارتفاع و کپشن. `f.photo(min_width=800, max_height=1600)` |
 | `video` | حجم، شناسه، عرض، ارتفاع، مدت، MIME، نام فایل و کپشن. `f.video(max_duration=60, mime_type="video/mp4")` |

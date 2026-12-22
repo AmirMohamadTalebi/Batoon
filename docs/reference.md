@@ -83,7 +83,7 @@
 | `ForumTopic` | خروجی `bot.create_forum_topic(chat_id, name)`، شامل `message_thread_id: int` و `name: str`. [مثال ساخت تاپیک](client.md) |
 | `ForumTopicCreated` | رویداد ساخت تاپیک از `message.forum_topic_created`، با دادهٔ خام در `raw`. [مثال خوش‌آمدگویی](client.md) |
 | `ChatMember` | نقش فعلی، مدل `User` و مجوزهای عضو. از `bot.get_chat_member()` یا در فهرست `bot.get_chat_administrators()` در دسترس است |
-| `User` | مدل کاربر. از `message.sender` و `callback.sender` در دسترس است |
+| `User` | مدل کاربر. از `message.sender`، `callback.sender` و پیام‌های سرویس [ورود و خروج عضو](filters.md#membership-events) در دسترس است |
 | `PhotoSize` | `file_id`، `file_unique_id`، `width`، `height` و `file_size` اختیاری. از طریق `message.photo` در دسترس است |
 | `Video` | شناسه‌ها، ابعاد، مدت و اطلاعات اختیاری فایل. از طریق `message.video` در دسترس است |
 | `Audio` | شناسه‌های فایل، مدت، عنوان، نام، MIME و حجم اختیاری؛ از `message.audio` |
@@ -98,6 +98,8 @@
 | `Location` | `latitude` و `longitude`؛ از طریق `message.location` |
 | `WebAppData` | `data: str` دادهٔ خام و غیرقابل‌اعتماد مینی‌اپ؛ از طریق `message.web_app_data` |
 | `Update` | `update_id`، `message: Message \| None` برای پیام تازه، `edited_message: Message \| None` برای ویرایش، `callback_query: CallbackQuery \| None` و `raw` |
+
+در پیام سرویس گروه، `Message.new_chat_members` نوع `tuple[User, ...]` و `Message.left_chat_member` نوع `User | None` دارد. این‌ها عضوهای رویداد را نشان می‌دهند، نه فرستندهٔ پیام یا نقش فعلی عضو. [فیلترها و نمونه](filters.md#membership-events).
 
 `Message.from_dict(bot, data)`، `CallbackQuery.from_dict(bot, data)` و `Update.from_dict(bot, data)` دادهٔ خام بله را به مدل تبدیل می‌کنند. Bot به مدل متصل است تا `reply()` و `answer()` بتوانند درخواست بفرستند. مدل‌های یک Update آماده باید به همان Bot تعلق داشته باشند؛ Router در صورت اختلاف پیش از اجرای هندلر خطای ValueError می‌دهد. شناسهٔ رویداد از Update.from_dict به مدل پیام تازه، پیام ویرایش‌شده یا callback ورودی منتقل می‌شود؛ مدل مستقل یا پیام ارسال‌شده به‌صورت پیش‌فرض update_id=None دارد. [راهنمای App](app.md).
 
@@ -176,6 +178,8 @@ if event.callback_query is not None:
 | `MemoryStateStore()` | حافظهٔ موقت در process؛ پیش‌فرض برای هر App جداگانه. |
 | `SQLiteStateStore(path, *, project_key)` | فضای پایدار با کلید پروژهٔ جدا؛ داده رمزنگاری نشده است. |
 | <code>App.state_for(message: Message &#124; CallbackQuery) -&gt; BoundState</code> | اتصال شناسهٔ گفتگو و فرستنده یا کلیک‌کنندهٔ متعلق به همان Bot؛ عملیات get/set/clear همچنان صریح است. |
+| `BoundState.transition(expected, new_state, *, data=None)` | [تغییر اتمی مرحله](app.md#atomic-state-transition)؛ فقط اگر نام فعلی برابر `expected` باشد نام و داده‌ها را جایگزین می‌کند. `None` یعنی انتظار نبودن رکورد. |
+| `TransitionStateStore` | قابلیت اختیاری برای ذخیره‌ساز سفارشی؛ قرارداد قبلی `StateStore` تغییری نکرده است. |
 | `App(..., state_store=store)` | استفاده از ذخیره‌ساز انتخابی به‌جای حافظهٔ پیش‌فرض. |
 
 [آموزش مرحله‌ای و محدودیت‌ها](app.md#conversation-state).

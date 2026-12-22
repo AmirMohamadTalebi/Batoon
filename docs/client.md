@@ -440,14 +440,13 @@ async def show_thread(message: bt.Message):
 
 وقتی بله پیام سرویس ساخت تاپیک را بفرستد، `message.forum_topic_created` یک مدل `ForumTopicCreated` است، حتی اگر بدنهٔ رویداد خالی باشد. برای پیام عادی مقدار آن `None` است. دادهٔ خود رویداد در `event.raw` و شناسهٔ تاپیک در `message.message_thread_id` قرار دارد. [ساختار رویداد در بله](https://docs.bale.ai/#forumtopiccreated)
 
-این هندلر را پیش از `run_polling()` به نمونهٔ ساخت تاپیک اضافه کنید. اگر از قبل هندلر عمومی پیام دارید، این بررسی را داخل همان هندلر بگذارید.
+این هندلر را پیش از `run_polling()` به نمونهٔ ساخت تاپیک اضافه کنید. فیلتر آمادهٔ `bt.filters.forum_topic_created` پیام سرویس را جدا می‌کند؛ لازم نیست هندلر عمومی پیام را عوض کنید. فیلتر به وجود شناسهٔ تاپیک کاری ندارد، پس قبل از ارسال، `message.message_thread_id` را جدا بررسی کنید.
 
 ```python
-@router.on_message
+@router.on_message(bt.filters.forum_topic_created)
 async def welcome_new_topic(message: bt.Message):
-    event = message.forum_topic_created
     thread_id = message.message_thread_id
-    if event is None or thread_id is None:
+    if thread_id is None:
         return
 
     await bot.send_message(
