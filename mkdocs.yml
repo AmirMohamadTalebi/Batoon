@@ -42,6 +42,7 @@ nav:
       - دریافت و پاسخ به callback: callbacks.md
   - اجرا و استقرار:
       - Polling و Webhook: updates.md
+      - رسید محلی وب‌هوک: webhook-receipts.md
       - از آزمایش محلی تا اجرای واقعی: operator-checklist.md
   - ربات‌های نمونه:
       - فهرست نمونه‌ها: examples/index.md
@@ -50,6 +51,7 @@ nav:
       - پرسش دو مرحله‌ای پشتیبانی: examples/state-survey.md
   - مرجع:
       - خلاصهٔ دستورها: api-at-a-glance.md
+      - امضای متدهای Bot: bot-api.md
       - پوشش API بله: api-coverage.md
       - کلاینت و خطاها: client.md
       - مدل‌ها و API عمومی: reference.md

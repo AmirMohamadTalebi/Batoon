@@ -1,0 +1,85 @@
+"""Keep the Persian Bot API table synchronized with the Python source."""
+
+import ast
+from copy import copy
+from html import unescape
+from pathlib import Path
+import re
+import unittest
+
+
+ROOT = Path(__file__).resolve().parents[1]
+ROW = re.compile(
+    r"^\| (?:`([A-Za-z][A-Za-z0-9]*)`|—) \| <code>([^<]+)</code> \| <code>([^<]+)</code> \|$"
+)
+MODEL_WRAPPERS = {
+    "editMessageText": ("Message", "edit_text", "message.edit_text"),
+    "editMessageCaption": ("Message", "edit_caption", "message.edit_caption"),
+    "editMessageReplyMarkup": ("Message", "edit_reply_markup", "message.edit_reply_markup"),
+    "answerCallbackQuery": ("CallbackQuery", "answer", "callback.answer"),
+}
+HELPERS = {
+    "__init__": "bt.Bot",
+    "from_env": "bt.Bot.from_env",
+    "aclose": "bot.aclose",
+    "call": "bot.call",
+    "download_file": "bot.download_file",
+}
+
+
+def methods(file, class_name):
+    tree = ast.parse((ROOT / "batoon" / file).read_text(encoding="utf-8"))
+    cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == class_name)
+    return {n.name: n for n in cls.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
+
+
+def api_name(python_name):
+    head, *tail = python_name.split("_")
+    return head + "".join(word.capitalize() for word in tail)
+
+
+class BotApiReferenceTest(unittest.TestCase):
+    def assert_signature(self, row, target):
+        syntax, result = map(unescape, row)
+        params = syntax.partition("(")[2].removesuffix(")")
+        declared = ast.parse(f"def example({params}): pass").body[0].args
+        expected = copy(target.args)
+        expected.args = expected.args[1:]  # Remove self/cls, not user parameters.
+        self.assertEqual(ast.dump(declared), ast.dump(expected), syntax)
+        expected_result = target.returns or ast.Name(id="Bot", ctx=ast.Load())
+        self.assertEqual(ast.dump(ast.parse(result, mode="eval").body), ast.dump(expected_result), syntax)
+
+    def test_bot_api_reference_covers_each_operation_and_exact_signature_once(self):
+        table = (ROOT / "docs" / "bot-api.md").read_text(encoding="utf-8")
+        parsed = [m.groups() for line in table.splitlines() if (m := ROW.fullmatch(line))]
+        official = {remote: (syntax, result) for remote, syntax, result in parsed if remote}
+        helpers = {syntax.partition("(")[0]: (syntax, result) for remote, syntax, result in parsed if not remote}
+        bot = methods("client.py", "Bot")
+        direct = {
+            api_name(name): (name, node) for name, node in bot.items()
+            if not name.startswith("_") and name not in HELPERS
+        }
+        self.assertEqual(len(direct), 61)
+        self.assertEqual(len(official), 65)
+        self.assertEqual(len(parsed), 65 + len(HELPERS))  # Detect duplicate rows.
+        self.assertEqual(set(official), set(direct) | set(MODEL_WRAPPERS))
+        self.assertEqual(set(helpers), set(HELPERS.values()))
+
+        for remote, (name, target) in direct.items():
+            with self.subTest(method=remote):
+                self.assertEqual(official[remote][0].partition("(")[0], f"bot.{name}")
+                self.assertTrue(any(
+                    isinstance(n, ast.Constant) and n.value == remote for n in ast.walk(target)
+                ), f"{remote} is not called by its named wrapper")
+                self.assert_signature(official[remote], target)
+        for remote, (class_name, method_name, displayed) in MODEL_WRAPPERS.items():
+            with self.subTest(method=remote):
+                target = methods("models.py", class_name)[method_name]
+                self.assertEqual(official[remote][0].partition("(")[0], displayed)
+                self.assertTrue(any(
+                    isinstance(n, ast.Constant) and n.value == remote for n in ast.walk(target)
+                ))
+                self.assert_signature(official[remote], target)
+        for name, displayed in HELPERS.items():
+            with self.subTest(helper=displayed):
+                self.assert_signature(helpers[displayed], bot[name])

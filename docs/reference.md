@@ -1,6 +1,6 @@
 # مدل‌ها و API عمومی
 
-همهٔ نام‌های این صفحه از بستهٔ `batoon` قابل import هستند.
+مدل‌های معرفی‌شده در این صفحه از بستهٔ `batoon` قابل import هستند. برای فهرست کامل امضاها، پارامترهای کلیدی و خروجی هر متد، [مرجع امضای متدهای Bot](bot-api.md) را ببینید.
 
 ## App
 
@@ -24,7 +24,7 @@
 | `await bot.get_webhook_info() -> WebhookInfo` | وضعیت بدون هیچ تغییر؛ `url: str` و ویژگی فقط‌خواندنی `is_active: bool`. |
 | `await bot.delete_webhook() -> bool` | غیرفعال‌سازی صریح وب‌هوک، بدون اجرای خودکار polling. |
 
-[راهنمای وب‌هوک و روش جابه‌جایی بین حالت‌ها](updates.md#webhook).
+[راهنمای وب‌هوک و روش جابه‌جایی بین حالت‌ها](updates.md#webhook). برای تشخیص دستیِ تحویل تکراری بدون اجرای دوبارهٔ handler، [SQLiteWebhookReceiptStore](webhook-receipts.md) را ببینید.
 
 ## نام، معرفی و عکس پروفایل بازو
 
@@ -44,7 +44,7 @@
 
 ## دریافت دستی آپدیت و ارسال مخاطب/موقعیت
 
-- `await bot.get_updates(offset=None, limit=None, timeout=None)` یک درخواست دستی و فهرست Update برمی‌گرداند. offset ممکن است رویدادهای قبلی را تأیید کند؛ [راهنمای دریافت دستی](updates.md).
+- `bot.get_updates(*, offset=None, limit=None, timeout=None)` ناهمگام است، فقط پارامتر کلیدی می‌پذیرد و با یک درخواست، فهرست `Update` برمی‌گرداند. offset ممکن است رویدادهای قبلی را تأیید کند؛ [راهنمای دریافت دستی](updates.md).
 - `await bot.send_contact(chat_id, phone_number, first_name, *, last_name=None, reply_to_message_id=None, reply_markup=None)` مدل Message برمی‌گرداند.
 - `await bot.send_location(chat_id, latitude, longitude, *, horizontal_accuracy=None, reply_to_message_id=None, reply_markup=None)` مدل Message برمی‌گرداند. [نمونه‌ها و نکات حریم خصوصی](client.md).
 
@@ -157,7 +157,7 @@ if event.callback_query is not None:
 | `unpin_all_chat_messages(chat_id)` | bool؛ پیام‌ها حذف نمی‌شوند. |
 | `ban_chat_member(chat_id, user_id)` | bool |
 | `unban_chat_member(chat_id, user_id, *, only_if_banned=True)` | bool؛ پیش‌فرض از حذف عضو مسدودنشده جلوگیری می‌کند. |
-| `promote_chat_member(chat_id, user_id, **permissions)` | bool؛ فقط پرچم‌های صریح مستندشده ارسال می‌شوند. |
+| `promote_chat_member` | bool؛ پرچم‌ها کلیدی و از پیش تعریف‌شده‌اند. [امضای دقیق](bot-api.md) |
 | `create_chat_invite_link(chat_id)`، `revoke_chat_invite_link(chat_id, invite_link)`، `export_chat_invite_link(chat_id)` | مقدار خام result؛ ساختار پاسخ مشخص نیست؛ لینک خصوصی را چاپ نکنید. |
 | `leave_chat(chat_id)` | bool؛ بازو از گروه یا کانال خارج می‌شود. |
 

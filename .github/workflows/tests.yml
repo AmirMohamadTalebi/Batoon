@@ -54,7 +54,10 @@ jobs:
                   "test_message_entities", "test_passive_payments", "test_reply_keyboard",
                   "test_invoice_actions", "test_router_composition", "test_route_manifest", "test_pre_checkout_routing",
                   "test_bound_state", "test_sqlite_state", "test_conversation_state", "test_atomic_offset", "test_keyed_offsets",
+                  "test_webhook_receipts", "test_bot_api_docs", "test_cli",
               },
+              "batoon/__main__.py": {"test_cli"},
+              "batoon/webhook_receipts.py": {"test_webhook_receipts"},
               "batoon/album.py": {"test_album"},
               "batoon/app.py": DOC_EXAMPLES | {"test_app", "test_setup", "test_edited_messages", "test_router_composition", "test_route_manifest", "test_pre_checkout_routing", "test_bound_state", "test_conversation_state", "test_polling_lifecycle"},
               "batoon/invoices.py": {"test_invoice_actions"},
@@ -64,7 +67,7 @@ jobs:
               "batoon/client.py": DOC_EXAMPLES | MEDIA | GROUP_ADMIN | {
                   "test_core.APIClientTests", "test_core.PollingTests", "test_setup",
                   "test_webhook", "test_app.AppRunTests", "test_ask_review",
-                  "test_get_updates", "test_retry_after", "test_send_contact_location",
+                  "test_get_updates", "test_retry_after", "test_send_contact_location", "test_bot_api_docs",
                   "test_reply_keyboard", "test_passive_payments", "test_invoice_actions", "test_polling_lifecycle", "test_example_projects_docs",
               },
               "batoon/router.py": DOC_EXAMPLES | {
@@ -74,7 +77,7 @@ jobs:
               },
               "batoon/models.py": DOC_EXAMPLES | {
                   "test_core.APIClientTests", "test_core.RouterTests", "test_app.AppRoutingTests",
-                  "test_album", "test_edited_messages", "test_get_updates", "test_inbound_media",
+                  "test_album", "test_edited_messages", "test_get_updates", "test_inbound_media", "test_bot_api_docs",
                   "test_incoming_data", "test_invite_links", "test_message_entities",
                   "test_passive_payments", "test_send_contact_location", "test_pre_checkout_routing",
               },
@@ -91,12 +94,14 @@ jobs:
           DOC_COVERAGE = {
               "README.md": {"test_docs_examples"},
               "docs/app.md": {"test_docs_examples"},
-              "docs/quickstart.md": {"test_docs_examples"},
+              "docs/quickstart.md": {"test_docs_examples", "test_cli"},
               "docs/testing.md": {"test_docs_examples"},
               "docs/first-project.md": {"test_first_project_docs"},
               "docs/examples/order-confirmation.md": {"test_example_projects_docs"},
               "docs/examples/file-links.md": {"test_example_projects_docs"},
               "docs/examples/state-survey.md": {"test_state_survey_docs"},
+              "docs/bot-api.md": {"test_bot_api_docs"},
+              "docs/webhook-receipts.md": {"test_webhook_receipts"},
               "docs/media.md": MEDIA,
           }
           NEUTRAL = {"pyproject.toml", ".gitignore", "AGENTS.md"}

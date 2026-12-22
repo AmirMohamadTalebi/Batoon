@@ -182,7 +182,9 @@ class SQLiteStateTests(unittest.IsolatedAsyncioTestCase):
             kept = db.execute("SELECT state FROM batoon_conversation_state_v1").fetchall()
             self.assertEqual(kept, [("keep",)])
 
-    async def test_cancelled_awaiter_may_leave_only_one_committed_write(self):
+    async def test_cancelled_awaiter_can_commit_after_an_immediate_read_and_later_write(self):
+        await self.store.set(-42, 5, "initial")
+        independent = bt.SQLiteStateStore(self.path, project_key="course-support")
         started, release, completed = (threading.Event() for _ in range(3))
         real_set = self.store._set
 
@@ -202,6 +204,10 @@ class SQLiteStateTests(unittest.IsolatedAsyncioTestCase):
                 task.cancel()
                 with self.assertRaises(asyncio.CancelledError):
                     await task
+                # A query can finish even while the cancelled writer is in flight.
+                self.assertEqual(await independent.get(-42, 5), bt.ConversationState("initial", {}))
+                await independent.set(-42, 5, "later")
+                self.assertEqual(await independent.get(-42, 5), bt.ConversationState("later", {}))
             finally:
                 release.set()
                 self.assertTrue(await asyncio.to_thread(completed.wait, 5))
