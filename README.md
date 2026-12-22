@@ -14,8 +14,6 @@ $env:BALE_BOT_TOKEN = "توکن بازو"
 کد زیر را در `bot.py` ذخیره کنید.
 
 ```python
-import os
-
 import batoon as bt
 
 router = bt.Router()
@@ -26,7 +24,7 @@ async def start(message):
     await message.reply("سلام!")
 
 
-bt.run_polling(bt.Bot(os.environ["BALE_BOT_TOKEN"]), router)
+bt.run_polling(bt.Bot.from_env(), router)
 ```
 
 با `python bot.py` اجرا کنید و در بله `/start` بفرستید.

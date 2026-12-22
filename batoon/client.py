@@ -67,6 +67,19 @@ class Bot:
             timeout=10.0,
         )
 
+    @classmethod
+    def from_env(
+        cls, variable: str = "BALE_BOT_TOKEN", *,
+        http_client: httpx.AsyncClient | None = None,
+    ) -> Self:
+        """Create a bot from a named environment variable, without exposing its value."""
+        if not variable or "=" in variable or "\0" in variable:
+            raise ValueError("A valid environment variable name is required.")
+        token = os.environ.get(variable)
+        if token is None or not token.strip():
+            raise ValueError(f"Set the {variable!r} environment variable to the bot token.")
+        return cls(token, http_client=http_client)
+
     async def __aenter__(self) -> Self:
         return self
 

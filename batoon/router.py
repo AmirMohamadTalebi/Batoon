@@ -148,10 +148,12 @@ async def start_polling(
 
 def run_polling(
     bot: Bot, router: Router, *, offset_store: OffsetStore | None = None,
-    on_error: PollingErrorHandler | None = None,
+    timeout: int = 20, on_error: PollingErrorHandler | None = None,
 ) -> None:
     async def run() -> None:
         async with bot:
-            await start_polling(bot, router, offset_store=offset_store, on_error=on_error)
+            await start_polling(
+                bot, router, offset_store=offset_store, timeout=timeout, on_error=on_error,
+            )
 
     asyncio.run(run())

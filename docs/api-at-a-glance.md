@@ -7,6 +7,7 @@
 | کار | سینتکس |
 | --- | --- |
 | ساخت کلاینت با توکن | `bot = bt.Bot(token)` |
+| خواندن امن توکن از محیط | `bot = bt.Bot.from_env()` یا `bt.Bot.from_env("SUPPORT_BOT_TOKEN")` |
 | تنظیم و خواندن نام نمایشی بازو | `await bot.set_my_name("آمار گروه")` و `await bot.get_my_name()` |
 | تنظیم عکس پروفایل از روی فایل | `await bot.set_my_profile_photo(Path("logo.jpg"))` |
 | پاک کردن عکس پروفایل بازو | `await bot.remove_my_profile_photo()` |
@@ -20,6 +21,7 @@
 | تنظیم و خواندن متن معرفی بازو | `await bot.set_my_description("سلام!")` و `await bot.get_my_description()` |
 | تنظیم و خواندن معرفی کوتاه پروفایل | `await bot.set_my_short_description("نمایش آمار گروه")` و `await bot.get_my_short_description()` |
 | اجرای مستقل | `bt.run_polling(bot, router)` |
+| تنظیم مدت انتظار polling | `bt.run_polling(bot, router, timeout=45)` |
 | ادامهٔ polling از موقعیت ذخیره‌شده | `bt.run_polling(bot, router, offset_store=bt.SQLiteOffsetStore("updates.sqlite3"))` |
 | ثبت خطای آپدیت همراه شناسهٔ آن | `bt.run_polling(bot, router, on_error=log_update_error)` |
 | اجرا در برنامهٔ async | `await bt.start_polling(bot, router)` |

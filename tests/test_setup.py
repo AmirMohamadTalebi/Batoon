@@ -1,0 +1,148 @@
+"""Regression tests for convenient setup and backward-compatible polling."""
+import asyncio
+import json
+import os
+import unittest
+from unittest.mock import AsyncMock, patch
+
+import httpx
+
+import batoon as bt
+
+
+class BotFromEnvTests(unittest.IsolatedAsyncioTestCase):
+    async def test_default_variable_and_injected_client(self):
+        calls = []
+
+        def fake_bale(request):
+            calls.append(request.url.path)
+            return httpx.Response(200, json={"ok": True, "result": {"id": 1}})
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(fake_bale)) as http:
+            with patch.dict(os.environ, {"BALE_BOT_TOKEN": "  SYNTHETIC  "}, clear=True):
+                async with bt.Bot.from_env(http_client=http) as bot:
+                    self.assertEqual(await bot.get_me(), {"id": 1})
+                self.assertFalse(http.is_closed)
+        self.assertEqual(calls, ["/botSYNTHETIC/getMe"])
+
+    async def test_custom_variable_never_falls_back_to_default(self):
+        calls = []
+
+        def fake_bale(request):
+            calls.append(request.url.path)
+            return httpx.Response(200, json={"ok": True, "result": {}})
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(fake_bale)) as http:
+            with patch.dict(os.environ, {"BALE_BOT_TOKEN": "OTHER", "DEMO_TOKEN": "SYNTHETIC"}, clear=True):
+                await bt.Bot.from_env("DEMO_TOKEN", http_client=http).get_me()
+            with patch.dict(os.environ, {"BALE_BOT_TOKEN": "OTHER"}, clear=True):
+                with self.assertRaisesRegex(ValueError, "DEMO_TOKEN"):
+                    bt.Bot.from_env("DEMO_TOKEN", http_client=http)
+        self.assertEqual(calls, ["/botSYNTHETIC/getMe"])
+
+    async def test_missing_or_blank_token_gives_helpful_error_before_client_creation(self):
+        for env in ({}, {"BALE_BOT_TOKEN": ""}, {"BALE_BOT_TOKEN": "  \t"}):
+            with self.subTest(env=env), patch.dict(os.environ, env, clear=True):
+                with patch("batoon.client.httpx.AsyncClient") as client:
+                    with self.assertRaisesRegex(ValueError, "BALE_BOT_TOKEN"):
+                        bt.Bot.from_env()
+                    client.assert_not_called()
+
+    async def test_invalid_variable_name(self):
+        for variable in ("", "A=B", "A\0B"):
+            with self.subTest(variable=variable):
+                with self.assertRaisesRegex(ValueError, "environment variable name"):
+                    bt.Bot.from_env(variable)
+
+    async def test_returns_subclass_and_owns_default_client(self):
+        class CustomBot(bt.Bot):
+            pass
+
+        with patch.dict(os.environ, {"BALE_BOT_TOKEN": "SYNTHETIC"}, clear=True):
+            bot = CustomBot.from_env()
+            self.assertIsInstance(bot, CustomBot)
+            async with bot:
+                self.assertFalse(bot._http.is_closed)
+            self.assertTrue(bot._http.is_closed)
+
+
+class RunPollingTests(unittest.TestCase):
+    def test_forwards_timeout_and_advanced_options(self):
+        bot = AsyncMock(spec=bt.Bot)
+        router = bt.Router()
+        store = AsyncMock(spec=bt.OffsetStore)
+        on_error = AsyncMock()
+        with patch("batoon.router.start_polling", new_callable=AsyncMock) as start:
+            bt.run_polling(bot, router, timeout=45, offset_store=store, on_error=on_error)
+        start.assert_awaited_once_with(bot, router, timeout=45, offset_store=store, on_error=on_error)
+        bot.__aenter__.assert_awaited_once()
+        bot.__aexit__.assert_awaited_once()
+
+    def test_default_timeout_preserves_legacy_call(self):
+        bot = AsyncMock(spec=bt.Bot)
+        router = bt.Router()
+        with patch("batoon.router.start_polling", new_callable=AsyncMock) as start:
+            bt.run_polling(bot, router)
+        start.assert_awaited_once_with(bot, router, offset_store=None, timeout=20, on_error=None)
+
+    def test_full_beginner_setup_with_real_router_and_mock_bale(self):
+        requests = []
+
+        def fake_bale(request):
+            method = request.url.path.rsplit("/", 1)[-1]
+            params = json.loads(request.content)
+            requests.append((method, params))
+            if method == "getWebhookInfo":
+                result = {"url": ""}
+            elif method == "getMe":
+                result = {"username": "ExampleBot"}
+            elif method == "getUpdates":
+                if "offset" in params:
+                    return httpx.Response(429, json={
+                        "ok": False, "error_code": 429, "description": "stop test",
+                    })
+                result = [{"update_id": 10, "message": {
+                    "message_id": 11, "chat": {"id": 42, "type": "private"},
+                    "text": "/start",
+                }}]
+            elif method == "sendMessage":
+                result = {"message_id": 12, "chat": {"id": 42, "type": "private"},
+                          "text": params["text"]}
+            else:
+                self.fail(f"Unexpected API request: {method}")
+            return httpx.Response(200, json={"ok": True, "result": result})
+
+        async def setup():
+            async with httpx.AsyncClient(transport=httpx.MockTransport(fake_bale)) as http:
+                with patch.dict(os.environ, {"BALE_BOT_TOKEN": "SYNTHETIC"}, clear=True):
+                    async with bt.Bot.from_env(http_client=http) as bot:
+                        router = bt.Router()
+
+                        @router.command("start")
+                        async def start(message):
+                            await message.reply("سلام!")
+
+                        with self.assertRaises(bt.APIError):
+                            await bt.start_polling(bot, router, timeout=45)
+
+        asyncio.run(setup())
+        self.assertEqual(requests, [
+            ("getWebhookInfo", {}),
+            ("getMe", {}),
+            ("getUpdates", {"timeout": 45}),
+            ("sendMessage", {"chat_id": 42, "text": "سلام!", "reply_to_message_id": 11}),
+            ("getUpdates", {"timeout": 45, "offset": 11}),
+        ])
+
+    def test_invalid_timeout_closes_owned_client_and_performs_no_api_request(self):
+        with patch.dict(os.environ, {}, clear=True):
+            bot = bt.Bot("SYNTHETIC")
+        bot.call = AsyncMock()
+        with self.assertRaisesRegex(ValueError, "timeout"):
+            bt.run_polling(bot, bt.Router(), timeout=0)
+        bot.call.assert_not_awaited()
+        self.assertTrue(bot._http.is_closed)
+
+
+if __name__ == "__main__":
+    unittest.main()

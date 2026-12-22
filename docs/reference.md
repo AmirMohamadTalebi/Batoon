@@ -2,6 +2,16 @@
 
 همهٔ نام‌های این صفحه از بستهٔ `batoon` قابل import هستند.
 
+## ساخت کلاینت
+
+| امضا | خروجی و رفتار |
+| --- | --- |
+| `Bot(token, *, http_client=None)` | کلاینت با توکن داده‌شده؛ توکن خالی پذیرفته نمی‌شود. |
+| `Bot.from_env(variable="BALE_BOT_TOKEN", *, http_client=None)` | نمونهٔ Bot (یا زیرکلاس) از متغیر محیطی؛ برای نام یا مقدار نامعتبر `ValueError` می‌دهد. |
+| `await bot.aclose()` | کلاینت HTTP متعلق به Bot را می‌بندد. کلاینت تزریق‌شده را مالک آن می‌بندد. |
+
+[مثال‌ها و پارامترهای ساخت کلاینت](client.md).
+
 ## نام، معرفی و عکس پروفایل بازو
 
 `await bot.set_my_name(name)` مقدار `bool` و `await bot.get_my_name()` نام نمایشی بازو را به‌صورت `str` برمی‌گرداند. [مثال تنظیم نام بازو](client.md)
@@ -102,7 +112,7 @@ if event.callback_query is not None:
 | `Router.callback(data)` | دکوراتور هندلر CallbackQuery برای تطبیق دقیق داده |
 | `Router.on_callback` | دکوراتور عمومی برای callbackهایی که مسیر اختصاصی ندارند |
 | `await router.dispatch(bot, update, username=None)` | قبول دیکشنری خام یا Update |
-| `run_polling(bot, router, *, offset_store=None, on_error=None)` | اجرای مستقل |
+| `run_polling(bot, router, *, offset_store=None, timeout=20, on_error=None)` | اجرای مستقل |
 | `await start_polling(bot, router, *, offset_store=None, timeout=20, on_error=None)` | اجرا در حلقهٔ رویداد موجود |
 | `on_error` | تابع ناهمگام اختیاری با ورودی `(update_id: int, error: Exception)`. [مثال ثبت خطا](updates.md) |
 | `OffsetStore` | پروتکل دارای `async load() -> int \| None` و `async save(offset: int) -> None` |

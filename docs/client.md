@@ -3,19 +3,38 @@
 `Bot` درخواست‌های ناهمگام بله را ارسال می‌کند. مسیر پیشنهادی برای استفادهٔ مستقل از کلاینت، context manager است.
 
 ```python
-import os
-
 import batoon as bt
 
 
 async def send_greeting(chat_id: int):
-    async with bt.Bot(os.environ["BALE_BOT_TOKEN"]) as bot:
+    async with bt.Bot.from_env() as bot:
         me = await bot.get_me()
         sent = await bot.send_message(chat_id, "سلام!")
         print(me.get("username"), sent["message_id"])
 ```
 
 `get_me()` و `send_message()` خروجی خام API را به‌شکل دیکشنری برمی‌گردانند. `send_message` آرگومان‌هایی مثل `reply_markup` را هم می‌پذیرد. خارج از context manager، برای بستن کلاینت از `await bot.aclose()` استفاده کنید.
+
+## ساخت کلاینت از متغیر محیطی
+
+`Bot.from_env(variable="BALE_BOT_TOKEN", *, http_client=None) -> Bot` کلاینت را از توکن یک متغیر محیطی می‌سازد. این متد همگام است و خودش در زمان ساخت هیچ درخواست شبکه‌ای ارسال نمی‌کند.
+
+| پارامتر | کاربرد |
+| --- | --- |
+| `variable: str` | نام متغیر محیطی؛ پیش‌فرض `BALE_BOT_TOKEN` |
+| `http_client: httpx.AsyncClient \| None` | کلاینت HTTP اختیاری برای آزمون، تنظیمات خاص شبکه یا استفادهٔ مجدد |
+
+```python
+async with bt.Bot.from_env() as bot:       # BALE_BOT_TOKEN
+    print(await bot.get_me())
+
+async with bt.Bot.from_env("SUPPORT_BOT_TOKEN") as support:
+    print(await support.get_me())
+```
+
+قبل از ساخت هر کلاینت، متغیر مربوط به همان بازو را تنظیم کنید. اگر متغیر انتخابی وجود نداشته باشد یا مقدار آن خالی یا فقط فاصله باشد، `ValueError` با نام متغیر برمی‌گردد، بدون نمایش مقدار توکن. متغیر دلخواه به متغیر پیش‌فرض fallback نمی‌کند. این متد فایل `.env` را به‌طور خودکار نمی‌خواند. سازندهٔ `Bot(token, *, http_client=None)` همچنان بدون تغییر است.
+
+اگر کلاینت HTTP را خودتان تزریق کرده‌اید، مسئول بستن آن نیز خودتان هستید؛ در غیر این صورت Batoon با خروج از `async with` یا `await bot.aclose()` کلاینت متعلق به خودش را می‌بندد.
 
 ## گرفتن اطلاعات گفتگو
 
