@@ -47,6 +47,22 @@ class App:
             return self.router.on_message(handler)
         return self.router.on_message(handler)
 
+    @overload
+    def on_edited_message(self, handler: MessageHandler) -> MessageHandler: ...
+
+    @overload
+    def on_edited_message(
+        self, handler: MessageFilter,
+    ) -> Callable[[MessageHandler], MessageHandler]: ...
+
+    def on_edited_message(
+        self, handler: MessageHandler | MessageFilter,
+    ) -> MessageHandler | Callable[[MessageHandler], MessageHandler]:
+        """Register a handler for edited messages only."""
+        if isinstance(handler, MessageFilter):
+            return self.router.on_edited_message(handler)
+        return self.router.on_edited_message(handler)
+
     def callback(self, data: str) -> Callable[[CallbackHandler], CallbackHandler]:
         return self.router.callback(data)
 

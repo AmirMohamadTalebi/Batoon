@@ -39,6 +39,7 @@
 | محدود کردن فرمان به گفتگوی مشخص | `@router.command("pin", filter=bt.filters.chat_id(group_id))` |
 | خواندن متن بعد از فرمان | `message.command_args` |
 | گرفتن پیام عمومی | `@router.on_message` |
+| دریافت [ویرایش پیام](routing.md#edited-messages) | `@app.on_edited_message` یا `@router.on_edited_message(bt.filters.text)` |
 | گرفتن متن دقیق یا عکس | `@router.on_message(bt.filters.text("سلام"))` یا `@router.on_message(bt.filters.photo)` |
 | ترکیب شرط‌های پیام | `(f.photo \| f.video) & f.chat_type("private")` یا `f.text & ~f.sender_id(admin_id)` با `f = bt.filters` |
 

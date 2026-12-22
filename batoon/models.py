@@ -370,12 +370,14 @@ class Message:
         return cls(data["message_id"], Chat.from_dict(data["chat"]), data.get("text"), data, bot, update_id=update_id)
 
     @classmethod
-    def _from_optional_dict(cls, bot: Bot, data: object) -> Self | None:
+    def _from_optional_dict(
+        cls, bot: Bot, data: object, *, update_id: int | None = None,
+    ) -> Self | None:
         if not isinstance(data, dict) or type(data.get("message_id")) is not int:
             return None
         if _entity_data(data.get("chat")) is None:
             return None
-        return cls.from_dict(bot, data)
+        return cls.from_dict(bot, data, update_id=update_id)
 
     @property
     def reply_to_message(self) -> Message | None:
@@ -510,6 +512,7 @@ class Update:
     message: Message | None
     raw: dict[str, Any] = field(repr=False)
     callback_query: CallbackQuery | None = None
+    edited_message: Message | None = field(default=None, kw_only=True)
 
     @classmethod
     def from_dict(cls, bot: Bot, data: dict[str, Any]) -> Self:
@@ -524,4 +527,7 @@ class Update:
             CallbackQuery.from_dict(bot, callback_data, update_id=update_id)
             if isinstance(callback_data, dict) else None
         )
-        return cls(update_id, message, data, callback)
+        edited_message = Message._from_optional_dict(bot, data.get("edited_message"), update_id=update_id)
+        if edited_message is None:
+            return cls(update_id, message, data, callback)
+        return cls(update_id, message, data, callback, edited_message=edited_message)

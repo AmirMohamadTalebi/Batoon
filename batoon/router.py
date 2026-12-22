@@ -22,6 +22,8 @@ class Router:
         self._commands: dict[str, tuple[MessageHandler, MessageFilter | None]] = {}
         self._message: MessageHandler | None = None
         self._filtered_messages: list[tuple[MessageFilter, MessageHandler]] = []
+        self._edited_message: MessageHandler | None = None
+        self._filtered_edited_messages: list[tuple[MessageFilter, MessageHandler]] = []
         self._callback: CallbackHandler | None = None
         self._callbacks_by_data: dict[str, CallbackHandler] = {}
 
@@ -55,6 +57,27 @@ class Router:
         self._message = handler
         return handler
 
+    @overload
+    def on_edited_message(self, handler: MessageHandler) -> MessageHandler: ...
+
+    @overload
+    def on_edited_message(
+        self, handler: MessageFilter,
+    ) -> Callable[[MessageHandler], MessageHandler]: ...
+
+    def on_edited_message(
+        self, handler: MessageHandler | MessageFilter,
+    ) -> MessageHandler | Callable[[MessageHandler], MessageHandler]:
+        """Register a handler for edited messages only."""
+        if isinstance(handler, MessageFilter):
+            def register(filtered_handler: MessageHandler) -> MessageHandler:
+                self._filtered_edited_messages.append((handler, filtered_handler))
+                return filtered_handler
+
+            return register
+        self._edited_message = handler
+        return handler
+
     def on_callback(self, handler: CallbackHandler) -> CallbackHandler:
         self._callback = handler
         return handler
@@ -73,7 +96,7 @@ class Router:
             update = Update.from_dict(bot, update)
         elif any(
             event is not None and event._bot is not bot
-            for event in (update.message, update.callback_query)
+            for event in (update.message, update.callback_query, update.edited_message)
         ):
             raise ValueError("This Update belongs to a different Bot instance.")
         message = update.message
@@ -102,6 +125,14 @@ class Router:
                 callback_handler = self._callbacks_by_data.get(callback.data, callback_handler)
             if callback_handler is not None:
                 await callback_handler(callback)
+        elif update.edited_message is not None:
+            edited = update.edited_message
+            edited_handler = next(
+                (handler for condition, handler in self._filtered_edited_messages if condition.matches(edited)),
+                self._edited_message,
+            )
+            if edited_handler is not None:
+                await edited_handler(edited)
 
 
 async def start_polling(
