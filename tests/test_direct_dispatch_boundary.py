@@ -40,6 +40,50 @@ class DirectDispatchBoundaryTests(unittest.IsolatedAsyncioTestCase):
             h.assert_not_awaited()
         self.assertFalse(app.bot.mock_calls)
 
+    async def test_typed_and_raw_callback_fields_rejected_before_dispatch(self):
+        def no_http(_):
+            self.fail("Inspecting a callback must not use HTTP.")
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(no_http)) as client:
+            app = bt.App(bt.Bot("synthetic-test-token", http_client=client))
+            exact, group, fallback = AsyncMock(), AsyncMock(), AsyncMock()
+            app.callback("topic:exact")(exact)
+            app.callback_group("topic")(group)
+            app.on_callback(fallback)
+            cases = (
+                ("private-id", []), ("private-id", {"private-field": 1}),
+                ("private-id", 4), ("private-id", False),
+                (7, "topic:exact"), ([], "topic:any"), (None, None),
+            )
+            for callback_id, data in cases:
+                raw = {"update_id": 17, "callback_query": {"id": callback_id, "data": data}}
+                typed = bt.Update.from_dict(app.bot, raw)
+                for event in (raw, typed):
+                    with self.assertRaises(ValueError) as ctx:
+                        await app.dispatch(event)
+                    self.assertEqual(str(ctx.exception), "Cannot dispatch an invalid callback query.")
+                    self.assertIsNone(ctx.exception.__context__)
+            exact.assert_not_awaited()
+            group.assert_not_awaited()
+            fallback.assert_not_awaited()
+
+            # Manually constructed, correctly owned callbacks need no raw update, sender
+            # or origin ID; inbound strings do not acquire outgoing button byte limits.
+            for data, expected in (
+                (None, fallback), ("", fallback), ("topic:exact", exact),
+                ("topic:a:b", group), ("unmatched" * 12, fallback),
+            ):
+                callback = bt.CallbackQuery("", data, {}, app.bot)
+                await app.dispatch(bt.Update(17, None, {}, callback))
+                if expected is group:
+                    group.assert_awaited_once_with(callback, "a:b")
+                else:
+                    expected.assert_awaited_once_with(callback)
+                for handler in (exact, group, fallback):
+                    self.assertEqual(handler.await_count, int(handler is expected))
+                    handler.reset_mock()
+                self.assertIsNone(callback.update_id)
+
     async def test_typed_id_checked_without_requiring_raw_id_or_rebinding_synthetic_message(self):
         bot, other = AsyncMock(spec=bt.Bot), AsyncMock(spec=bt.Bot)
         app = bt.App(bot)

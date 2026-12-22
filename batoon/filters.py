@@ -34,8 +34,17 @@ class _TextFilter(MessageFilter):
 
     def __call__(
         self, value: str | None = None, *, contains: str | None = None,
+        starts_with: str | None = None, ends_with: str | None = None,
         ignore_case: bool = False,
     ) -> MessageFilter:
+        """Match all supplied literal text conditions, optionally ignoring case."""
+        for name, pattern in (("value", value), ("contains", contains),
+                              ("starts_with", starts_with), ("ends_with", ends_with)):
+            if pattern is not None and not isinstance(pattern, str):
+                raise TypeError(f"{name} must be a string or None.")
+        if type(ignore_case) is not bool:
+            raise TypeError("ignore_case must be a boolean.")
+
         def normalize(text: str) -> str:
             return text.casefold() if ignore_case else text
 
@@ -46,6 +55,8 @@ class _TextFilter(MessageFilter):
             return (
                 (value is None or actual == normalize(value))
                 and (contains is None or normalize(contains) in actual)
+                and (starts_with is None or actual.startswith(normalize(starts_with)))
+                and (ends_with is None or actual.endswith(normalize(ends_with)))
             )
 
         return MessageFilter(matches)

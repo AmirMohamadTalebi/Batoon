@@ -189,6 +189,60 @@ class RouterTests(unittest.IsolatedAsyncioTestCase):
         for handler in (first, second, fallback):
             handler.assert_awaited_once()
 
+    async def test_text_prefix_and_suffix_match_literals_and_use_normal_routing_order(self):
+        bot = AsyncMock(spec=bt.Bot)
+        app = bt.App(bot)
+        handler, general = AsyncMock(), AsyncMock()
+        trigger = bt.filters.text(starts_with="STRASSE ", contains="پرونده",
+                                  ends_with=".PDF", ignore_case=True)
+        app.on_message(trigger)(handler)
+        app.on_message(bt.filters.text)(general)
+        for index, text in enumerate((
+            "Straße پرونده.pdf", " Straße پرونده.pdf", "Straße پروندهXpdf",
+            "Straße گزارش.pdf", "Straße پرونده.pdf ", None,
+        ), 1):
+            await app.dispatch(message_update(index, text))
+        handler.assert_awaited_once()
+        self.assertEqual(handler.await_args.args[0].text, "Straße پرونده.pdf")
+        self.assertEqual(general.await_count, 4)
+        self.assertFalse(bot.mock_calls)
+
+    def test_text_factory_preserves_literal_and_empty_patterns_with_and_semantics(self):
+        bot = AsyncMock(spec=bt.Bot)
+
+        def matches(condition, text):
+            msg = bt.Message.from_dict(bot, message_update(1, text)["message"])
+            return condition.matches(msg)
+
+        text = bt.filters.text
+        for condition in (text, text(), text(None, contains=None), text(contains=""),
+                          text(starts_with="", ends_with="")):
+            self.assertTrue(matches(condition, " متن "))
+            self.assertTrue(matches(condition, ""))
+            self.assertFalse(matches(condition, None))
+        self.assertTrue(matches(text(""), ""))
+        self.assertFalse(matches(text(""), " "))
+        self.assertTrue(matches(text("سلام 👋", starts_with="سلام", ends_with="👋"), "سلام 👋"))
+        self.assertFalse(matches(text("سلام 👋", ends_with="👋🏽"), "سلام 👋"))
+        self.assertTrue(matches(text(starts_with="[🌱"), "[🌱سلام"))
+        self.assertFalse(matches(text(starts_with="é", ignore_case=True), "e\u0301"))
+        self.assertFalse(matches(text(ends_with=".PDF"), "name.pdf"))
+
+    def test_text_factory_rejects_wrong_types_before_registration_or_dispatch(self):
+        create = bt.filters.text
+        class InvalidPattern:
+            def __repr__(self):
+                raise AssertionError("invalid pattern must not be displayed")
+
+        bad = InvalidPattern()
+        for argument in ("value", "contains", "starts_with", "ends_with"):
+            for invalid in (bad, 42, True, ("one", "two"), b"raw"):
+                with self.subTest(argument=argument), self.assertRaisesRegex(TypeError, argument):
+                    create(**{argument: invalid})
+        for invalid in (bad, 1, 0, "false", None):
+            with self.assertRaisesRegex(TypeError, "ignore_case"):
+                create("text", ignore_case=invalid)
+
     async def test_callback_specific_and_fallback(self):
         router = bt.Router()
         specific, fallback = AsyncMock(), AsyncMock()

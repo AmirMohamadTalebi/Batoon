@@ -108,6 +108,41 @@ class DocumentationExamplesTest(unittest.TestCase):
         self.assertEqual(len(clients), 1)
         self.assertTrue(clients[0].is_closed, "App.run did not close its own HTTP client")
 
+    def test_documented_text_boundaries_route_only_matching_messages(self):
+        document = "docs/filters.md"
+        source, = [block for block in self.read_python_blocks(document)
+                   if "async def confirm_order_text(" in block]
+        scope = {"__name__": "text_boundaries_example"}
+        exec(compile(source, document, "exec"), scope)
+        bt, router = scope["bt"], scope["router"]
+        sent = []
+
+        def fake_bale(request):
+            self.assertTrue(request.url.path.endswith("/sendMessage"))
+            payload = json.loads(request.content)
+            sent.append(payload)
+            return httpx.Response(200, json={"ok": True, "result": {
+                "message_id": 99, "chat": CHAT, "text": payload["text"],
+            }})
+
+        async def exercise():
+            async with httpx.AsyncClient(
+                transport=httpx.MockTransport(fake_bale), trust_env=False,
+            ) as http:
+                bot = bt.Bot(TOKEN, http_client=http)
+                for uid, text in enumerate(
+                    ("سفارش: ۲۵!", "سلام سفارش: ۲۵!", "سفارش: ۲۵؟", "سفارش: ۲۵! ", None), 1,
+                ):
+                    payload = {"message_id": uid, "chat": CHAT}
+                    if text is not None:
+                        payload["text"] = text
+                    await router.dispatch(bot, {"update_id": uid, "message": payload})
+
+        asyncio.run(exercise())
+        self.assertEqual(sent, [{
+            "chat_id": 42, "reply_to_message_id": 1, "text": "متن سفارش دریافت شد.",
+        }])
+
     def test_membership_demo_sends_one_group_reply_and_no_private_messages(self):
         document = "docs/filters.md"
         source, = [block for block in self.read_python_blocks(document)

@@ -918,6 +918,10 @@ def _valid_update_id(value: object) -> bool:
     return type(value) is int and value >= 0
 
 
+def _valid_callback_fields(callback_id: object, data: object) -> bool:
+    return isinstance(callback_id, str) and (data is None or isinstance(data, str))
+
+
 def _raw_update_problem(item: object) -> str | None:
     """Return only static diagnostics; unknown lanes are intentionally permitted."""
     if not isinstance(item, dict) or not _valid_update_id(item.get("update_id")):
@@ -934,8 +938,8 @@ def _raw_update_problem(item: object) -> str | None:
             return f"an invalid {key}"
     callback = item.get("callback_query")
     if callback is not None and (
-        not isinstance(callback, dict) or not isinstance(callback.get("id"), str)
-        or (callback.get("data") is not None and not isinstance(callback["data"], str))
+        not isinstance(callback, dict)
+        or not _valid_callback_fields(callback.get("id"), callback.get("data"))
     ):
         return "an invalid callback query"
     if item.get("pre_checkout_query") is not None:
