@@ -42,6 +42,12 @@
 
 `await bot.set_my_settings(can_join_groups=..., has_topics_enabled=..., allows_users_to_create_topics=...)` نتیجهٔ بولی می‌دهد. هر گزینه یک `bool` اختیاری می‌پذیرد. [مثال تنظیم عضویت و تاپیک](client.md)
 
+## دریافت دستی آپدیت و ارسال مخاطب/موقعیت
+
+- `await bot.get_updates(offset=None, limit=None, timeout=None)` یک درخواست دستی و فهرست Update برمی‌گرداند. offset ممکن است رویدادهای قبلی را تأیید کند؛ [راهنمای دریافت دستی](updates.md).
+- `await bot.send_contact(chat_id, phone_number, first_name, *, last_name=None, reply_to_message_id=None, reply_markup=None)` مدل Message برمی‌گرداند.
+- `await bot.send_location(chat_id, latitude, longitude, *, horizontal_accuracy=None, reply_to_message_id=None, reply_markup=None)` مدل Message برمی‌گرداند. [نمونه‌ها و نکات حریم خصوصی](client.md).
+
 ## آلبوم عکس و ویدیو
 
 `AlbumPhoto(media: str | Path, caption=None)` و `AlbumVideo(media: str | Path, caption=None, width=None, height=None, duration=None, thumbnail=None)` مدل ورودی آلبوم هستند. برای فایل محلی `Path` و برای شناسه یا URL رشته بدهید. `await bot.send_media_group(chat_id, media, *, reply_to_message_id=None)` فهرست مدل‌های Message را برمی‌گرداند. [مثال، محدودیت‌ها و جزئیات ارسال آلبوم](media.md).
@@ -64,6 +70,9 @@
 | `File` | خروجی `await bot.get_file(file_id)`، شامل `file_id`، `file_unique_id`، حجم، مسیر و پاسخ خام |
 | `Message` | `update_id: int \| None` (شناسهٔ رویداد ورودی، نه پیام)، `message_id`، `chat: Chat`، `text: str \| None`، `command_args: str`، `reply_to_message: Message \| None` و `raw`. متد `reply(text, **params)` ناهمگام است و مدل پیام ارسال‌شده را می‌دهد |
 | `CallbackQuery` | `update_id: int \| None` (شناسهٔ رویداد ورودی)، `id`، `data: str \| None` و `raw`. متد ناهمگام `answer(text=None, *, show_alert=False)` نتیجهٔ بولی را برمی‌گرداند. [حالت‌های پاسخ](callbacks.md) |
+| `Contact` | مدل کارت مخاطب؛ `phone_number`، `first_name`، `last_name` و `user_id` اختیاری از طریق `message.contact` |
+| `Location` | `latitude` و `longitude`؛ از طریق `message.location` |
+| `WebAppData` | `data: str` دادهٔ خام و غیرقابل‌اعتماد مینی‌اپ؛ از طریق `message.web_app_data` |
 | `Update` | `update_id`، `message: Message \| None` برای پیام تازه، `edited_message: Message \| None` برای ویرایش، `callback_query: CallbackQuery \| None` و `raw` |
 
 `Message.from_dict(bot, data)`، `CallbackQuery.from_dict(bot, data)` و `Update.from_dict(bot, data)` دادهٔ خام بله را به مدل تبدیل می‌کنند. Bot به مدل متصل است تا `reply()` و `answer()` بتوانند درخواست بفرستند. مدل‌های یک Update آماده باید به همان Bot تعلق داشته باشند؛ Router در صورت اختلاف پیش از اجرای هندلر خطای ValueError می‌دهد. شناسهٔ رویداد از Update.from_dict به مدل پیام تازه، پیام ویرایش‌شده یا callback ورودی منتقل می‌شود؛ مدل مستقل یا پیام ارسال‌شده به‌صورت پیش‌فرض update_id=None دارد. [راهنمای App](app.md).

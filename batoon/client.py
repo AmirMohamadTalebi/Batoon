@@ -10,7 +10,7 @@ from urllib.parse import quote, urlsplit
 import httpx
 
 from .keyboard import InlineKeyboard, ReplyKeyboardMarkup, ReplyKeyboardRemove
-from .models import BotCommand, ChatFullInfo, ChatMember, File, ForumTopic, Message, WebhookInfo
+from .models import BotCommand, ChatFullInfo, ChatMember, File, ForumTopic, Message, Update, WebhookInfo
 from .album import AlbumPhoto, AlbumVideo, _prepare_album
 
 API_BASE_URL = "https://tapi.bale.ai"
@@ -18,6 +18,17 @@ ChatAction = Literal[
     "typing", "upload_photo", "record_video", "upload_video",
     "record_voice", "upload_voice", "choose_sticker",
 ]
+
+
+_ReplyMarkup = InlineKeyboard | ReplyKeyboardMarkup | ReplyKeyboardRemove | dict[str, Any]
+
+
+def _check_location_value(name: str, value: float, minimum: float, maximum: float) -> None:
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        raise TypeError(f"{name} must be an int or float.")
+    # A bounded comparison also rejects NaN and infinity.
+    if not minimum <= value <= maximum:
+        raise ValueError(f"{name} must be between {minimum:g} and {maximum:g}.")
 
 
 class BatoonError(Exception):
@@ -174,6 +185,47 @@ class Bot:
 
     async def get_me(self) -> dict[str, Any]:
         return await self.call("getMe")
+
+    async def get_updates(
+        self, *, offset: int | None = None, limit: int | None = None, timeout: int | None = None,
+    ) -> list[Update]:
+        """Request one batch. A supplied offset may acknowledge or discard queued updates."""
+        params: dict[str, int] = {}
+        for key, value in (("offset", offset), ("limit", limit), ("timeout", timeout)):
+            if value is not None:
+                if type(value) is not int:
+                    raise TypeError(f"{key} must be an integer.")
+                params[key] = value
+        if limit is not None and not 1 <= limit <= 100:
+            raise ValueError("limit must be between 1 and 100.")
+        if timeout is not None and timeout < 0:
+            raise ValueError("timeout must be non-negative.")
+
+        result = await self.call("getUpdates", **params)
+        if not isinstance(result, list):
+            raise ResponseError("getUpdates did not return an array of updates.")
+        updates: list[Update] = []
+        for item in result:
+            if not isinstance(item, dict) or type(item.get("update_id")) is not int or item["update_id"] < 0:
+                raise ResponseError("getUpdates returned an invalid update identifier.")
+            for key in ("message", "edited_message"):
+                body = item.get(key)
+                if body is None:
+                    continue
+                if (
+                    not isinstance(body, dict) or type(body.get("message_id")) is not int
+                    or not isinstance(body.get("chat"), dict) or type(body["chat"].get("id")) is not int
+                    or (body.get("text") is not None and not isinstance(body["text"], str))
+                ):
+                    raise ResponseError(f"getUpdates returned an invalid {key}.")
+            callback = item.get("callback_query")
+            if callback is not None and (
+                not isinstance(callback, dict) or not isinstance(callback.get("id"), str)
+                or (callback.get("data") is not None and not isinstance(callback["data"], str))
+            ):
+                raise ResponseError("getUpdates returned an invalid callback query.")
+            updates.append(Update.from_dict(self, item))
+        return updates
 
     async def set_webhook(self, url: str) -> bool:
         """Set the webhook URL; an empty string unsets it."""
@@ -506,6 +558,64 @@ class Bot:
         self, chat_id: int | str, text: str, **params: Any,
     ) -> dict[str, Any]:
         return await self.call("sendMessage", chat_id=chat_id, text=text, **params)
+
+    async def send_contact(
+        self, chat_id: int | str, phone_number: str | int, first_name: str, *,
+        last_name: str | None = None, reply_to_message_id: int | None = None,
+        reply_markup: _ReplyMarkup | None = None,
+    ) -> Message:
+        """Send a contact card. Use a string to preserve leading zeros and a '+' prefix."""
+        if not isinstance(phone_number, (str, int)) or isinstance(phone_number, bool):
+            raise TypeError("phone_number must be a string or an integer.")
+        if isinstance(phone_number, str) and not phone_number.strip():
+            raise ValueError("phone_number must not be blank.")
+        if isinstance(phone_number, int) and phone_number <= 0:
+            raise ValueError("An integer phone_number must be positive.")
+        if not isinstance(first_name, str):
+            raise TypeError("first_name must be a string.")
+        if not first_name.strip():
+            raise ValueError("first_name must not be blank.")
+        if last_name is not None and not isinstance(last_name, str):
+            raise TypeError("last_name must be a string or None.")
+
+        params: dict[str, Any] = {
+            "chat_id": chat_id, "phone_number": phone_number, "first_name": first_name,
+        }
+        if last_name is not None:
+            params["last_name"] = last_name
+        return await self._send_contact_or_location(
+            "sendContact", params, reply_to_message_id, reply_markup,
+        )
+
+    async def send_location(
+        self, chat_id: int | str, latitude: float, longitude: float, *,
+        horizontal_accuracy: float | None = None, reply_to_message_id: int | None = None,
+        reply_markup: _ReplyMarkup | None = None,
+    ) -> Message:
+        """Send a static map point; horizontal_accuracy is an optional radius in meters."""
+        _check_location_value("latitude", latitude, -90, 90)
+        _check_location_value("longitude", longitude, -180, 180)
+        params: dict[str, Any] = {"chat_id": chat_id, "latitude": latitude, "longitude": longitude}
+        if horizontal_accuracy is not None:
+            _check_location_value("horizontal_accuracy", horizontal_accuracy, 0, 1500)
+            params["horizontal_accuracy"] = horizontal_accuracy
+        return await self._send_contact_or_location(
+            "sendLocation", params, reply_to_message_id, reply_markup,
+        )
+
+    async def _send_contact_or_location(
+        self, method: str, params: dict[str, Any], reply_to_message_id: int | None,
+        reply_markup: _ReplyMarkup | None,
+    ) -> Message:
+        if reply_to_message_id is not None:
+            params["reply_to_message_id"] = reply_to_message_id
+        if reply_markup is not None:
+            params["reply_markup"] = reply_markup
+        result = await self.call(method, **params)
+        message = Message._from_optional_dict(self, result)
+        if message is None:
+            raise ResponseError(f"{method} did not return a message.")
+        return message
 
     async def send_photo(self, chat_id: int | str, photo: Path | str, **params: Any) -> Message:
         return await self._send_media("sendPhoto", "photo", chat_id, photo, params)

@@ -89,6 +89,15 @@
 
 [نوع‌های دکمه و گزینه‌های بیشتر بله](keyboard.md) · [تطبیق و پاسخ callback](callbacks.md)
 
+## ارسال مخاطب و موقعیت
+
+| کار | سینتکس |
+| --- | --- |
+| ارسال کارت مخاطب | `await bot.send_contact(chat_id, phone_number, "نام مخاطب")` |
+| ارسال نقطهٔ ثابت روی نقشه | `await bot.send_location(chat_id, latitude, longitude)` |
+
+[نمونه و جزئیات پارامترها](client.md#send-contact-location)
+
 ## ارسال و دانلود فایل
 
 | کار | سینتکس |

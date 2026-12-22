@@ -11,6 +11,7 @@ from .keyboard import (
 )
 from .models import (
     BotCommand, CallbackQuery, Chat, ChatFullInfo, ChatMember, ChatPhoto, Document, File,
+    Contact, Location, WebAppData,
     ForumTopic, ForumTopicCreated, Message, PhotoSize, Update, User, Video, WebhookInfo,
 )
 from .offset_store import SQLiteOffsetStore
@@ -22,6 +23,7 @@ __all__ = [
     "ChatFullInfo", "ChatMember", "ChatPhoto", "Document", "InlineButton",
     "File", "FileTooLargeError", "FileUnavailableError", "ForumTopic", "ForumTopicCreated", "InlineKeyboard",
     "InlineRow", "KeyboardButton", "Message", "NetworkError", "OffsetStore",
+    "Contact", "Location", "WebAppData",
     "PhotoSize", "ReplyKeyboardMarkup", "ReplyKeyboardRemove", "ResponseError", "Router", "SQLiteOffsetStore", "Update", "User",
     "Video", "WebhookInfo", "filters", "run_polling", "start_polling",
 ]

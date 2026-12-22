@@ -168,6 +168,36 @@ async def support_topic(message: bt.Message):
 
 شناسه‌ها را با مقادیر گفتگوی خودتان جایگزین کنید. شناسهٔ تاپیک را می‌توانید از `topic.message_thread_id` بعد از ساخت موضوع یا از `message.message_thread_id` در پیام دریافتی بخوانید. [راهنمای کار با تاپیک](client.md)
 
+## دریافت مخاطب، موقعیت و دادهٔ مینی‌اپ
+
+وقتی کاربر کارت مخاطب یا موقعیتی روی نقشه را می‌فرستد، لازم نیست خودتان دیکشنری پیام را باز کنید. از این سه فیلتر **بدون پرانتز** استفاده کنید:
+
+| فیلتر | دادهٔ قابل خواندن در همان پیام |
+| --- | --- |
+| `f.contact` | `message.contact` از نوع `Contact`؛ شمارهٔ تلفن (`phone_number`) و نام (`first_name`) رشته‌اند. نام خانوادگی (`last_name`) و شناسهٔ کاربر (`user_id`) ممکن است `None` باشند. |
+| `f.location` | `message.location` از نوع `Location`؛ `latitude` عرض و `longitude` طول جغرافیایی است. عدد صفر معتبر است. |
+| `f.web_app_data` | `message.web_app_data` از نوع `WebAppData`؛ `data` یک رشته است. کتابخانه آن را به JSON تبدیل یا اجرا نمی‌کند. |
+
+مثلاً در رباتی که `app` را ساخته‌اید، این هندلر فقط فرمی با گزینهٔ مشخص و شناخته‌شده را می‌پذیرد:
+
+```python
+from batoon import filters as f
+
+@app.on_message(f.web_app_data & f.chat_type("private"))
+async def form_result(message):
+    result = message.web_app_data
+    if result is None or result.data != "preview":
+        await message.reply("این گزینه شناخته‌شده نیست.")
+        return
+    await message.reply("پیش‌نمایش انتخاب شد.")
+```
+
+اگر داده وجود نداشته باشد یا فیلدهای ضروری آن قابل خواندن نباشند، ویژگی متناظر `None` است و فیلتر تطبیق ندارد. `message.raw` دست‌نخورده می‌ماند. این فیلترها روی دریافت پیام کار می‌کنند؛ خودشان از کسی شماره یا موقعیت درخواست نمی‌کنند.
+
+**حریم خصوصی:** کارت مخاطب لزوماً متعلق به فرستنده نیست. شماره، نام یا مختصات را در گزارش عمومی چاپ نکنید؛ فقط در صورت نیاز و با اطلاع کاربر آن‌ها را نگه دارید. دادهٔ مینی‌اپ می‌تواند ساختگی باشد: نوع و مقدارهای مجاز را بررسی کنید. پذیرفتن متن «مدیر» یا «پرداخت شد» به معنای تأیید هویت یا پرداخت نیست.
+
+مرجع بله: [Contact](https://docs.bale.ai/#contact)، [Location](https://docs.bale.ai/#location) و [WebAppData](https://docs.bale.ai/#webappdata).
+
 ## عکس و کپشن
 
 `message.photo` یک tuple از همهٔ اندازه‌هایی است که بله فرستاده. هر `PhotoSize` پنج فیلد دارد.

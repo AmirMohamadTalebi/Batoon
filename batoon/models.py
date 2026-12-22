@@ -26,6 +26,28 @@ class WebhookInfo:
 
 
 @dataclass(frozen=True, slots=True)
+class Contact:
+    """Shared contact card; the contact need not be the message sender."""
+    phone_number: str = field(repr=False)
+    first_name: str = field(repr=False)
+    last_name: str | None = field(default=None, repr=False)
+    user_id: int | None = field(default=None, repr=False)
+
+
+@dataclass(frozen=True, slots=True)
+class Location:
+    """Point shared in a message, in degrees."""
+    latitude: float = field(repr=False)
+    longitude: float = field(repr=False)
+
+
+@dataclass(frozen=True, slots=True)
+class WebAppData:
+    """Untrusted text from a Mini App; not parsed or executed by Batoon."""
+    data: str = field(repr=False)
+
+
+@dataclass(frozen=True, slots=True)
 class ForumTopic:
     message_thread_id: int
     name: str
@@ -330,6 +352,37 @@ class Message:
     def document(self) -> Document | None:
         data = self.raw.get("document")
         return Document.from_dict(data) if isinstance(data, dict) else None
+
+    @property
+    def contact(self) -> Contact | None:
+        item = self.raw.get("contact")
+        if not isinstance(item, dict):
+            return None
+        phone, first = item.get("phone_number"), item.get("first_name")
+        if not isinstance(phone, str) or not isinstance(first, str):
+            return None
+        last, user_id = item.get("last_name"), item.get("user_id")
+        return Contact(phone, first, last if isinstance(last, str) else None,
+                       user_id if type(user_id) is int else None)
+
+    @property
+    def location(self) -> Location | None:
+        item = self.raw.get("location")
+        if not isinstance(item, dict):
+            return None
+        lat, lon = item.get("latitude"), item.get("longitude")
+        if type(lat) not in (int, float) or not -90 <= lat <= 90:
+            return None
+        if type(lon) not in (int, float) or not -180 <= lon <= 180:
+            return None
+        return Location(latitude=float(lat), longitude=float(lon))
+
+    @property
+    def web_app_data(self) -> WebAppData | None:
+        item = self.raw.get("web_app_data")
+        if isinstance(item, dict) and isinstance(item.get("data"), str):
+            return WebAppData(item["data"])
+        return None
 
     @property
     def caption(self) -> str | None:
