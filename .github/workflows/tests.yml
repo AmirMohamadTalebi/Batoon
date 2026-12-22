@@ -53,7 +53,7 @@ jobs:
                   "test_setup", "test_album", "test_incoming_data", "test_inbound_media",
                   "test_message_entities", "test_passive_payments", "test_reply_keyboard",
                   "test_invoice_actions", "test_router_composition", "test_route_manifest", "test_pre_checkout_routing",
-                  "test_bound_state", "test_sqlite_state", "test_conversation_state", "test_atomic_offset", "test_keyed_offsets",
+                  "test_bound_state", "test_sqlite_state", "test_conversation_state", "test_atomic_offset", "test_keyed_offsets", "test_callback_state", "test_response_boundary",
                   "test_webhook_receipts", "test_bot_api_docs", "test_cli", "test_filter_spec", "test_project_stores", "test_action_spec", "test_workflow_spec",
               },
               "batoon/__main__.py": {"test_cli"},
@@ -63,7 +63,7 @@ jobs:
               "batoon/project_stores.py": {"test_project_stores"},
               "batoon/webhook_receipts.py": {"test_webhook_receipts"},
               "batoon/album.py": {"test_album"},
-              "batoon/app.py": DOC_EXAMPLES | {"test_app", "test_setup", "test_edited_messages", "test_router_composition", "test_route_manifest", "test_pre_checkout_routing", "test_bound_state", "test_conversation_state", "test_polling_lifecycle"},
+              "batoon/app.py": DOC_EXAMPLES | {"test_app", "test_setup", "test_edited_messages", "test_router_composition", "test_route_manifest", "test_pre_checkout_routing", "test_bound_state", "test_conversation_state", "test_polling_lifecycle", "test_callback_state"},
               "batoon/invoices.py": {"test_invoice_actions"},
               "batoon/state.py": {"test_conversation_state", "test_sqlite_state", "test_bound_state", "test_state_survey_docs"},
               "batoon/sqlite_state.py": {"test_sqlite_state", "test_bound_state", "test_state_survey_docs"},
@@ -72,18 +72,18 @@ jobs:
                   "test_core.APIClientTests", "test_core.PollingTests", "test_setup",
                   "test_webhook", "test_app.AppRunTests", "test_ask_review",
                   "test_get_updates", "test_retry_after", "test_send_contact_location", "test_bot_api_docs",
-                  "test_reply_keyboard", "test_passive_payments", "test_invoice_actions", "test_polling_lifecycle", "test_example_projects_docs",
+                  "test_reply_keyboard", "test_passive_payments", "test_invoice_actions", "test_polling_lifecycle", "test_example_projects_docs", "test_response_boundary", "test_message_results", "test_callback_answer", "test_mixed_update_lanes",
               },
               "batoon/router.py": DOC_EXAMPLES | {
                   "test_core.PollingTests", "test_core.RouterTests", "test_app",
                   "test_setup", "test_edited_messages", "test_incoming_data", "test_passive_payments", "test_router_composition", "test_route_manifest", "test_pre_checkout_routing",
-                  "test_polling_lifecycle", "test_offset_validation", "test_atomic_offset", "test_keyed_offsets", "test_example_projects_docs",
+                  "test_polling_lifecycle", "test_offset_validation", "test_atomic_offset", "test_keyed_offsets", "test_example_projects_docs", "test_mixed_update_lanes", "test_response_boundary",
               },
               "batoon/models.py": DOC_EXAMPLES | {
                   "test_core.APIClientTests", "test_core.RouterTests", "test_app.AppRoutingTests",
                   "test_album", "test_edited_messages", "test_get_updates", "test_inbound_media", "test_bot_api_docs",
                   "test_incoming_data", "test_invite_links", "test_message_entities",
-                  "test_passive_payments", "test_send_contact_location", "test_pre_checkout_routing",
+                  "test_passive_payments", "test_send_contact_location", "test_pre_checkout_routing", "test_message_results", "test_callback_answer", "test_callback_state", "test_mixed_update_lanes",
               },
               "batoon/keyboard.py": {
                   "test_core.KeyboardTests", "test_reply_keyboard", "test_first_project_docs",
@@ -213,3 +213,75 @@ jobs:
           python-version: ${{ matrix.python-version }}
       - run: python -m pip install .
       - run: python -m unittest discover -s tests -v
+
+  windows-smoke:
+    name: Windows smoke (Python 3.12)
+    needs: tests
+    if: ${{ !cancelled() && needs.tests.outputs.full == 'true' }}
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install and run offline smoke checks
+        shell: pwsh
+        env:
+          PYTHONUTF8: '1'
+        run: |
+          $repo = $env:GITHUB_WORKSPACE
+          $manifest = Join-Path $repo 'pyproject.toml'
+          $tests = Join-Path $repo 'tests'
+          $scratch = Join-Path $env:RUNNER_TEMP ('Batoon Windows smoke ' + [guid]::NewGuid().ToString('N'))
+          $venv = Join-Path $scratch '.venv'
+          $pythonExe = Join-Path $venv 'Scripts/python.exe'
+          New-Item -ItemType Directory -Path $scratch | Out-Null
+          Remove-Item Env:BALE_BOT_TOKEN -ErrorAction SilentlyContinue
+
+          python -m venv $venv
+          if ($LASTEXITCODE -ne 0) { throw 'Could not create the smoke-test venv.' }
+          Push-Location -LiteralPath $scratch
+          try {
+            & $pythonExe -m pip install --disable-pip-version-check $repo
+            if ($LASTEXITCODE -ne 0) { throw 'Could not install Batoon from checkout.' }
+
+            # Isolated mode and a working directory outside the checkout test the installed module.
+            @'
+          from pathlib import Path
+          import subprocess
+          import sys
+          import tomllib
+
+          import batoon
+
+          manifest = Path(sys.argv[1])
+          expected = tomllib.loads(manifest.read_text(encoding="utf-8"))["project"]["version"]
+          if not Path(batoon.__file__).resolve().is_relative_to(Path(sys.prefix).resolve()):
+              raise SystemExit("Batoon was not imported from the fresh venv.")
+
+          def cli(option):
+              return subprocess.check_output(
+                  [sys.executable, "-I", "-X", "utf8", "-m", "batoon", option],
+                  text=True, encoding="utf-8", timeout=30,
+              )
+
+          version = cli("--version").strip()
+          if version != f"Batoon {expected}":
+              raise SystemExit(f"Unexpected CLI version: {version!r}")
+          help_text = cli("--help")
+          if "python -m batoon" not in help_text or "init" not in help_text:
+              raise SystemExit("Expected CLI guide and init command in --help.")
+          print(version)
+          '@ | & $pythonExe -I -X utf8 - $manifest
+            if ($LASTEXITCODE -ne 0) { throw 'Installed CLI smoke check failed.' }
+
+            $smokeTests = @('test_cli.py', 'test_setup.py', 'test_first_project_docs.py', 'test_state_survey_docs.py', 'test_file_download.py', 'test_callback_state.py')
+            foreach ($testFile in $smokeTests) {
+              & $pythonExe -I -X utf8 -m unittest discover -s $tests -p $testFile -v
+              if ($LASTEXITCODE -ne 0) { throw "Offline smoke tests failed: $testFile" }
+            }
+          } finally {
+            Pop-Location
+          }

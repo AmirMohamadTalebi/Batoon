@@ -171,7 +171,7 @@ if event.callback_query is not None:
 | `StateStore` | قرارداد async متدهای get، set و clear روی جفت شناسهٔ گفتگو و کاربر. |
 | `MemoryStateStore()` | حافظهٔ موقت در process؛ پیش‌فرض برای هر App جداگانه. |
 | `SQLiteStateStore(path, *, project_key)` | فضای پایدار با کلید پروژهٔ جدا؛ داده رمزنگاری نشده است. |
-| `App.state_for(message) -> BoundState` | اتصال فقط‌خواندنی شناسه‌های پیامِ متعلق به همان Bot؛ عملیات get/set/clear همچنان صریح است. |
+| <code>App.state_for(message: Message &#124; CallbackQuery) -&gt; BoundState</code> | اتصال شناسهٔ گفتگو و فرستنده یا کلیک‌کنندهٔ متعلق به همان Bot؛ عملیات get/set/clear همچنان صریح است. |
 | `App(..., state_store=store)` | استفاده از ذخیره‌ساز انتخابی به‌جای حافظهٔ پیش‌فرض. |
 
 [آموزش مرحله‌ای و محدودیت‌ها](app.md#conversation-state).

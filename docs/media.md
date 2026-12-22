@@ -267,7 +267,7 @@ async def save_small_file(bot, file_id, destination):
     if info.file_size > 5_000_000:
         print("فایل بزرگ‌تر از ۵ مگابایت است.")
         return None
-    return await bot.download_file(file_id, destination)
+    return await bot.download_file(file_id, destination, max_size=5_000_000)
 
 
 saved = await save_small_file(bot, file_id, "downloads/guide.pdf")

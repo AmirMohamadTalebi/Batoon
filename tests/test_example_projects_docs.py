@@ -1,5 +1,6 @@
 """Run the complete example-project snippets using synthetic updates only."""
 
+import asyncio
 from contextlib import ExitStack, chdir, closing
 import json
 import os
@@ -9,11 +10,12 @@ import socket
 import sqlite3
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 from urllib.parse import parse_qs, urlsplit
 
 import httpx
 
+import batoon as bt
 import batoon.client as batoon_client
 
 
@@ -35,10 +37,15 @@ def message(update_id, *, chat=PRIVATE, sender=7, **fields):
     }}
 
 
-def callback(update_id, data, *, message_id=None, keyboard=None):
+def callback(update_id, data, *, message_id=None, keyboard=None, sender=7, chat=PRIVATE):
     query = {"id": f"click-{update_id}", "data": data}
+    if sender is not None:
+        query["from"] = {"id": sender}
     if message_id is not None:
-        query["message"] = {"message_id": message_id, "chat": PRIVATE, "reply_markup": keyboard}
+        query["message"] = {
+            "message_id": message_id, "chat": chat,
+            "from": {"id": 123, "is_bot": True}, "reply_markup": keyboard,
+        }
     return {"update_id": update_id, "callback_query": query}
 
 
@@ -59,12 +66,15 @@ class ExampleProjectsDocsTest(unittest.TestCase):
                 owner, method, side_effect=AssertionError(f"Network is forbidden: {method}"),
             ))
 
-    def run_doc(self, name, updates):
+    def compile_doc(self, name):
         path = DOCS / name
         blocks = re.findall(
             r"^```python[ \t]*\n(.*?)^```[ \t]*$", path.read_text(encoding="utf-8"), re.M | re.S,
         )
         self.assertEqual(len(blocks), 1, f"Expected one complete Python example in {name}")
+        return compile(blocks[0], str(path), "exec")
+
+    def run_doc(self, name, updates):
         calls, clients = [], []
         first_poll = True
 
@@ -110,7 +120,7 @@ class ExampleProjectsDocsTest(unittest.TestCase):
         # Run the documented entry point unchanged. Only HTTP behavior is faked.
         with patch.object(batoon_client.httpx, "AsyncClient", side_effect=make_client):
             with self.assertRaises(EndOfFixture):
-                exec(compile(blocks[0], str(path), "exec"), {"__name__": "__main__"})
+                exec(self.compile_doc(name), {"__name__": "__main__"})
         self.assertEqual(len(clients), 1)
         self.assertTrue(clients[0].is_closed)
         return calls
@@ -158,6 +168,77 @@ class ExampleProjectsDocsTest(unittest.TestCase):
             ("answerCallbackQuery", {
                 "callback_query_id": f"click-{i}", "text": "پیام سفارش در دسترس نیست.",
             }) for i in (1, 2)
+        ])
+
+    def test_order_rejects_other_clickers_missing_sender_wrong_chat_unknown_and_replayed_prompt(self):
+        calls = self.run_doc("order-confirmation.md", [
+            message(1, chat=GROUP, sender=None, text="/order"),
+            message(2, chat=GROUP, sender=7, text="/order"),
+            callback(3, "confirm", message_id=502, sender=8, chat=GROUP),
+            callback(4, "cancel", message_id=502, sender=None, chat=GROUP),
+            callback(5, "confirm", message_id=502, sender=7, chat=PRIVATE),
+            callback(6, "cancel", message_id=999, sender=7, chat=GROUP),
+            callback(7, "confirm", message_id=502, sender=7, chat=GROUP),
+            callback(8, "cancel", message_id=502, sender=7, chat=GROUP),
+        ])
+        self.assertEqual([method for method, _ in calls], [
+            "sendMessage",
+            "answerCallbackQuery", "answerCallbackQuery", "answerCallbackQuery", "answerCallbackQuery",
+            "answerCallbackQuery", "editMessageText", "answerCallbackQuery",
+        ])
+        self.assertEqual(calls[0][1]["reply_to_message_id"], 2)
+        self.assertEqual(calls[0][1]["chat_id"], GROUP["id"])
+        for call_index, click_id in ((1, 3), (2, 4), (3, 5), (4, 6), (7, 8)):
+            self.assertEqual(calls[call_index][1], {
+                "callback_query_id": f"click-{click_id}",
+                "text": "این سفارش برای شما نیست یا دیگر باز نیست.", "show_alert": True,
+            })
+        self.assertEqual(calls[5][1], {"callback_query_id": "click-7"})
+        self.assertEqual(calls[6][1], {
+            "chat_id": GROUP["id"], "message_id": 502,
+            "text": "سفارش تأیید شد ✅", "reply_markup": {"inline_keyboard": []},
+        })
+
+    def test_order_claims_menu_before_waiting_for_callback_acknowledgment(self):
+        # Let the exact example register its handlers but leave polling stopped.
+        idle_http = AsyncMock(spec=httpx.AsyncClient)
+        with (
+            patch.object(bt, "run_polling") as stopped,
+            patch.object(batoon_client.httpx, "AsyncClient", return_value=idle_http),
+        ):
+            exec(self.compile_doc("order-confirmation.md"), {"__name__": "__main__"})
+        unused_bot, router = stopped.call_args.args
+        bot = AsyncMock(spec=bt.Bot)
+        bot.send_message.return_value = {"message_id": 501, "chat": GROUP}
+        calls = []
+
+        async def answer(method, **data):
+            calls.append((method, data))
+            if data.get("callback_query_id") == "click-2":
+                # Deliver a second authorized click before the first ack completes.
+                await router.dispatch(bot, callback(3, "cancel", message_id=501, chat=GROUP))
+            return True
+
+        bot.call.side_effect = answer
+
+        async def run():
+            try:
+                await router.dispatch(bot, message(1, chat=GROUP, text="/order"))
+                await router.dispatch(bot, callback(2, "confirm", message_id=501, chat=GROUP))
+            finally:
+                await unused_bot.aclose()
+
+        asyncio.run(run())
+        self.assertEqual(calls, [
+            ("answerCallbackQuery", {"callback_query_id": "click-2"}),
+            ("answerCallbackQuery", {
+                "callback_query_id": "click-3",
+                "text": "این سفارش برای شما نیست یا دیگر باز نیست.", "show_alert": True,
+            }),
+            ("editMessageText", {
+                "chat_id": GROUP["id"], "message_id": 501, "text": "سفارش تأیید شد ✅",
+                "reply_markup": {"inline_keyboard": []},
+            }),
         ])
 
     def test_only_private_admin_registers_and_public_link_survives_restart(self):

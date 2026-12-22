@@ -649,7 +649,8 @@ class Bot:
         if not isinstance(file_path, str):
             raise ResponseError("getFile did not return a file path.")
         parts = file_path.split("/")
-        if any(part in {"", ".", ".."} for part in parts) or "\\" in file_path:
+        if (any(part in {"", ".", ".."} for part in parts) or "\\" in file_path
+                or any(0xD800 <= ord(ch) <= 0xDFFF for ch in file_path)):
             raise ResponseError("getFile returned an invalid file path.")
         encoded_path = "/".join(quote(part, safe="") for part in parts)
         url = f"{API_BASE_URL}/file/bot{self._token}/{encoded_path}"

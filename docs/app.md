@@ -183,7 +183,7 @@ async def choose_topic(message: bt.Message):
 
 - فقط `Message` متعلق به **همان شیء Bot** را بدهید. Bot دیگری با توکن یکسان هم همان شیء نیست. اگر فرستندهٔ کاربر یا شناسهٔ معتبر وجود نداشته باشد، `ValueError` می‌گیرید؛ وضعیت گفتگو بدون کاربر یا وضعیت عمومی ساخته نمی‌شود.
 - کلید گفتگو و کاربر همان لحظه مشخص می‌شود. تغییر بعدی دادهٔ خام پیام آن را عوض نمی‌کند. این ابزار جای بررسی مجوز کاربران را نمی‌گیرد؛ آن را روی پیام دریافتیِ معتبرِ بازوی خود به کار ببرید.
-- همان ذخیره‌ساز App استفاده می‌شود، چه حافظه باشد چه SQLite یا ذخیره‌ساز سفارشی. برای callback یا مواردی که هویت کاربر را به‌شکل دیگری تأیید کرده‌اید، فعلاً از `app.state` با شناسه‌های صریح استفاده کنید.
+- همان ذخیره‌ساز App استفاده می‌شود، چه حافظه باشد چه SQLite یا ذخیره‌ساز سفارشی. در هندلر دکمه هم `app.state_for(callback)` گفتگو را از پیام متصل و کاربر را از **خودِ کلیک** می‌گیرد؛ بنابراین وضعیت دکمه و پیام متنی همان کاربر در یک گفتگو مشترک است. اگر گفتگو یا کلیک‌کننده مشخص نباشد، `ValueError` می‌گیرید. [نمونهٔ وضعیت دکمه](callbacks.md#callback-state)
 
 <a id="sqlite-state"></a>
 
@@ -237,7 +237,7 @@ app.run(offset_store=stores.offsets)
 | --- | --- |
 | `App(bot, *, router=None, state_store=None)` | استفاده از کلاینت Bot، Router و [ذخیره‌ساز وضعیت](#conversation-state) اختیاری |
 | `App.from_env(variable="BALE_BOT_TOKEN", *, http_client=None, router=None, state_store=None)` | ساخت از محیط، با کلاینت HTTP و Router اختیاری؛ نمونهٔ App برمی‌گرداند |
-| `app.state_for(message)` | [وضعیت متصل به گفتگو و فرستندهٔ پیام](#bound-state)، بدون دسترسی خودکار به ذخیره‌ساز |
+| `app.state_for(message)` یا `app.state_for(callback)` | [وضعیت گفتگو و فرستنده یا کلیک‌کننده](#bound-state)، بدون دسترسی خودکار به ذخیره‌ساز |
 | `app.state` | دسترسی به [وضعیت گفتگو](#conversation-state) |
 | `app.bot` و `app.router` | دسترسی مستقیم به اجزای اصلی |
 | `app.describe_routes(*, include_callback_data=False)` | [گزارش فقط‌خواندنی مسیرها](routing.md#route-manifest)، بدون اجرا |

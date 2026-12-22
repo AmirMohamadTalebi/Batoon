@@ -64,15 +64,17 @@ class BoundStateTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("same-synthetic-token", str(caught.exception))
         self.assertEqual(store.mock_calls, [])
 
-    async def test_raw_and_callback_messages_rejected_without_implicit_inference(self):
+    async def test_raw_events_rejected_and_callback_without_chat_has_no_fallback(self):
         store = AsyncMock(spec=bt.MemoryStateStore)
         app = bt.App(self.bot, state_store=store)
         callback = bt.Update.from_dict(self.bot, {
             "update_id": 1, "callback_query": {"id": "mock", "from": {"id": 123}},
         }).callback_query
-        for invalid in (inbound(self.bot).raw, callback, None):
+        for invalid in (inbound(self.bot).raw, None):
             with self.subTest(kind=type(invalid).__name__), self.assertRaisesRegex(TypeError, "expects a Message"):
                 app.state_for(invalid)
+        with self.assertRaisesRegex(ValueError, "valid attached Message"):
+            app.state_for(callback)
         self.assertEqual(store.mock_calls, [])
 
     async def test_missing_malformed_or_anonymous_senders_cannot_fall_back_to_chat(self):

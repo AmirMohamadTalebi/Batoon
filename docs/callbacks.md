@@ -53,6 +53,26 @@ async def approve(callback: bt.CallbackQuery):
     await callback.answer("تأیید شد.")
 ```
 
+<a id="callback-state"></a>
+
+## نگه‌داشتن وضعیت برای کسی که دکمه را زده
+
+اگر دکمهٔ یک منو باید مرحلهٔ گفتگوی کاربر را تغییر دهد، خودِ `callback` را به `app.state_for()` بدهید. فراخوانی `app.state_for(callback.message)` درست نیست: فرستندهٔ آن پیام غالباً **بازو** است، نه کاربری که دکمه را زده. روش درست، شناسهٔ گفتگو را از پیام متصل و شناسهٔ کاربر را از `callback.sender` می‌گیرد.
+
+```python
+@app.callback("topic:install")
+async def choose_install(callback: bt.CallbackQuery):
+    try:
+        state = app.state_for(callback)
+    except ValueError:
+        await callback.answer("گفتگو یا کاربر این دکمه مشخص نیست.")
+        return
+    await state.set("choose_priority", data={"topic": "نصب"})
+    await callback.answer("موضوع ثبت شد.")
+```
+
+وقتی همین کاربر در همان گفتگو پیام متنی بفرستد، `app.state_for(message)` همان وضعیت را می‌خواند. کلید کاربران دیگر جداست، حتی اگر همان دکمه را بزنند. اگر شناسهٔ کاربر یا پیام متصل معتبر نباشد، وضعیت عمومی یا جایگزین ساخته نمی‌شود. این متد خودش چیزی ذخیره و مجوز کاربر را بررسی نمی‌کند؛ در مثال بالا نوشتن فقط با `state.set()` انجام می‌شود.
+
 ## ویرایش پیام دکمه
 
 `callback.message` پیام متصل به دکمه است. اگر بله پیام یا شناسه‌های لازم را نفرستد، مقدار آن `None` است.

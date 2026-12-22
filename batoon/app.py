@@ -5,7 +5,7 @@ import httpx
 
 from .client import Bot
 from .filters import MessageFilter
-from .models import Message, Update
+from .models import CallbackQuery, Chat, Message, Update, User
 from .route_manifest import RouteManifest
 from .router import (
     CallbackHandler, MessageHandler, OffsetStore, PollingErrorHandler, PreCheckoutHandler, Router,
@@ -35,10 +35,26 @@ class App:
             return cls(bot, router=router)
         return cls(bot, router=router, state_store=state_store)
 
-    def state_for(self, message: Message) -> BoundState:
-        """Bind state to an owned message's chat and actual sender, without store access."""
+    def state_for(self, message: Message | CallbackQuery) -> BoundState:
+        """Bind state to an owned message sender or callback clicker without store access."""
+        if isinstance(message, CallbackQuery):
+            if message._bot is not self.bot:
+                raise ValueError("This CallbackQuery belongs to a different Bot instance.")
+            attached = message.message
+            if not isinstance(attached, Message):
+                raise ValueError("Callback state requires a valid attached Message.")
+            if attached._bot is not self.bot:
+                raise ValueError("The attached Message belongs to a different Bot instance.")
+            if (not isinstance(attached.chat, Chat) or type(attached.chat.id) is not int
+                    or type(attached.message_id) is not int):
+                raise ValueError("Callback state requires a valid attached Message.")
+            clicker = message.sender
+            if not isinstance(clicker, User) or type(clicker.id) is not int:
+                raise ValueError("Callback state requires an integer clicker ID.")
+            return BoundState(self.state, (attached.chat.id, clicker.id))
+
         if not isinstance(message, Message):
-            raise TypeError("state_for expects a Message.")
+            raise TypeError("state_for expects a Message or CallbackQuery.")
         if message._bot is not self.bot:
             raise ValueError("This Message belongs to a different Bot instance.")
         if message.raw.get("sender_chat") is not None:

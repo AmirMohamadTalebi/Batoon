@@ -1,6 +1,7 @@
 """Offline tests of the complete-file contract; no real token or network."""
 import asyncio
 import gzip
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -114,3 +115,39 @@ class CompleteDownloadTests(unittest.IsolatedAsyncioTestCase):
                         await task
             self.assertTrue(stream.closed)
             self.assertEqual(list(Path(root).iterdir()), [])
+
+    async def test_malformed_unicode_metadata_rejected_before_get_or_destination_creation(self):
+        requests = []
+        def serve(req):
+            requests.append(req.method)
+            self.assertEqual(req.method, "POST")
+            payload = {"ok": True, "result": {"file_path": "documents/private-marker\ud800.txt"}}
+            return httpx.Response(200, content=json.dumps(payload).encode("ascii"),
+                                  headers={"Content-Type": "application/json"})
+
+        with tempfile.TemporaryDirectory() as root:
+            target = Path(root) / "new-directory" / "saved.txt"
+            async with httpx.AsyncClient(transport=httpx.MockTransport(serve)) as http:
+                with self.assertRaises(bt.ResponseError) as caught:
+                    await bt.Bot("TEST", http_client=http).download_file("demo", target)
+            self.assertEqual(requests, ["POST"])
+            self.assertNotIn("private-marker", str(caught.exception))
+            self.assertEqual(list(Path(root).iterdir()), [])
+
+    async def test_persian_path_with_space_encodes_and_downloads_unchanged(self):
+        requests = []
+        def serve(req):
+            requests.append(req.method)
+            if req.method == "POST":
+                return httpx.Response(200, json={"ok": True, "result": {"file_path": "documents/سلام ۱.txt"}})
+            self.assertEqual(req.url.raw_path,
+                             b"/file/botTEST/documents/%D8%B3%D9%84%D8%A7%D9%85%20%DB%B1.txt")
+            return httpx.Response(200, content=b"example")
+
+        with tempfile.TemporaryDirectory() as root:
+            target = Path(root) / "saved.txt"
+            async with httpx.AsyncClient(transport=httpx.MockTransport(serve)) as http:
+                saved = await bt.Bot("TEST", http_client=http).download_file("demo", target, max_size=7)
+            self.assertEqual(saved, target)
+            self.assertEqual(saved.read_bytes(), b"example")
+            self.assertEqual(requests, ["POST", "GET"])
