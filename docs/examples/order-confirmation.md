@@ -4,7 +4,7 @@
 
 ## کد کامل
 
-پس از [نصب Batoon و تنظیم توکن](../quickstart.md)، کد را در `order_bot.py` ذخیره کنید و با `python order_bot.py` اجرا کنید.
+پس از [نصب Batoon و تنظیم توکن](../quickstart.md)، کد را در ریشهٔ مخزن با نام `order_bot.py` ذخیره کنید. در همان ترمینال، در PowerShell با `.\.venv\Scripts\python.exe order_bot.py` یا در Bash با `./.venv/bin/python order_bot.py` اجرا کنید.
 
 ```python
 import os

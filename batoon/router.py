@@ -5,6 +5,7 @@ from typing import Any, Protocol, overload
 from .client import APIError, Bot, NetworkError, _validated_update_batch
 from .filters import MessageFilter
 from .models import CallbackQuery, Message, PreCheckoutQuery, Update
+from .offset_store import _check_next_offset
 from .route_manifest import CallbackLane, CommandRoute, MessageLane, RouteManifest
 
 MessageHandler = Callable[[Message], Awaitable[None]]
@@ -260,6 +261,8 @@ async def _poll_loop(
 
     username = (await bot.get_me()).get("username")
     offset = await offset_store.load() if offset_store is not None else None
+    if offset is not None:
+        offset = _check_next_offset(offset)
     failures = 0
 
     while True:

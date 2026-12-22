@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "batoon"
-version = "0.12.1"
+version = "0.12.2"
 description = "Async client and router for the Bale Bot API"
 requires-python = ">=3.11"
 dependencies = ["httpx>=0.28,<1"]

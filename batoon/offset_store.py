@@ -5,6 +5,15 @@ from contextlib import closing, contextmanager
 from pathlib import Path
 
 
+def _check_next_offset(value: object) -> int:
+    """A stored next position is never a manual rewind or negative queue selection."""
+    if type(value) is not int:
+        raise TypeError("Stored polling offset must be an integer.")
+    if value < 0:
+        raise ValueError("Stored polling offset must be non-negative.")
+    return value
+
+
 class SQLiteOffsetStore:
     """Persist the next polling offset for one bot in a local SQLite file."""
 
@@ -15,7 +24,7 @@ class SQLiteOffsetStore:
         return await asyncio.to_thread(self._load)
 
     async def save(self, offset: int) -> None:
-        await asyncio.to_thread(self._save, offset)
+        await asyncio.to_thread(self._save, _check_next_offset(offset))
 
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
@@ -33,7 +42,7 @@ class SQLiteOffsetStore:
             row = db.execute(
                 "SELECT next_offset FROM batoon_polling_offset WHERE slot = 1",
             ).fetchone()
-        return row[0] if row is not None else None
+        return _check_next_offset(row[0]) if row is not None else None
 
     def _save(self, offset: int) -> None:
         with self._connect() as db:

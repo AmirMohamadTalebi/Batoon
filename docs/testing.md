@@ -4,19 +4,32 @@
 
 ## اجرای تست‌های خود کتابخانه
 
-از ریشهٔ مخزن با Python 3.11 یا جدیدتر اجرا کنید:
+یک بار [مرحلهٔ نصب در محیط مجازی](quickstart.md) را انجام دهید. سپس در همان پوشهٔ حاوی `pyproject.toml` این دستور را اجرا کنید.
+
+**ویندوز (PowerShell)**
+
+```powershell
+.\.venv\Scripts\python.exe -m unittest discover -s tests -v
+```
+
+**لینوکس و macOS (Bash)**
 
 ```bash
-python -m pip install -e .
-python -m unittest discover -s tests -v
+./.venv/bin/python -m unittest discover -s tests -v
 ```
 
 تست‌ها روی `unittest` استاندارد پایتون و `httpx.MockTransport` (از وابستگی‌های خود Batoon) تکیه دارند. به توکن واقعی، حساب بله یا اتصال شبکه برای اجرای تست‌ها نیازی ندارند. در صورت نصب نبودن بسته‌ها، تنها مرحلهٔ نصب ممکن است نیاز به اینترنت داشته باشد.
 
-برای اجرای فقط آزمون نمونه‌های مستندات، با همان پایتونِ مورد استفاده برای نصب اجرا کنید:
+برای اجرای فقط آزمون نمونه‌های مستندات، در PowerShell:
+
+```powershell
+.\.venv\Scripts\python.exe -m unittest discover -s tests -p "test_docs_examples.py" -v
+```
+
+در Bash:
 
 ```bash
-python -m unittest discover -s tests -p "test_docs_examples.py" -v
+./.venv/bin/python -m unittest discover -s tests -p "test_docs_examples.py" -v
 ```
 
 این آزمون‌ها کد پایتونِ نمونه‌های شروع در README، راهنمای شروع، راهنمای App و همین صفحه را مستقیم از متن اجرا می‌کنند. درخواست‌های بله شبیه‌سازی می‌شوند و اتصال شبکه در آزمون مجاز نیست.
