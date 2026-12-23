@@ -2,21 +2,23 @@
 
 [English overview](#english)
 
-> **پیش‌نمایش مستندات، نه انتشار کتابخانه:** این راهنما تغییرات توسعهٔ `0.2.1.x` را هم پوشش می‌دهد، اما کد عمومی فعلاً `0.1.30.2` است. ممکن است بعضی متدها، گزینه‌ها و مثال‌های این راهنما در کد عمومی هنوز در دسترس نباشند. برای کار با آن نسخه، [راهنمای هم‌نسخه با کد](https://github.com/AmirMohamadTalebi/Batoon/blob/d0a5dd06bfbd11baffed56463fd83a5a07002705/README.md) را ببینید. این به‌روزرسانی انتشار Beta یا بستهٔ PyPI نیست.
+> **راهنماهای وب‌سایت ممکن است از نسخهٔ نصب‌شده جلوتر باشند:** پیش از اجرای مثال‌ها، شمارهٔ نسخهٔ نصب‌شده را با `python -m batoon --version` و [نسخه‌های مستندشده](https://mintra.ir/releases/) تطبیق دهید؛ امکان دارد کد قدیمی بعضی متدها یا گزینه‌ها را نداشته باشد. اگر نسخهٔ `0.1.30.2` را دارید از [راهنمای ثابت همان نسخه](https://github.com/AmirMohamadTalebi/Batoon/blob/d0a5dd06bfbd11baffed56463fd83a5a07002705/README.md) شروع کنید. انتشار مستندات به معنی انتشار Beta یا بستهٔ PyPI نیست.
 
-کتابخانه Batoon یک کتابخانهٔ ناهمگام پایتون برای ساخت **بازو (ربات) در پیام‌رسان بله** است. می‌توانید با چند خط به `/start` جواب بدهید و بعد که نیاز پیدا کردید، فرمان‌ها را بین Routerها تقسیم کنید، دکمه و فایل بفرستید یا مرحلهٔ گفتگو را در SQLite نگه دارید. به **Python 3.11 یا جدیدتر** نیاز دارد.
+Batoon یک کتابخانهٔ ناهمگام پایتون برای ساخت **بازو (ربات) در پیام‌رسان بله** است. می‌توانید با چند خط به `/start` جواب بدهید و بعد که نیاز پیدا کردید، فرمان‌ها را بین Routerها تقسیم کنید، دکمه و فایل بفرستید یا مرحلهٔ گفتگو را در SQLite نگه دارید. به **Python 3.11 یا جدیدتر** نیاز دارد.
 
-**برای کد هم‌نسخه با این راهنما از کجا شروع کنم؟** اول [روش نصب را انتخاب کنید](https://github.com/AmirMohamadTalebi/Batoon/blob/main/docs/quickstart.md#choose-install)، سپس [تمرین آفلاین `/start`](https://github.com/AmirMohamadTalebi/Batoon/blob/main/docs/quickstart.md#cli-init-with-test) را انجام دهید. ساخت پروژه با `init --with-test` به حساب بله یا توکن واقعی نیاز ندارد؛ خودِ نصب ممکن است وابستگی‌ها را از اینترنت بگیرد.
+**برای کد هم‌نسخه با این راهنما از کجا شروع کنم؟** اول [روش نصب را انتخاب کنید](https://mintra.ir/quickstart/#choose-install)، سپس [تمرین آفلاین `/start`](https://mintra.ir/quickstart/#cli-init-with-test) را انجام دهید. ساخت پروژه با `init --with-test` به حساب بله یا توکن واقعی نیاز ندارد؛ خودِ نصب ممکن است وابستگی‌ها را از اینترنت بگیرد.
 
 ## سه روش نصب بسته
 
 | روش | برای چه کسی؟ |
 | --- | --- |
-| [PyPI](https://github.com/AmirMohamadTalebi/Batoon/blob/main/docs/quickstart.md#install-pypi) | نصب آنلاین پس از اعلام انتشار رسمی. **Batoon هنوز در PyPI منتشر نشده است.** |
-| [فایل wheel](https://github.com/AmirMohamadTalebi/Batoon/blob/main/docs/quickstart.md#install-wheel) | وقتی فایل `.whl` نسخهٔ مشخص را از منبع معتبر دارید. wheel خود کتابخانه به‌تنهایی همهٔ وابستگی‌ها را همراه ندارد. |
-| [ZIP آفلاین](https://github.com/AmirMohamadTalebi/Batoon/blob/main/docs/offline-install.md) | وقتی ZIP آمادهٔ متناسب با رایانهٔ مقصد را همراه وابستگی‌ها و هش اعلام‌شده دارید. گزینهٔ `Download ZIP` گیت‌هاب فقط سورس است، نه این بسته. |
+| [PyPI](https://mintra.ir/quickstart/#install-pypi) | نصب آنلاین، فقط برای نسخه‌ای که موجود بودنش در PyPI تأیید شده است. |
+| [فایل wheel](https://mintra.ir/quickstart/#install-wheel) | وقتی فایل `.whl` نسخهٔ مشخص را از منبع معتبر دارید. wheel خود کتابخانه به‌تنهایی همهٔ وابستگی‌ها را همراه ندارد. |
+| [ZIP آفلاین](https://mintra.ir/offline-install/) | وقتی ZIP آمادهٔ متناسب با رایانهٔ مقصد را همراه وابستگی‌ها و هش اعلام‌شده دارید. گزینهٔ `Download ZIP` گیت‌هاب فقط سورس است، نه این بسته. |
 
-تا قبل از انتشار، برای کار با کد مخزن از مسیر **نصب توسعه از سورس** استفاده کنید. این راهنما وجود فایل انتشار برای دانلود را اعلام نمی‌کند. نصب و تمرین آفلاین با اجرای بازوی واقعی فرق دارد؛ اجرای واقعی نیازمند دسترسی شبکه به API بله است.
+**اگر رایانهٔ مقصد اینترنت ندارد:** با یک ZIP نصبِ آماده، بعد از بررسی هش اعلام‌شده، دستورهای داخل `README-offline.txt` را دنبال کنید. اگر فقط فایل wheel دارید، wheelهای وابستگی‌ها هم باید متناسب با رایانهٔ مقصد در دسترس باشند. اگر هیچ‌کدام را ندارید، [ZIP کد GitHub](https://github.com/AmirMohamadTalebi/Batoon) به‌تنهایی نصب آفلاین را ممکن نمی‌کند؛ در یادداشت انتشارِ همان نسخه دنبال بستهٔ نصب آفلاین بگردید.
+
+اگر به اینترنت دسترسی دارید و می‌خواهید **کد منبع یک نسخهٔ مشخص** را امتحان کنید، مسیر نصب از سورس را دنبال کنید؛ کد همان checkout نصب می‌شود و ممکن است وابستگی‌ها را از اینترنت بگیرد. پس از تطبیق نسخه، برای نخستین تمرین به [`init --with-test` بدون توکن](https://mintra.ir/quickstart/#cli-init-with-test) بروید. بخش اجرای واقعی پایین به شبکهٔ بله نیاز دارد.
 
 ## نصب از سورس و اولین اجرا
 
@@ -38,7 +40,7 @@ python3 -m venv .venv
 ./.venv/bin/python -m pip install -e .
 ```
 
-برای اجرای واقعی، [توکن بازوی آزمایشی را با ورودی پنهان در `BALE_BOT_TOKEN`](https://github.com/AmirMohamadTalebi/Batoon/blob/main/docs/quickstart.md#setup-token) تنظیم کنید؛ توکن را در فایل یا فرمان ننویسید. کد زیر را در `bot.py` ذخیره کنید:
+برای اجرای واقعی، [توکن بازوی آزمایشی را با ورودی پنهان در `BALE_BOT_TOKEN`](https://mintra.ir/quickstart/#setup-token) تنظیم کنید؛ توکن را در فایل یا فرمان ننویسید. کد زیر را در `bot.py` ذخیره کنید:
 
 ```python
 import batoon as bt
@@ -54,32 +56,32 @@ async def start(message: bt.Message):
 app.run()
 ```
 
-در همان ترمینال، با `.\.venv\Scripts\python.exe bot.py` (PowerShell) یا `./.venv/bin/python bot.py` (Bash) اجرا کنید. در گفت‌وگوی خصوصی بازوی آزمایشی `/start` بفرستید و برای توقف **Ctrl+C** بزنید. اگر نمی‌خواهید به بله وصل شوید، از [همان تمرین آفلاین](https://github.com/AmirMohamadTalebi/Batoon/blob/main/docs/quickstart.md#cli-init-with-test) استفاده کنید.
+در همان ترمینال، با `.\.venv\Scripts\python.exe bot.py` (PowerShell) یا `./.venv/bin/python bot.py` (Bash) اجرا کنید. در گفت‌وگوی خصوصی بازوی آزمایشی `/start` بفرستید و برای توقف **Ctrl+C** بزنید. اگر نمی‌خواهید به بله وصل شوید، از [همان تمرین آفلاین](https://mintra.ir/quickstart/#cli-init-with-test) استفاده کنید.
 
 ## از اولین پاسخ به یک پروژه
 
 | می‌خواهید… | مثال و راهنما |
 | --- | --- |
-| تنظیمات و اجزای کتابخانه را بشناسید | [تفاوت env، .venv، .env، Bot، Router و App](https://github.com/AmirMohamadTalebi/Batoon/blob/main/docs/concepts.md) |
-| با دکمه به صفحهٔ بعد بروید | [کاتالوگ آفلاین ۱۸ کالا](https://github.com/AmirMohamadTalebi/Batoon/blob/main/docs/examples/paginated-catalog.md) و [راهنمای callback](https://github.com/AmirMohamadTalebi/Batoon/blob/main/docs/callbacks.md). پیش‌نمایش منوی فرمان چیزی منتشر نمی‌کند. |
-| مخاطب یا مکان را فقط با انتخاب کاربر بگیرید | [نمونهٔ خصوصی با دکمهٔ انصراف](https://github.com/AmirMohamadTalebi/Batoon/blob/main/docs/examples/contact-location.md)، بدون ذخیره یا بازگویی داده |
-| مرحلهٔ گفتگو بعد از راه‌اندازی دوباره بماند | [تمرین آفلاین SQLite](https://github.com/AmirMohamadTalebi/Batoon/blob/main/docs/examples/state-survey.md) و [ادغام دادهٔ وضعیت](https://github.com/AmirMohamadTalebi/Batoon/blob/main/docs/state-data.md) |
-| دریافت را متوقف و دوباره راه‌اندازی کنید | [اجرای پایدار و تلاش محدود در polling](https://github.com/AmirMohamadTalebi/Batoon/blob/main/docs/running-reliably.md)؛ تکرار دریافت به معنی تکرار ارسال نیست. |
-| نام دقیق متد یا مدل را پیدا کنید | [خلاصهٔ دستورها](https://github.com/AmirMohamadTalebi/Batoon/blob/main/docs/api-at-a-glance.md) · [امضاهای Bot](https://github.com/AmirMohamadTalebi/Batoon/blob/main/docs/bot-api.md) · [فهرست راهنما](https://github.com/AmirMohamadTalebi/Batoon/blob/main/docs/index.md) |
+| تنظیمات و اجزای کتابخانه را بشناسید | [تفاوت env، .venv، .env، Bot، Router و App](https://mintra.ir/concepts/) |
+| با دکمه به صفحهٔ بعد بروید | [کاتالوگ آفلاین ۱۸ کالا](https://mintra.ir/examples/paginated-catalog/) و [راهنمای callback](https://mintra.ir/callbacks/). پیش‌نمایش منوی فرمان چیزی منتشر نمی‌کند. |
+| مخاطب یا مکان را فقط با انتخاب کاربر بگیرید | [نمونهٔ خصوصی با دکمهٔ انصراف](https://mintra.ir/examples/contact-location/)، بدون ذخیره یا بازگویی داده |
+| مرحلهٔ گفتگو بعد از راه‌اندازی دوباره بماند | [تمرین آفلاین SQLite](https://mintra.ir/examples/state-survey/) و [ادغام دادهٔ وضعیت](https://mintra.ir/state-data/) |
+| دریافت را متوقف و دوباره راه‌اندازی کنید | [اجرای پایدار و تلاش محدود در polling](https://mintra.ir/running-reliably/)؛ تکرار دریافت به معنی تکرار ارسال نیست. |
+| نام دقیق متد یا مدل را پیدا کنید | [خلاصهٔ دستورها](https://mintra.ir/api-at-a-glance/) · [امضاهای Bot](https://mintra.ir/bot-api/) · [فهرست راهنما](https://mintra.ir/) |
 
-برای ویرایش مستندات، بسته‌های `requirements-docs.txt` را در محیط پروژه نصب و `-m mkdocs serve` را با همان مفسر اجرا کنید. برای توسعهٔ کتابخانه هم [راهنمای آزمون بدون شبکه](https://github.com/AmirMohamadTalebi/Batoon/blob/main/docs/testing.md) و [معیارهای آمادگی Beta](https://github.com/AmirMohamadTalebi/Batoon/blob/main/docs/beta-readiness.md) را ببینید.
+مستندات در [وب‌سایت مستقل Batoon](https://mintra.ir/) نگه‌داری می‌شوند. برای توسعهٔ کتابخانه هم [راهنمای آزمون بدون شبکه](https://mintra.ir/testing/) و [معیارهای آمادگی Beta](https://mintra.ir/beta-readiness/) را ببینید.
 
 ## مجوز
 
-[Batoon License 1.0 (خلاصهٔ پیش‌نمایش)](https://github.com/AmirMohamadTalebi/Batoon/blob/main/docs/license.md) مجوز اختصاصیِ **منبع‌در‌دسترس** است، نه مجوز متن‌باز تأییدشدهٔ OSI. ساخت و فروش برنامه یا بازوی مستقل که از کتابخانه استفاده می‌کند مجاز است، فروش خود کتابخانه به‌عنوان بستهٔ مستقل نه. می‌توانید کد را تغییر دهید؛ فقط اگر نسخهٔ تغییرکردهٔ کتابخانه را توزیع کنید باید منبع آن را رایگان و عمومی با همان مجوز بدهید. تغییر خصوصیِ توزیع‌نشده نیازی به انتشار ندارد. این خلاصه جایگزین متن کامل مجوز نیست.
+[Batoon License 1.0 (خلاصهٔ فارسی)](https://mintra.ir/license/) مجوز اختصاصیِ **منبع‌در‌دسترس** است، نه مجوز متن‌باز تأییدشدهٔ OSI. ساخت و فروش برنامه یا بازوی مستقل که از کتابخانه استفاده می‌کند مجاز است، فروش خود کتابخانه به‌عنوان بستهٔ مستقل نه. می‌توانید کد را تغییر دهید؛ فقط اگر نسخهٔ تغییرکردهٔ کتابخانه را توزیع کنید باید منبع آن را رایگان و عمومی با همان مجوز بدهید. تغییر خصوصیِ توزیع‌نشده نیازی به انتشار ندارد. متن حاکم، فایل `LICENSE` همراه همان نسخه است؛ این خلاصه جایگزین آن نیست.
 
 ## English
 
-> **Documentation preview only.** These guides include development changes in `0.2.1.x`; the public source is still `0.1.30.2`. Some APIs, flags and examples may not work with that checkout. See the [README matching the public code](https://github.com/AmirMohamadTalebi/Batoon/blob/d0a5dd06bfbd11baffed56463fd83a5a07002705/README.md). This is not a Beta or PyPI release.
+> **Website guides may be newer than your installed version.** Match `python -m batoon --version` with the [documented versions](https://mintra.ir/releases/) before running examples; older checkouts may lack some APIs or options. For `0.1.30.2`, use the [README pinned to that version](https://github.com/AmirMohamadTalebi/Batoon/blob/d0a5dd06bfbd11baffed56463fd83a5a07002705/README.md). Documentation updates are not a Beta or PyPI release.
 
 Batoon is an async Python SDK for building bots on **Bale**. It provides command and callback routing, message and media helpers, keyboards, polling and webhook dispatch, and optional SQLite storage for conversation state and polling position. It requires Python 3.11 or later.
 
-- **First run with matching source:** Install from a source checkout using the platform commands above, then follow the [offline `/start` exercise](https://github.com/AmirMohamadTalebi/Batoon/blob/main/docs/quickstart.md#cli-init-with-test). It uses synthetic events and does not require a bot token or a connection to Bale.
-- **Package installation:** Batoon is not yet published on PyPI. A wheel installs a specific version but may need separate dependencies. A release offline ZIP, when provided, bundles compatible dependency wheels; it is not GitHub’s source ZIP. See the [installation guide](https://github.com/AmirMohamadTalebi/Batoon/blob/main/docs/quickstart.md#choose-install).
-- **Explore:** Try the [offline catalog](https://github.com/AmirMohamadTalebi/Batoon/blob/main/docs/examples/paginated-catalog.md), [opt-in contact or location demo](https://github.com/AmirMohamadTalebi/Batoon/blob/main/docs/examples/contact-location.md), or [persistent state exercise](https://github.com/AmirMohamadTalebi/Batoon/blob/main/docs/examples/state-survey.md), and consult the [Persian documentation](https://github.com/AmirMohamadTalebi/Batoon/blob/main/docs/index.md).
-- **License:** [Batoon License 1.0 (preview summary)](https://github.com/AmirMohamadTalebi/Batoon/blob/main/docs/license.md) is source-available, not OSI-approved. You can sell an independent application built with Batoon, but not the standalone library. Distributed modifications to the library must make the corresponding source publicly available at no charge under the same license; private, undistributed changes are exempt.
+- **First run with matching source:** Install from a source checkout using the platform commands above, then follow the [offline `/start` exercise](https://mintra.ir/quickstart/#cli-init-with-test). It uses synthetic events and does not require a bot token or a connection to Bale.
+- **Package installation:** Use PyPI only if the exact version you want is listed there. A wheel installs a specific version but may need separate dependencies. A release offline ZIP, when provided, bundles compatible dependency wheels; it is not GitHub’s source ZIP. See the [installation guide](https://mintra.ir/quickstart/#choose-install).
+- **Explore:** Try the [offline catalog](https://mintra.ir/examples/paginated-catalog/), [opt-in contact or location demo](https://mintra.ir/examples/contact-location/), or [persistent state exercise](https://mintra.ir/examples/state-survey/), and consult the [Persian documentation](https://mintra.ir/).
+- **License:** [Batoon License 1.0 (summary)](https://mintra.ir/license/) is source-available, not OSI-approved. You can sell an independent application built with Batoon, but not the standalone library. Distributed modifications to the library must make the corresponding source publicly available at no charge under the same license; private, undistributed changes are exempt. The LICENSE file distributed with your version governs its terms.

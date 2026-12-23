@@ -32,6 +32,27 @@ class InboundMediaTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("private-fixture", repr(msg.audio))
         self.assertNotIn(IDS["file_id"], repr(msg.audio))
 
+    def test_document_and_video_treat_malformed_optional_metadata_as_unknown(self):
+        for name, required in (("document", IDS), ("video", {**IDS, "width": 1, "height": 2, "duration": 0})):
+            for size in (False, -1, "123", {"not": "a size"}):
+                with self.subTest(kind=name, size_type=type(size)):
+                    raw = {**required, "file_size": size, "file_name": {"not": "a filename"}, "mime_type": 73}
+                    message = self.message(**{name: raw})
+                    media = getattr(message, name)
+                    self.assertEqual(media.file_id, IDS["file_id"])
+                    self.assertIsNone(media.file_size)
+                    self.assertIsNone(media.file_name)
+                    self.assertIsNone(media.mime_type)
+                    self.assertIs(message.raw[name], raw)
+                    self.assertEqual(message.media_types, (name,))
+
+            for size in (0, LARGE):
+                raw = {**required, "file_size": size, "file_name": "  نمونه  ", "mime_type": "example/test"}
+                media = getattr(self.message(**{name: raw}), name)
+                self.assertEqual((media.file_size, media.file_name, media.mime_type),
+                                 (size, "  نمونه  ", "example/test"))
+        self.assertFalse(self.bot.mock_calls)
+
     def test_voice_only_documented_fields_and_keeps_provider_extras(self):
         raw = {**IDS, "duration": 4, "future": "kept"}
         msg = self.message(voice=raw)
@@ -55,6 +76,35 @@ class InboundMediaTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(bt.filters.animation.matches(msg))
         self.assertFalse(bt.filters.document.matches(msg))
         self.assertIs(msg.raw["animation"], raw)
+
+    async def test_unusable_animation_marker_does_not_hide_usable_document(self):
+        raw_document = {**IDS, "mime_type": "application/pdf"}
+        stale_animation = {"file_id": "incomplete", "mime_type": "image/gif"}
+        animation_route = AsyncMock()
+        document_route = AsyncMock()
+        self.app.on_message(bt.filters.animation)(animation_route)
+        self.app.on_message(bt.filters.document(mime_type="application/pdf"))(document_route)
+
+        msg = self.message(animation=stale_animation, document=raw_document)
+        self.assertIsNone(msg.animation)
+        self.assertEqual(msg.media_types, ("document",))
+        self.assertIs(msg.raw["animation"], stale_animation)
+        self.assertIs(msg.raw["document"], raw_document)
+        self.assertFalse(bt.filters.animation.matches(msg))
+        self.assertFalse(bt.filters.animation(mime_type="image/gif").matches(msg))
+        self.assertTrue(bt.filters.document.matches(msg))
+        await self.app.dispatch(event(animation=stale_animation, document=raw_document))
+        animation_route.assert_not_awaited()
+        document_route.assert_awaited_once()
+        self.assertEqual(document_route.await_args.args[0].document.file_id, IDS["file_id"])
+        self.assertFalse(self.bot.mock_calls)
+
+        # Existing dict-presence fallback is unchanged when there is no usable
+        # document competing with the raw animation marker.
+        self.assertTrue(bt.filters.animation.matches(self.message(animation=stale_animation)))
+        both_incomplete = self.message(animation=stale_animation, document={})
+        self.assertTrue(bt.filters.animation.matches(both_incomplete))
+        self.assertFalse(bt.filters.document.matches(both_incomplete))
 
     def test_sticker_fields_and_forward_compatibility(self):
         for kind in ("regular", "mask", "future-kind"):

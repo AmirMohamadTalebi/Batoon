@@ -3,23 +3,28 @@
 The maintainer interpreter needs PyPA packaging; it is not a Batoon runtime dependency.
 """
 import argparse
+from collections import Counter
 from dataclasses import dataclass, field
 from email import message_from_bytes
 from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
 import re
+import stat
 import sys
 import tomllib
+import unicodedata
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, build_opener
 from zipfile import BadZipFile, ZIP_DEFLATED, ZipFile
 
-from packaging.requirements import Requirement
+from packaging.requirements import InvalidRequirement, Requirement
 from packaging.specifiers import SpecifierSet
 from packaging.tags import Tag
 from packaging.utils import canonicalize_name, parse_wheel_filename
 from packaging.version import Version
+
+from wheel_smoke import verify_batoon_wheel_license, verify_wheel_artifact
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -30,11 +35,16 @@ TARGETS = (
 )
 PYTHONS = ("3.11", "3.12", "3.13")
 UNIVERSAL = {Tag("py3", "none", "any")}
+WHEEL_FILENAME = re.compile(r"[A-Za-z0-9_.!+-]+\.whl")
+WINDOWS_RESERVED = {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"} | {
+    f"{prefix}{suffix}" for prefix in ("COM", "LPT") for suffix in "123456789¹²³"
+}
+MAX_METADATA_BYTES = 2 * 1024 * 1024
 UNMODELED_MARKERS = re.compile(
     r"\b(?:python_full_version|implementation_version|platform_machine|platform_release|platform_version)\b"
 )
 
-README = r"""Batoon {version}: offline install (CPython 3.11, 3.12 or 3.13; Linux or Windows)
+README = r"""Batoon {version}: offline install (Linux or Windows, x86-64 only; CPython 3.11, 3.12 or 3.13)
 
 You need a supported Python interpreter with working venv and pip already
 installed. This ZIP does not contain Python, pip, or a Bale token. Check the
@@ -53,18 +63,29 @@ py -3.12 -m venv .venv
 $env:PIP_CONFIG_FILE = 'nul'
 & '.\.venv\Scripts\python.exe' -m pip --isolated install --disable-pip-version-check --no-cache-dir --no-index --only-binary=:all: --require-hashes --find-links wheelhouse -r requirements-offline.txt
 & '.\.venv\Scripts\python.exe' -m batoon --version
-& '.\.venv\Scripts\python.exe' -m batoon doctor
+& '.\.venv\Scripts\python.exe' -m batoon doctor --environment-only
 
 Linux Bash:
 python3.12 -m venv .venv
 export PIP_CONFIG_FILE=/dev/null
 ./.venv/bin/python -m pip --isolated install --disable-pip-version-check --no-cache-dir --no-index --only-binary=:all: --require-hashes --find-links wheelhouse -r requirements-offline.txt
 ./.venv/bin/python -m batoon --version
-./.venv/bin/python -m batoon doctor
+./.venv/bin/python -m batoon doctor --environment-only
 
-Doctor checks local setup only. A missing token is normal before setup.
+The environment-only doctor checks installed package metadata and Python
+without looking up a token; exit 0 means those local metadata checks passed.
 No network is needed to install or run doctor. A real bot needs a Bale token
-and network access when you choose to run it.
+and network access when you choose to run it. LICENSE applies to Batoon;
+dependency wheels retain their own licenses.
+
+راهنمای فارسی نصب آفلاین
+-----------------------
+این بسته برای ویندوز و لینوکس با معماری x86-64 و CPython نسخهٔ 3.11، 3.12 یا 3.13 تهیه می‌شود. نصب بودن پایتون همراه venv و pip از قبل لازم است؛ خود پایتون و توکن بله در ZIP نیستند.
+۱. پیش از استخراج، SHA-256 خود ZIP را با مقدار دریافتی از منبع مورداعتماد مقایسه کنید. SHA256SUMS فقط برای بررسی فایل‌های استخراج‌شده است و امضای دیجیتال نیست.
+۲. ZIP را در پوشه‌ای تازه استخراج کنید و ترمینال جدیدی در همان پوشه باز کنید. دستورهای بخش Windows PowerShell یا Linux Bash در بالا را به‌ترتیب وارد کنید. نمونه از پایتون 3.12 استفاده می‌کند؛ اگر 3.11 یا 3.13 دارید، همان نسخه را صریحاً انتخاب کنید. اگر در لینوکس python3.12 وجود ندارد اول نسخهٔ python3 را بررسی کنید.
+۳. دستور اول یک محیط مجازی تازه به نام .venv می‌سازد. خط تنظیم PIP_CONFIG_FILE را نیز اجرا کنید تا تنظیمات نصب قبلی وارد این نصب نشوند. دستور طولانی pip همهٔ وابستگی‌ها را از wheelhouse با بررسی هش نصب می‌کند؛ نیازی به فعال‌سازی محیط یا اینترنت نیست.
+۴. دستور --version نسخهٔ نصب‌شده را نشان می‌دهد. doctor --environment-only نسخهٔ پایتون و فرادادهٔ نصب را بدون خواندن توکن بررسی می‌کند؛ کد خروج صفر یعنی همین بررسی محلی موفق بوده، نه اینکه ارتباط با بله بررسی شده است. پس از پایان کار ترمینال را ببندید. برای اجرای واقعی بازو، توکن بله و دسترسی شبکه لازم خواهد بود.
+فایل LICENSE مجوز Batoon است و هر بستهٔ وابسته مجوز مستقل خودش را دارد.
 """
 
 
@@ -83,6 +104,7 @@ class Wheel:
     python: SpecifierSet
     dependencies: tuple[Requirement, ...]
     data: bytes = field(repr=False)
+    license_bytes: bytes | None = field(default=None, repr=False)
 
     @property
     def digest(self):
@@ -107,34 +129,121 @@ def parse_lock(text):
             parsed = urlsplit(url)
         except ValueError:
             raise ValueError("Invalid runtime wheel lock entry.") from None
-        if (not re.fullmatch(r"[A-Za-z0-9_.-]+\.whl", filename) or tags != UNIVERSAL
+        components = parsed.path.split("/")[2:]
+        if (not WHEEL_FILENAME.fullmatch(filename) or tags != UNIVERSAL
                 or name == "batoon" or name in names or not re.fullmatch(r"[0-9a-f]{64}", digest)
                 or parsed.scheme != "https" or parsed.netloc != "files.pythonhosted.org"
                 or parsed.query or parsed.fragment or not parsed.path.startswith("/packages/")
-                or not parsed.path.endswith("/" + filename)):
+                or not components or components[-1] != filename
+                or any(not re.fullmatch(r"[A-Za-z0-9_.!+-]+", part) or part in {".", ".."}
+                       for part in components)):
             raise ValueError("Runtime lock must contain unique, hash-pinned universal PyPI wheels.")
         names.add(name)
         locks.append(LockedWheel(filename, digest, url))
     return locks
 
 
-def inspect_wheel(filename, data):
+def _validate_wheel_members(archive):
+    """Reject unsafe names and ambiguous filesystem layouts before inspecting a wheel."""
+    nodes = {}
+    members = {}
+    for member in archive.infolist():
+        directory = member.is_dir()
+        name = member.filename[:-1] if directory else member.filename
+        parts = name.split("/")
+        file_type = stat.S_IFMT(member.external_attr >> 16)
+        if (member.orig_filename != member.filename or member.flag_bits & 1
+                or file_type not in (0, stat.S_IFDIR if directory else stat.S_IFREG)
+                or any(part in {"", ".", ".."} or part.endswith((".", " "))
+                       or part.partition(".")[0].rstrip(" ").upper() in WINDOWS_RESERVED
+                       or any(char in '<>:"\\|?*' or ord(char) < 32 or ord(char) == 127 for char in part)
+                       for part in parts)):
+            raise ValueError("Wheel contains an unsafe path or nonregular member.")
+        for index in range(1, len(parts) + 1):
+            prefix = "/".join(parts[:index])
+            key = unicodedata.normalize("NFC", prefix).casefold()
+            node = (prefix, directory or index < len(parts))
+            if nodes.setdefault(key, node) != node:
+                raise ValueError("Wheel member paths collide on a supported filesystem.")
+        if name in members:
+            raise ValueError("Wheel contains duplicate member paths.")
+        members[name] = member
+    return members
+
+
+def _read_metadata(archive, member):
+    if member.is_dir() or member.file_size > MAX_METADATA_BYTES:
+        raise ValueError("Wheel metadata is not a small regular file.")
+    parsed = message_from_bytes(archive.read(member))
+    if parsed.defects:
+        raise ValueError("Wheel metadata contains malformed headers.")
+    return parsed
+
+
+def _wheel_headers(archive, dist_info):
+    members = _validate_wheel_members(archive)
+    metadata_path, wheel_path = f"{dist_info}/METADATA", f"{dist_info}/WHEEL"
+    roots = {path.partition("/")[0] for path in members}
+    if ({root for root in roots if root.casefold().endswith(".dist-info")} != {dist_info}
+            or metadata_path not in members or wheel_path not in members):
+        raise ValueError("Wheel dist-info directory must match its filename.")
+    # pip needs RECORD when installing any dependency, not only Batoon.
+    # Exact wheel bytes are separately pinned; this is a structural preflight.
+    record = members.get(f"{dist_info}/RECORD")
+    if record is None or record.is_dir() or record.file_size == 0:
+        raise ValueError("Wheel dist-info must contain a nonempty regular RECORD file.")
+    info = _read_metadata(archive, members[metadata_path])
+    wheel_info = _read_metadata(archive, members[wheel_path])
+    if (len(info.get_all("Name", [])) != 1 or len(info.get_all("Version", [])) != 1
+            or len(info.get_all("Requires-Python", [])) > 1):
+        raise ValueError("Wheel identity and Python metadata must have unambiguous headers.")
+    return info, wheel_info
+
+
+def inspect_wheel(filename, data, expected_license=None):
+    if not WHEEL_FILENAME.fullmatch(filename):
+        raise ValueError("Expected a safe wheel filename.")
     try:
         name, version, _, tags = parse_wheel_filename(filename)
+    except ValueError:
+        raise ValueError("Cannot read expected wheel metadata.") from None
+    distribution, wheel_version, *_ = filename.split("-")
+    dist_info = f"{distribution}-{wheel_version}.dist-info"
+    license_bytes = None
+    try:
         with ZipFile(BytesIO(data)) as archive:
-            metadata_path, = (path for path in archive.namelist() if path.endswith(".dist-info/METADATA"))
-            info = message_from_bytes(archive.read(metadata_path))
-            wheel_info = message_from_bytes(archive.read(metadata_path.removesuffix("METADATA") + "WHEEL"))
+            info, wheel_info = _wheel_headers(archive, dist_info)
+            if name == "batoon":
+                license_bytes = verify_batoon_wheel_license(archive, f"{dist_info}/METADATA", expected_license)
+    except (BadZipFile, NotImplementedError):
+        raise ValueError("Cannot read expected wheel contents.") from None
+    try:
         metadata_name = canonicalize_name(info["Name"] or "")
         metadata_version = Version(info["Version"] or "")
         python = SpecifierSet(info["Requires-Python"] or "")
         dependencies = tuple(Requirement(requirement) for requirement in info.get_all("Requires-Dist", []))
-    except (BadZipFile, KeyError, ValueError):
+    except (KeyError, ValueError):
         raise ValueError("Cannot read expected wheel metadata.") from None
     if (tags != UNIVERSAL or wheel_info.get_all("Tag") != ["py3-none-any"]
-            or wheel_info["Root-Is-Purelib"] != "true" or metadata_name != name or metadata_version != version):
+            or wheel_info.get_all("Root-Is-Purelib") != ["true"]
+            or wheel_info.get_all("Wheel-Version") != ["1.0"]
+            or metadata_name != name or metadata_version != version):
         raise ValueError("Wheel metadata must match its universal pure-Python filename.")
-    return Wheel(filename, name, version, python, dependencies, data)
+    return Wheel(filename, name, version, python, dependencies, data, license_bytes)
+
+
+def verify_source_dependencies(wheel, declared):
+    """Check this wheel advertises the same direct dependencies as the Batoon source."""
+    if not isinstance(declared, list) or not all(isinstance(item, str) for item in declared):
+        raise ValueError("Invalid direct dependency declarations in the source metadata.")
+    try:
+        expected = Counter(Requirement(item) for item in declared)
+    except InvalidRequirement:
+        raise ValueError("Invalid direct dependency declarations in the source metadata.") from None
+    # Requirement equality accounts for distribution-name normalization and specifier order.
+    # Count entries too, so a duplicated Requires-Dist header cannot pass as a single one.
+    if Counter(wheel.dependencies) != expected:
+        raise ValueError("Batoon wheel direct dependencies do not match the source metadata.")
 
 
 def validate_targets(wheels):
@@ -205,9 +314,12 @@ def load_locked_wheels(locks, wheelhouse=None):
 def zip_bundle(wheels):
     validate_targets(wheels)
     ordered = sorted(wheels, key=lambda wheel: wheel.name)
-    bversion = next(wheel.version for wheel in ordered if wheel.name == "batoon")
+    batoon = next(wheel for wheel in ordered if wheel.name == "batoon")
+    if not batoon.license_bytes:
+        raise ValueError("The Batoon wheel is missing its verified license.")
     files = {
-        "README-offline.txt": README.format(version=bversion).encode("utf-8"),
+        "LICENSE": batoon.license_bytes,
+        "README-offline.txt": README.format(version=batoon.version).encode("utf-8"),
         "requirements-offline.txt": "".join(
             f"{wheel.name}=={wheel.version} --hash=sha256:{wheel.digest}\n" for wheel in ordered
         ).encode("ascii"),
@@ -223,6 +335,34 @@ def zip_bundle(wheels):
     return output.getvalue()
 
 
+def write_bundle(destination, bundle):
+    """Write a new ZIP only, removing partial content on failure or interruption."""
+    created = complete = False
+    original_error = None
+    try:
+        with destination.open("xb") as stream:
+            created = True
+            stream.write(bundle)
+        complete = True
+    except BaseException as error:
+        original_error = error
+        raise
+    finally:
+        if created and not complete:
+            try:
+                destination.unlink(missing_ok=True)
+            except OSError:
+                if original_error is None:
+                    raise
+                original_error.add_note("Could not remove the incomplete offline ZIP file.")
+
+
+def require_regular_wheel(path):
+    """Reject nonfiles before a local read, including FIFOs and leaf symlinks."""
+    if path.is_symlink() or not path.is_file():
+        raise ValueError("Choose a regular, non-symlink input wheel file.")
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("wheel", type=Path, help="exact built Batoon wheel")
@@ -232,25 +372,30 @@ def main(argv=None):
     try:
         if args.output.suffix != ".zip" or args.output.exists() or args.output.is_symlink():
             raise ValueError("Choose a new output filename ending in .zip.")
-        wheel = inspect_wheel(args.wheel.name, args.wheel.read_bytes())
-        expected = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
-        if wheel.name != "batoon" or str(wheel.version) != expected:
-            raise ValueError("Batoon wheel version must match this source tree.")
+        require_regular_wheel(args.wheel)
+        approved_license = (ROOT / "LICENSE").read_bytes()
+        source = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+        if source["name"] != "batoon":
+            raise ValueError("The source tree must declare the Batoon package.")
+        data = args.wheel.read_bytes()
+        verify_wheel_artifact(args.wheel.name, data, source["version"], approved_license,
+                              source["requires-python"], source_root=ROOT)
+        wheel = inspect_wheel(args.wheel.name, data, approved_license)
+        verify_source_dependencies(wheel, source.get("dependencies", []))
         runtime = load_locked_wheels(parse_lock(LOCK.read_text(encoding="utf-8")), args.wheelhouse)
         bundle = zip_bundle([wheel, *runtime])
-        created = False
-        try:
-            with args.output.open("xb") as stream:
-                created = True
-                stream.write(bundle)
-        except OSError:
-            if created:
-                args.output.unlink(missing_ok=True)
-            raise
-    except OSError:
+        write_bundle(args.output, bundle)
+    except KeyboardInterrupt as error:
+        print("Offline bundle creation interrupted.", file=sys.stderr)
+        if "Could not remove the incomplete offline ZIP file." in getattr(error, "__notes__", ()):
+            print("Could not remove the incomplete offline ZIP file.", file=sys.stderr)
+        return 130
+    except OSError as error:
         print("Offline bundle failed: could not read, download, or write the expected files.", file=sys.stderr)
+        if "Could not remove the incomplete offline ZIP file." in getattr(error, "__notes__", ()):
+            print("Could not remove the incomplete offline ZIP file.", file=sys.stderr)
         return 1
-    except ValueError as error:
+    except (ValueError, BadZipFile) as error:
         print(f"Offline bundle failed: {error}", file=sys.stderr)
         return 1
     print(f"Offline ZIP SHA-256: {sha256(bundle).hexdigest()}")

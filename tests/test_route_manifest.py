@@ -1,4 +1,6 @@
 """Read-only, privacy-preserving route summaries for local tooling."""
+from guide_fixture import read_guide
+
 import json
 from pathlib import Path
 import re
@@ -19,7 +21,7 @@ def callback_update(data, *, update_id=1):
 class CallbackGroupTests(unittest.IsolatedAsyncioTestCase):
     async def test_documented_product_menu_uses_guarded_callback_routes(self):
         guide = Path(__file__).resolve().parents[1] / "docs" / "callbacks.md"
-        blocks = re.findall(r"^```python[ \t]*\n(.*?)^```[ \t]*$", guide.read_text(encoding="utf-8"),
+        blocks = re.findall(r"^```python[ \t]*\n(.*?)^```[ \t]*$", read_guide(guide),
                             re.M | re.S)
         source, = (block for block in blocks if '@router.callback_group("item")' in block)
         namespace = {"__name__": "__main__"}

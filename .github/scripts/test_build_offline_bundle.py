@@ -1,25 +1,52 @@
 """Offline checks for the CI-only bundle builder; fixtures are synthetic wheels."""
+from base64 import urlsafe_b64encode
+from contextlib import contextmanager
 from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
+import stat
 import tempfile
 import unittest
 from unittest.mock import patch
-from zipfile import ZipFile
+from zipfile import ZipFile, ZipInfo
 
 from build_offline_bundle import (
-    LOCK, load_locked_wheels, inspect_wheel, parse_lock, validate_targets, zip_bundle,
+    LOCK, load_locked_wheels, inspect_wheel, parse_lock, validate_targets, verify_source_dependencies, write_bundle, zip_bundle,
 )
 
 
-def data_for(name, version="1.0", requirements=(), supported=">=3.11", tag="py3-none-any"):
+LICENSE_FIXTURE = b"Synthetic fixture, not the distribution license.\n"
+
+
+def data_for(name, version="1.0", requirements=(), supported=">=3.11", tag="py3-none-any", *,
+             license_expression="LicenseRef-Batoon-Use-1.0", license_bytes=LICENSE_FIXTURE,
+             record="valid"):
     data = BytesIO()
+    folder = f"{name}-{version}.dist-info"
+    metadata = f"Name: {name}\nVersion: {version}\nRequires-Python: {supported}\n"
+    metadata += "".join(f"Requires-Dist: {item}\n" for item in requirements)
+    files = {}
+    if name == "batoon":
+        if license_expression is not None:
+            metadata += f"License-Expression: {license_expression}\nLicense-File: LICENSE\n"
+        if license_bytes is not None:
+            files[folder + "/licenses/LICENSE"] = license_bytes
+    files[folder + "/METADATA"] = metadata.encode("utf-8")
+    files[folder + "/WHEEL"] = f"Wheel-Version: 1.0\nRoot-Is-Purelib: true\nTag: {tag}\n".encode("ascii")
+    manifest = folder + "/RECORD"
+    if record == "valid":
+        rows = []
+        for filename, payload in files.items():
+            digest = urlsafe_b64encode(sha256(payload).digest()).decode("ascii").rstrip("=")
+            rows.append(f"{filename},sha256={digest},{len(payload)}\n")
+        files[manifest] = ("".join(rows) + f"{manifest},,\n").encode("ascii")
+    elif record == "empty":
+        files[manifest] = b""
+    elif record == "directory":
+        files[manifest + "/"] = b""
     with ZipFile(data, "w") as wheel:
-        folder = f"{name}-{version}.dist-info"
-        metadata = f"Name: {name}\nVersion: {version}\nRequires-Python: {supported}\n"
-        metadata += "".join(f"Requires-Dist: {item}\n" for item in requirements)
-        wheel.writestr(folder + "/METADATA", metadata)
-        wheel.writestr(folder + "/WHEEL", f"Wheel-Version: 1.0\nRoot-Is-Purelib: true\nTag: {tag}\n")
+        for filename, payload in files.items():
+            wheel.writestr(filename, payload)
     return f"{name}-{version}-{tag}.whl", data.getvalue()
 
 
@@ -33,10 +60,15 @@ class OfflineBundleTests(unittest.TestCase):
         package = wheel("sample")
         with ZipFile(BytesIO(zip_bundle([root, package]))) as bundle:
             entries = set(bundle.namelist())
-            self.assertEqual(entries, {"README-offline.txt", "requirements-offline.txt", "SHA256SUMS",
+            self.assertEqual(entries, {"LICENSE", "README-offline.txt", "requirements-offline.txt", "SHA256SUMS",
                                        f"wheelhouse/{root.filename}", f"wheelhouse/{package.filename}"})
-            readme = bundle.read("README-offline.txt").decode()
+            self.assertEqual(bundle.read("LICENSE"), LICENSE_FIXTURE)
+            readme = bundle.read("README-offline.txt").decode("utf-8")
+            self.assertIn("Linux or Windows, x86-64 only", readme)
+            self.assertIn("راهنمای فارسی نصب آفلاین", readme)
+            self.assertIn("امضای دیجیتال نیست", readme)
             self.assertIn("--no-index --only-binary=:all: --require-hashes", readme)
+            self.assertEqual(readme.count("-m batoon doctor --environment-only"), 2)
             reqs = bundle.read("requirements-offline.txt").decode().splitlines()
             for item in (root, package):
                 self.assertIn(f"{item.name}=={item.version} --hash=sha256:{item.digest}", reqs)
@@ -45,6 +77,59 @@ class OfflineBundleTests(unittest.TestCase):
             self.assertEqual(sums.keys(), entries - {"SHA256SUMS"})
             for filename, digest in sums.items():
                 self.assertEqual(digest, sha256(bundle.read(filename)).hexdigest())
+
+    def test_interrupted_local_write_cleans_partial_zip_without_replacing_existing(self):
+        real_open = Path.open
+
+        @contextmanager
+        def interrupt_during_write(path, mode):
+            with real_open(path, mode) as stream:
+                class InterruptedWriter:
+                    def write(self, contents):
+                        stream.write(contents[:2])
+                        raise KeyboardInterrupt
+
+                yield InterruptedWriter()
+
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "offline.zip"
+            with patch.object(Path, "open", new=interrupt_during_write), self.assertRaises(KeyboardInterrupt):
+                write_bundle(target, b"synthetic package")
+            self.assertFalse(target.exists())
+            write_bundle(target, b"existing package")
+            with self.assertRaises(FileExistsError):
+                write_bundle(target, b"do not replace")
+            self.assertEqual(target.read_bytes(), b"existing package")
+
+    def test_incomplete_zip_cleanup_failure_preserves_interruption(self):
+        real_open = Path.open
+        @contextmanager
+        def interrupted(path, mode):
+            with real_open(path, mode) as stream:
+                class Writer:
+                    def write(self, contents):
+                        stream.write(contents[:2])
+                        raise KeyboardInterrupt
+                yield Writer()
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "offline.zip"
+            with (patch.object(Path, "open", new=interrupted),
+                  patch.object(Path, "unlink", side_effect=PermissionError("synthetic-private-cleanup")),
+                  self.assertRaises(KeyboardInterrupt) as caught):
+                write_bundle(target, b"synthetic bundle")
+            self.assertEqual(caught.exception.__notes__, ["Could not remove the incomplete offline ZIP file."])
+            self.assertIsNone(caught.exception.__context__)
+            self.assertEqual(target.read_bytes(), b"sy")
+
+    def test_requires_exact_license_expression_file_and_bytes_only_for_batoon(self):
+        for expression in (None, "MIT", "LicenseRef-Batoon-Use-1.0 OR MIT"):
+            with self.subTest(expression=expression), self.assertRaisesRegex(ValueError, "license expression"):
+                wheel("batoon", license_expression=expression)
+        with self.assertRaisesRegex(ValueError, "regular dist-info license"):
+            wheel("batoon", license_bytes=None)
+        with self.assertRaisesRegex(ValueError, "tracked LICENSE"):
+            inspect_wheel(*data_for("batoon", license_bytes=b"other"), expected_license=LICENSE_FIXTURE)
+        self.assertIsNone(wheel("sample").license_bytes)
 
     def test_matrix_detects_linux_windows_and_minor_specific_missing_dependencies(self):
         for marker, target in (
@@ -99,3 +184,69 @@ class OfflineBundleTests(unittest.TestCase):
                 load_locked_wheels(locks, root)
             expected.write_bytes(data)
             self.assertEqual([item.filename for item in load_locked_wheels(locks, root)], [filename])
+
+
+class OfflineWheelInventoryTests(unittest.TestCase):
+    @staticmethod
+    def candidate(add=(), replace=None):
+        filename, raw = data_for("sample")
+        edited = BytesIO()
+        with ZipFile(BytesIO(raw)) as original, ZipFile(edited, "w") as patch_archive:
+            for name in original.namelist():
+                data = original.read(name)
+                if replace is not None:
+                    name, data = replace(name, data)
+                patch_archive.writestr(name, data)
+            for member, data in add:
+                patch_archive.writestr(member, data)
+        return filename, edited.getvalue()
+
+    def test_accepts_normal_members_without_unpacking(self):
+        normal = self.candidate(add=(("sample/", b""), ("sample/main.py", b"# fixture")))
+        self.assertEqual(inspect_wheel(*normal).name, "sample")
+
+    def test_candidate_dependency_metadata_must_match_source_even_if_pins_could_install(self):
+        declared = ["httpx>=0.28,<1"]
+        verify_source_dependencies(wheel("batoon", requirements=("HTTPX<1,>=0.28",)), declared)
+        for requirements in (("httpx>=0.28",), ("httpx>=0.28,<1", "HTTPX<1,>=0.28"),
+                             ("httpx>=0.28,<1; python_version < '3.13'",)):
+            with self.subTest(requirements=requirements), self.assertRaisesRegex(ValueError, "direct dependencies"):
+                verify_source_dependencies(wheel("batoon", requirements=requirements), declared)
+
+    def test_member_aliases_and_file_directory_collisions_fail_closed(self):
+        for pair in (("sample/Data.py", "sample/data.py"), ("sample", "sample/data.py"),
+                     ("Sample/f.txt", "sample/g.txt"), ("sample/café.py", "sample/cafe\u0301.py")):
+            with self.subTest(pair=pair), self.assertRaisesRegex(ValueError, "collide"):
+                inspect_wheel(*self.candidate(add=tuple((name, b"# fixture") for name in pair)))
+
+    def test_does_not_accept_nonregular_or_invalid_platform_names(self):
+        link = ZipInfo("sample/example-link")
+        link.create_system = 3
+        link.external_attr = stat.S_IFLNK << 16
+        for name in ("sample/../sibling.py", "sample/CONFIG.json:", "sample/aux.txt", "sample/space ", link):
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, "unsafe path or nonregular"):
+                inspect_wheel(*self.candidate(add=((name, b"synthetic metadata fixture"),)))
+
+    def test_dependency_must_have_a_nonempty_regular_install_record(self):
+        for record in ("missing", "empty", "directory"):
+            with self.subTest(record=record), self.assertRaisesRegex(ValueError, "regular RECORD"):
+                inspect_wheel(*data_for("sample", record=record))
+
+    def test_metadata_location_and_identity_headers_must_be_unambiguous(self):
+        with self.assertRaisesRegex(ValueError, "dist-info directory"):
+            inspect_wheel(*self.candidate(replace=lambda name, data: (name.replace("sample-1.0", "other-1.0"), data)))
+        for header in (b"Name: other\n", b"Version: 9.0\n", b"Requires-Python: <3\n"):
+            with self.subTest(header=header), self.assertRaisesRegex(ValueError, "unambiguous headers"):
+                inspect_wheel(*self.candidate(replace=lambda name, data: (
+                    name, data + header if name.endswith("/METADATA") else data,
+                )))
+        with self.assertRaisesRegex(ValueError, "universal pure-Python filename"):
+            inspect_wheel(*self.candidate(replace=lambda name, data: (
+                name, data + b"Root-Is-Purelib: false\n" if name.endswith("/WHEEL") else data,
+            )))
+
+    def test_lock_url_requires_unambiguous_package_path(self):
+        filename = "sample-1.0-py3-none-any.whl"
+        for parent in ("../", "abc//", "%2F/", "abc/./"):
+            with self.subTest(parent=parent), self.assertRaisesRegex(ValueError, "PyPI wheels"):
+                parse_lock(f"{filename} {'0' * 64} https://files.pythonhosted.org/packages/{parent}{filename}")

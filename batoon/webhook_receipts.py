@@ -9,6 +9,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal, cast
 
+from .offset_store import _sqlite_file_path
+
 
 WebhookReceiptStatus = Literal["processing", "completed", "uncertain"]
 _TABLE = "batoon_webhook_receipts_v1"
@@ -43,19 +45,29 @@ class WebhookClaim:
     handle: WebhookReceiptHandle | None = field(default=None, repr=False, compare=False)
 
 
+@dataclass(frozen=True, slots=True)
+class WebhookReceiptCounts:
+    """The number of receipts in each state for one configured project."""
+
+    processing: int = 0
+    completed: int = 0
+    uncertain: int = 0
+
+    @property
+    def total(self) -> int:
+        return self.processing + self.completed + self.uncertain
+
+
 class SQLiteWebhookReceiptStore:
     """A project-scoped receipt ledger; never automatically expires, retries or reclaims."""
 
     def __init__(self, path: str | Path, *, project_key: str):
-        if not isinstance(path, (str, Path)):
-            raise TypeError("path must be a local filesystem path.")
-        if not str(path).strip() or str(path) == ":memory:":
-            raise ValueError("path must identify a persistent SQLite file.")
+        location = _sqlite_file_path(path)
         if type(project_key) is not str:
             raise TypeError("project_key must be a string.")
         if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", project_key) is None:
             raise ValueError("Invalid webhook receipt project_key.")
-        self._path = Path(path).absolute()
+        self._path = location
         self._project_key = project_key
         self._scope = object()
 
@@ -66,6 +78,10 @@ class SQLiteWebhookReceiptStore:
     async def status(self, update_id: int) -> WebhookReceiptStatus | None:
         """Read only; a missing database, receipt table or entry returns None."""
         return await asyncio.to_thread(self._status, _id_bytes(update_id))
+
+    async def counts(self) -> WebhookReceiptCounts:
+        """Read aggregate receipt counts for this project without changing their state."""
+        return await asyncio.to_thread(self._counts)
 
     async def complete(self, handle: WebhookReceiptHandle) -> None:
         """Record local handler completion. This does not verify an external effect."""
@@ -112,10 +128,14 @@ class SQLiteWebhookReceiptStore:
             yield db
 
     def _read(self, db: sqlite3.Connection, key: bytes) -> tuple[WebhookReceiptStatus, bytes] | None:
-        row = db.execute(
-            "SELECT status,owner FROM batoon_webhook_receipts_v1 WHERE project_key=? AND update_id=?",
-            (self._project_key, key),
-        ).fetchone()
+        # Return only usable fields to Python. Invalid TEXT could otherwise trigger
+        # a driver decoding error containing private contents before validation.
+        row = db.execute("""
+            SELECT CASE WHEN typeof(status) = 'text' AND status IN ('processing', 'completed', 'uncertain')
+                        THEN status END,
+                   CASE WHEN typeof(owner) = 'blob' AND length(owner) = 16 THEN owner END
+            FROM batoon_webhook_receipts_v1 WHERE project_key = ? AND update_id = ?
+        """, (self._project_key, key)).fetchone()
         if row is None:
             return None
         state, owner = row
@@ -135,16 +155,59 @@ class SQLiteWebhookReceiptStore:
             )
             return WebhookClaim("claimed", WebhookReceiptHandle(self._scope, key, owner))
 
-    def _status(self, key: bytes) -> WebhookReceiptStatus | None:
+    def _open_existing_read_only(self) -> sqlite3.Connection | None:
         try:
             self._path.stat()
         except FileNotFoundError:
             return None
-        with closing(sqlite3.connect(self._path.as_uri() + "?mode=ro", uri=True)) as db:
-            if not self._table(db, create=False):
+        try:
+            return sqlite3.connect(self._path.as_uri() + "?mode=ro", uri=True)
+        except sqlite3.OperationalError as error:
+            # A deletion between stat and connect must not recreate the ledger.
+            if getattr(error, "sqlite_errorcode", None) == sqlite3.SQLITE_CANTOPEN:
+                try:
+                    self._path.stat()
+                except FileNotFoundError:
+                    return None
+            raise
+
+    @contextmanager
+    def _read_snapshot(self) -> Iterator[sqlite3.Connection | None]:
+        handle = self._open_existing_read_only()
+        if handle is None:
+            yield None
+            return
+        with closing(handle) as db:
+            db.execute("BEGIN")
+            yield db if self._table(db, create=False) else None
+
+    def _status(self, key: bytes) -> WebhookReceiptStatus | None:
+        with self._read_snapshot() as db:
+            if db is None:
                 return None
             row = self._read(db, key)
             return row[0] if row else None
+
+    def _counts(self) -> WebhookReceiptCounts:
+        with self._read_snapshot() as db:
+            if db is None:
+                return WebhookReceiptCounts()
+            row = db.execute("""
+                SELECT COUNT(*),
+                       COUNT(CASE WHEN status = 'processing' THEN 1 END),
+                       COUNT(CASE WHEN status = 'completed' THEN 1 END),
+                       COUNT(CASE WHEN status = 'uncertain' THEN 1 END),
+                       COUNT(CASE WHEN typeof(owner) = 'blob' AND length(owner) = 16
+                                      AND typeof(update_id) = 'blob' AND length(update_id) > 0
+                                      AND (length(update_id) = 1 OR substr(update_id, 1, 1) <> X'00')
+                                  THEN 1 END)
+                FROM batoon_webhook_receipts_v1 WHERE project_key = ?
+            """, (self._project_key,)).fetchone()
+            total, processing, completed, uncertain, valid = row
+            counts = WebhookReceiptCounts(processing, completed, uncertain)
+            if total != valid or total != counts.total:
+                raise ValueError("Invalid stored webhook receipt.")
+            return counts
 
     def _transition(self, h: WebhookReceiptHandle, target: WebhookReceiptStatus) -> None:
         with self._write(create=False) as db:

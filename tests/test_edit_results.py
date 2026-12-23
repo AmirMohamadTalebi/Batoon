@@ -56,6 +56,61 @@ class EditResultTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(self.calls[-1][0], method)
                     self.assertEqual(self.message.raw["reply_markup"], keyboard("old"))
 
+    async def test_typed_edits_reject_non_dictionary_markup_before_transport(self):
+        callback = bt.CallbackQuery.from_dict(self.bot, {
+            "id": "synthetic-callback", "message": self.message.raw,
+        })
+        for target in (self.message, callback):
+            for bad in (False, [], "synthetic-private-markup"):
+                edits = (
+                    lambda: target.edit_text("متن", reply_markup=bad),
+                    lambda: target.edit_caption("زیرنویس", reply_markup=bad),
+                    lambda: target.edit_reply_markup(bad),
+                )
+                for edit in edits:
+                    with self.assertRaisesRegex(TypeError, "^reply_markup must be") as caught:
+                        await edit()
+                    self.assertNotIn("synthetic-private-markup", str(caught.exception))
+        self.assertEqual(self.calls, [])
+        self.assertEqual(self.message.raw["reply_markup"], keyboard("old"))
+
+    async def test_bad_unicode_in_nested_markup_does_not_expose_request_or_change_cache(self):
+        callback = bt.CallbackQuery.from_dict(self.bot, {
+            "id": "synthetic-callback", "message": self.message.raw,
+        })
+        for malformed in (
+            keyboard("private-markup\ud800"),
+            {"inline_keyboard": [[{"private-key\ud800": "value"}]]},
+        ):
+            for target in (self.message, callback):
+                with self.assertRaisesRegex(ValueError, "^reply_markup must be valid UTF-8") as caught:
+                    await target.edit_text("private-message", reply_markup=malformed)
+                self.assertIs(type(caught.exception), ValueError)
+                self.assertIsNone(caught.exception.__cause__)
+                self.assertIsNone(caught.exception.__context__)
+                self.assertNotIn("private-", str(caught.exception))
+                self.assertEqual(self.message.raw["reply_markup"], keyboard("old"))
+        self.assertEqual(self.calls, [])
+
+    async def test_edit_result_for_wrong_target_cannot_change_cached_keyboard(self):
+        for response in (
+            {"message_id": 771}, {"message_id": True}, {"chat": {"id": 772}},
+            {"chat": {"id": False}}, {"chat": "unexpected"},
+        ):
+            self.payload["result"] = response
+            for method, edit in self.edits():
+                before = len(self.calls)
+                with self.assertRaisesRegex(bt.ResponseError, "does not match") as failed:
+                    await edit()
+                self.assertNotIn("77", str(failed.exception))
+                self.assertEqual(len(self.calls), before + 1)
+                self.assertEqual(self.calls[-1][0], method)
+                self.assertEqual(self.message.raw["reply_markup"], keyboard("old"))
+
+        self.payload["result"] = {"message_id": 10, "chat": {"id": 42}, "extra": "kept"}
+        self.assertEqual(await self.message.edit_reply_markup(None), self.payload["result"])
+        self.assertEqual(self.message.raw["reply_markup"], {"inline_keyboard": []})
+
     async def test_false_does_not_replace_or_remove_previous_keyboard(self):
         self.payload["result"] = False
         for method, run in self.edits():

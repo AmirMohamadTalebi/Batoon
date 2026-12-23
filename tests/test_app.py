@@ -17,6 +17,62 @@ def message(update_id, text):
 
 
 class AppRoutingTests(unittest.IsolatedAsyncioTestCase):
+    async def test_app_rejects_token_or_router_before_creating_components(self):
+        for invalid in ("synthetic-private-token", b"synthetic-private-token", None, bt.Router()):
+            with self.subTest(kind=type(invalid).__name__), patch.object(httpx.AsyncClient, "__init__", \
+                    side_effect=AssertionError("must not create a client")):
+                with self.assertRaisesRegex(TypeError, "App expects a Bot instance") as caught:
+                    bt.App(invalid)
+                self.assertIn("App.from_env()", str(caught.exception))
+                self.assertNotIn("synthetic-private-token", str(caught.exception))
+
+    async def test_app_rejects_unconstructed_components_before_reading_token(self):
+        bot = AsyncMock(spec=bt.Bot)
+        cases = (
+            ({"router": bt.Router}, "Router instance"),
+            ({"router": "synthetic-private-router"}, "Router instance"),
+            ({"state_store": bt.SQLiteStateStore}, "store instance"),
+            ({"state_store": bt.MemoryStateStore}, "store instance"),
+            ({"state_store": "synthetic-private-store"}, "store instance"),
+        )
+        with patch.object(bt.Bot, "from_env", side_effect=AssertionError("must not read token")) as factory:
+            for params, diagnostic in cases:
+                for make in (lambda: bt.App(bot, **params), lambda: bt.App.from_env(**params)):
+                    with self.assertRaisesRegex(TypeError, diagnostic) as caught:
+                        make()
+                    self.assertNotIn("synthetic-private", str(caught.exception))
+            factory.assert_not_called()
+        router = bt.Router()
+        class CustomStore:
+            async def get(self, chat_id, user_id):
+                return None
+            async def set(self, chat_id, user_id, state, *, data=None):
+                pass
+            async def clear(self, chat_id, user_id):
+                return False
+        store = CustomStore()
+        app = bt.App(bot, router=router, state_store=store)
+        self.assertIs(app.router, router)
+        self.assertIs(app.state, store)
+        # A user-defined structural store with static async methods can still
+        # supply its class object; reject only unconstructed known stores.
+        class StaticStore:
+            @staticmethod
+            async def get(chat_id, user_id):
+                return None
+            @staticmethod
+            async def set(chat_id, user_id, state, *, data=None):
+                pass
+            @staticmethod
+            async def clear(chat_id, user_id):
+                return False
+        self.assertIs(bt.App(bot, state_store=StaticStore).state, StaticStore)
+        class NamedCustomStore(str, CustomStore):
+            pass
+        named = NamedCustomStore("synthetic")
+        self.assertIs(bt.App(bot, state_store=named).state, named)
+        self.assertFalse(bot.mock_calls)
+
     async def test_shares_existing_bot_and_router_without_duplicate_dispatch(self):
         bot = AsyncMock(spec=bt.Bot)
         router = bt.Router()
@@ -30,6 +86,56 @@ class AppRoutingTests(unittest.IsolatedAsyncioTestCase):
         await app.dispatch({"update_id": 2, "callback_query": {"id": "test", "data": "yes"}})
         command.assert_awaited_once()
         callback.assert_awaited_once()
+
+    async def test_empty_parentheses_register_only_when_applied_and_preserve_filtered_precedence(self):
+        bot = AsyncMock(spec=bt.Bot)
+        app = bt.App(bot)
+        old, old_edit, new, new_edit, filtered = (AsyncMock() for _ in range(5))
+        app.on_message(old)
+        app.on_edited_message(old_edit)
+        app.on_message(bt.filters.text("yes"))(filtered)
+        before = app.describe_routes().to_dict()
+        normal_decorator = app.on_message()
+        edited_decorator = app.router.on_edited_message()
+        self.assertEqual(app.describe_routes().to_dict(), before)
+        await app.dispatch(message(1, "no"))
+        await app.dispatch({"update_id": 2, "edited_message": message(2, "no")["message"]})
+        old.assert_awaited_once()
+        old_edit.assert_awaited_once()
+        for register in (app.on_message, app.on_edited_message, normal_decorator, edited_decorator):
+            with self.assertRaises(TypeError):
+                register(None)
+        with self.assertRaises(TypeError):
+            normal_decorator(bt.filters.text)
+        self.assertEqual(app.describe_routes().to_dict(), before)
+        self.assertIs(normal_decorator(new), new)
+        self.assertIs(edited_decorator(new_edit), new_edit)
+        await app.dispatch(message(3, "yes"))
+        await app.dispatch(message(4, "no"))
+        await app.dispatch({"update_id": 5, "edited_message": message(5, "yes")["message"]})
+        filtered.assert_awaited_once()
+        new.assert_awaited_once()
+        new_edit.assert_awaited_once()
+        self.assertEqual((old.await_count, old_edit.await_count), (1, 1))
+
+    async def test_explicit_empty_decorator_can_register_a_dual_interface_adapter_as_fallback(self):
+        bot = AsyncMock(spec=bt.Bot)
+        app = bt.App(bot)
+        seen = AsyncMock()
+
+        def unused_filter(message):
+            raise AssertionError("explicit fallback must execute adapter, not its predicate")
+
+        class Adapter(bt.filters.MessageFilter):
+            async def __call__(self, message):
+                await seen(message.text)
+
+        adapter = Adapter(unused_filter)
+        self.assertIs(app.on_message()(adapter), adapter)
+        self.assertTrue(app.route_summary().message_fallback)
+        self.assertEqual(app.route_summary().message_filters, 0)
+        await app.dispatch(message(1, "synthetic"))
+        seen.assert_awaited_once_with("synthetic")
 
     async def test_message_and_callback_decorators_preserve_router_precedence(self):
         bot = AsyncMock(spec=bt.Bot)
@@ -75,7 +181,7 @@ class AppRoutingTests(unittest.IsolatedAsyncioTestCase):
         bot = AsyncMock(spec=bt.Bot)
         app = bt.App(bot)
         seen = []
-        bot.send_message.return_value = message(90, "outbound")["message"]
+        bot.send_text.return_value = bt.Message.from_dict(bot, message(90, "outbound")["message"])
         bot.call.return_value = True
 
         @app.on_message
@@ -96,7 +202,7 @@ class AppRoutingTests(unittest.IsolatedAsyncioTestCase):
             await app.dispatch(payload)
             await app.dispatch(bt.Update.from_dict(bot, payload))
         self.assertEqual(seen, [("message", 70)] * 2 + [("callback", 71)] * 2)
-        self.assertEqual(bot.send_message.await_count, 2)
+        self.assertEqual(bot.send_text.await_count, 2)
         self.assertEqual(bot.call.await_count, 2)
         independent = bt.Message.from_dict(bot, data["message"])
         self.assertIsNone(independent.update_id)
@@ -115,7 +221,10 @@ class AppRoutingTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(http.is_closed)
 
     async def test_start_closes_owned_http_and_forwards_options(self):
-        with patch.dict(os.environ, {"BALE_BOT_TOKEN": "SYNTHETIC"}, clear=True):
+        env = {"BALE_BOT_TOKEN": "SYNTHETIC"}
+        if os.name == "nt":
+            env["SystemRoot"] = os.environ["SystemRoot"]  # Required by Windows TLS initialization.
+        with patch.dict(os.environ, env, clear=True):
             app = bt.App.from_env()
         store, on_error = AsyncMock(spec=bt.OffsetStore), AsyncMock()
         with patch("batoon.router._poll_loop", new_callable=AsyncMock) as start:

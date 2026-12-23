@@ -1,4 +1,6 @@
 """Offline module CLI and starter smoke tests in fresh temporary directories."""
+from guide_fixture import read_guide
+
 import contextlib
 import io
 import json
@@ -23,6 +25,9 @@ from batoon import __main__ as cli
 
 
 ROOT = Path(__file__).resolve().parents[1]
+# Keep child processes on the same package as this suite: the checkout for
+# source runs or site-packages for an installed-wheel gate.
+PACKAGE_PARENT = Path(bt.__file__).resolve().parents[1]
 
 
 class StopPolling(Exception):
@@ -36,8 +41,8 @@ class CLITests(unittest.TestCase):
         self.root = Path(directory.name)
 
     def cli(self, *args, env_overrides=None):
-        env = {**os.environ, "PYTHONPATH": str(ROOT), "PYTHONDONTWRITEBYTECODE": "1",
-               "BALE_BOT_TOKEN": "synthetic-env-must-not-be-exposed"}
+        env = {**os.environ, "PYTHONPATH": str(PACKAGE_PARENT), "PYTHONUTF8": "1",
+               "PYTHONDONTWRITEBYTECODE": "1", "BALE_BOT_TOKEN": "synthetic-env-must-not-be-exposed"}
         for name, value in (env_overrides or {}).items():
             if value is None:
                 env.pop(name, None)
@@ -153,7 +158,7 @@ class CLITests(unittest.TestCase):
     def test_doctor_parser_errors_and_help_never_check_or_echo_user_input(self):
         secret = "synthetic-do-not-echo-argument"
         errors = [
-            ("--env", ""), ("--env", f"CUSTOM={secret}"), ("--env", f"CUSTOM\0{secret}"),
+            ("--env", ""), ("--env", "  "), ("--env", f"CUSTOM={secret}"), ("--env", f"CUSTOM\0{secret}"),
             ("--env", "SYNTHETIC_ONE", "--env", secret),
             ("--env", "SYNTHETIC_ONE", secret), (f"--json={secret}",),
             (f"--unrecognized-{secret}",), ("--js",), ("--env",),
@@ -179,6 +184,20 @@ class CLITests(unittest.TestCase):
             self.assertEqual(result.returncode, 2, result.stderr)
             self.assertEqual(result.stdout, "")
             self.assertNotIn(secret, result.stderr)
+
+    def test_root_cli_errors_never_repeat_unrecognized_input(self):
+        secret = "synthetic-private-root-value"
+        with patch.object(cli, "version", side_effect=AssertionError("must not read metadata")):
+            for args in ((secret,), (f"--version={secret}",), (f"--unknown-{secret}",),
+                         ("--version", secret)):
+                out, err = io.StringIO(), io.StringIO()
+                with self.subTest(args=args), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                    with self.assertRaises(SystemExit) as exited:
+                        cli.main(args)
+                    self.assertEqual(exited.exception.code, 2)
+                self.assertEqual(out.getvalue(), "")
+                self.assertIn("Invalid arguments.", err.getvalue())
+                self.assertNotIn(secret, err.getvalue())
 
     def test_doctor_redacts_root_parser_errors_before_the_command_is_reached(self):
         secret = "synthetic-do-not-echo-root-argument"
@@ -238,6 +257,44 @@ class CLITests(unittest.TestCase):
             result = self.call_local("--version")
             self.assertEqual(result, (0, "Batoon unknown (package metadata not installed)\n", ""))
 
+    def test_version_and_standard_doctor_redact_untrusted_package_metadata(self):
+        choices = (
+            ("1.0.0b1+synthetic-private.local", "1.0.0b1"),
+            ("1.0.0b1\nsynthetic-private", None),
+            (PermissionError("/synthetic-private/METADATA"), None),
+        )
+        for metadata, public in choices:
+            def lookup(name):
+                self.assertEqual(name, "batoon")
+                if isinstance(metadata, Exception):
+                    raise metadata
+                return metadata
+
+            with self.subTest(public=public), patch.object(cli, "version", side_effect=lookup), \
+                    patch.object(cli.os.environ, "get", return_value="synthetic-token"):
+                code, out, err = self.call_local("--version")
+                self.assertEqual((code, err), (0, ""))
+                self.assertEqual(out, f"Batoon {public}\n" if public else
+                                 "Batoon unknown (package metadata unavailable or invalid)\n")
+                code, out, err = self.call_local("doctor", "--json")
+                self.assertEqual((code, err), (0, ""))
+                self.assertEqual(json.loads(out)["batoon_version"], public)
+                self.assertTrue(json.loads(out)["token_configured"])
+                self.assertNotIn("synthetic-private", out)
+                self.assertNotIn("synthetic-token", out)
+
+    def test_init_rejects_malformed_directory_without_touching_filesystem(self):
+        for invalid in ("", "  ", "synthetic-private\0path"):
+            out, errors = io.StringIO(), io.StringIO()
+            with self.subTest(invalid=invalid), contextlib.redirect_stdout(out), \
+                    contextlib.redirect_stderr(errors), patch.object(cli, "_init_project", \
+                    side_effect=AssertionError("must not create project")), self.assertRaises(SystemExit) as stopped:
+                cli.main(("init", invalid))
+            self.assertEqual(stopped.exception.code, 2)
+            self.assertEqual(out.getvalue(), "")
+            self.assertIn("Invalid init arguments", errors.getvalue())
+            self.assertNotIn("synthetic-private", errors.getvalue())
+
     def test_cli_path_with_spaces_generates_only_expected_utf8_files(self):
         parent = self.root / "existing parent"
         parent.mkdir()
@@ -253,6 +310,8 @@ class CLITests(unittest.TestCase):
         self.assertIn("BALE_BOT_TOKEN", guide)
         self.assertIn("PowerShell", guide)
         self.assertIn("Bash", guide)
+        self.assertIn("-m batoon --version", guide)
+        self.assertIn("پیش‌نمایش نسخه‌ای تازه‌تر", guide)
         self.assertIn(r"& '..\.venv\Scripts\python.exe' 'bot.py'", guide.splitlines())
         self.assertIn("'../.venv/bin/python' 'bot.py'", guide.splitlines())
         self.assertNotRegex(guide, r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
@@ -351,7 +410,7 @@ class CLITests(unittest.TestCase):
         # Reuse local packages already available to this test runner in a fresh
         # unactivated venv. This is not a dependency installation or network test.
         package_paths = dict.fromkeys((
-            str(Path(bt.__file__).resolve().parents[1]),
+            str(PACKAGE_PARENT),
             str(Path(httpx.__file__).resolve().parents[1]),
             sysconfig.get_path("purelib"),
             sysconfig.get_path("platlib"),
@@ -375,7 +434,7 @@ class CLITests(unittest.TestCase):
         self.assertIn("OK", report)
 
     def test_quickstart_windows_command_has_a_portable_literal_script_path(self):
-        guide = (ROOT / "docs" / "quickstart.md").read_text(encoding="utf-8")
+        guide = read_guide(ROOT / "docs" / "quickstart.md")
         self.assertNotRegex(guide, r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
         self.assertIn(
             r'.\.venv\Scripts\python.exe "./my first bot/bot.py"',
@@ -424,6 +483,23 @@ class CLITests(unittest.TestCase):
         self.assertEqual(list(target.iterdir()), [])
         self.assertFalse((self.root / "missing").exists())
 
+    def test_starter_path_encoding_errors_do_not_leak_private_path(self):
+        project = self.root / "private-starter"
+        private = "synthetic-private-path\ud800"
+        failure = UnicodeEncodeError("utf-8", private, len(private) - 1, len(private), "surrogate")
+        with patch.object(Path, "mkdir", side_effect=failure):
+            code, out, err = self.call_local("init", str(project))
+        self.assertEqual((code, out), (1, ""))
+        self.assertIn("Could not create the project directory", err)
+        self.assertNotIn("synthetic-private", err)
+        self.assertFalse(project.exists())
+        with patch.object(Path, "open", side_effect=failure):
+            code, out, err = self.call_local("init", str(project))
+        self.assertEqual((code, out), (1, ""))
+        self.assertIn("Inspect the new directory", err)
+        self.assertNotIn("synthetic-private", err)
+        self.assertEqual(list(project.iterdir()), [])
+
     def test_partial_write_failure_reports_incomplete_without_removing_files(self):
         project = self.root / "new"
         real_open = Path.open
@@ -452,6 +528,108 @@ class CLITests(unittest.TestCase):
             self.assertEqual(self.call_local("init", str(project))[0], 0)
             runpy.run_path(str(project / "bot.py"), run_name="not_main")
 
+    def test_init_custom_env_changes_only_generated_lookup_and_instructions(self):
+        name = "SUPPORT_BOT_TOKEN"
+        for with_test in (False, True):
+            project = self.root / str(with_test)
+            checks = ("--with-test",) if with_test else ()
+            with (
+                patch("gettext.find", return_value=[]),  # Ignore locale discovery by argparse.
+                patch.object(os.environ, "get", side_effect=AssertionError("no token read")),
+            ):
+                self.assertEqual(self.call_local("init", str(project), *checks, "--env", name)[0], 0)
+            installed = (project / "bot.py").read_text(encoding="utf-8")
+            readme = (project / "README.md").read_text(encoding="utf-8")
+            self.assertIn(f"bt.App.from_env({name!r})", installed)
+            self.assertNotIn("BALE_BOT_TOKEN", readme)
+            self.assertIn(f"$env:{name} =", readme)
+            self.assertIn(f"export {name}", readme)
+            self.assertEqual((project / "test_bot.py").exists(), with_test)
+
+    def test_init_rejects_invalid_env_without_printing_supplied_values_or_creating_files(self):
+        project = self.root / "not created"
+        secret = "synthetic-private-unsafe-value"
+        for args in (("--env", "PATH"), ("--env", f"BALE_BOT_TOKEN={secret}"),
+                     ("--env", "A" * 55 + "_BOT_TOKEN"), ("--env", "X_BOT_TOKEN", "--env", secret),
+                     (f"--unknown={secret}",), ("--env",)):
+            result = self.cli("init", str(project), *args)
+            self.assertEqual(result.returncode, 2, result.stderr)
+            self.assertNotIn(secret, result.stderr)
+            self.assertIn("Invalid init arguments.", result.stderr)
+            self.assertFalse(project.exists())
+
+    def test_sqlite_init_is_inert_and_routes_both_stores_only_at_entry_point(self):
+        project = self.root / "sqlite starter"
+        with (
+            patch.object(bt.ProjectStores, "sqlite", side_effect=AssertionError("no stores at scaffold or import")),
+            patch.object(bt.App, "from_env", side_effect=AssertionError("no token at scaffold or import")),
+        ):
+            result, _, _ = self.call_local("init", str(project), "--with-sqlite", "--with-test",
+                                           "--env", "SUPPORT_BOT_TOKEN")
+            self.assertEqual(result, 0)
+            starter = runpy.run_path(str(project / "bot.py"), run_name="starter_probe")
+        self.assertFalse((project / "bot.sqlite3").exists())
+        self.assertTrue((project / "test_bot.py").is_file())
+        self.assertIn("bot.sqlite3", (project / "README.md").read_text(encoding="utf-8"))
+
+        class FakeApp:
+            def command(self, name):
+                self.command_name = name
+                return lambda fn: fn
+
+            def run(self, **kwargs):
+                self.run_kwargs = kwargs
+
+        app = FakeApp()
+        stores = types.SimpleNamespace(state=object(), offsets=object())
+        with patch.object(bt.ProjectStores, "sqlite", return_value=stores) as factory, \
+             patch.object(bt.App, "from_env", return_value=app) as from_env:
+            starter["main"]()
+        factory.assert_called_once_with(project / "bot.sqlite3", project_key="starter")
+        from_env.assert_called_once_with("SUPPORT_BOT_TOKEN", state_store=stores.state)
+        self.assertEqual(app.run_kwargs, {"offset_store": stores.offsets})
+        self.assertEqual(app.command_name, "start")
+        self.assertFalse((project / "bot.sqlite3").exists())
+
+    def test_project_check_reports_layout_without_opening_source_or_env(self):
+        project = self.root / "synthetic-private-path"
+        self.assertEqual(self.call_local("init", str(project))[0], 0)
+        (project / "bot.py").write_text('raise RuntimeError("never executed")\n', encoding="utf-8")
+        (project / ".env").write_text("BALE_BOT_TOKEN=synthetic-secret", encoding="utf-8")
+        with (
+            patch("gettext.find", return_value=[]),  # Ignore locale discovery by argparse.
+            patch.object(Path, "open", side_effect=AssertionError("no contents read")),
+            patch.object(os.environ, "get", side_effect=AssertionError("no env reads")),
+        ):
+            code, out, err = self.call_local("project-check", str(project), "--json")
+            required, _, _ = self.call_local("project-check", str(project), "--with-test")
+        self.assertEqual((code, required, err), (0, 1, ""))
+        report = json.loads(out)
+        self.assertTrue(report["layout_ok"])
+        self.assertFalse(report["project_code_executed"])
+        self.assertEqual(report["files"]["test_bot.py"], "missing")
+        self.assertNotIn("synthetic", out)
+
+    def test_project_check_flags_empty_missing_and_symlink_without_traversal(self):
+        project = self.root / "bad"
+        project.mkdir()
+        (project / "bot.py").touch()
+        code, out, _ = self.call_local("project-check", str(project), "--json")
+        report = json.loads(out)
+        self.assertEqual(code, 1)
+        self.assertEqual(report["files"]["bot.py"], "empty")
+        self.assertEqual(report["files"]["README.md"], "missing")
+        alias = self.root / "alias"
+        try:
+            alias.symlink_to(project, target_is_directory=True)
+        except (OSError, NotImplementedError):
+            return  # Unprivileged Windows source smoke may not allow symlinks.
+        code, out, _ = self.call_local("project-check", str(alias), "--json")
+        report = json.loads(out)
+        self.assertEqual(code, 1)
+        self.assertEqual(report["directory"], "not_regular")
+        self.assertEqual(set(report["files"].values()), {"not_checked"})
+
     def test_with_test_starter_runs_offline_and_detects_a_changed_handler(self):
         checkout = self.root / "checkout with spaces"
         checkout.mkdir()
@@ -472,7 +650,7 @@ class CLITests(unittest.TestCase):
         self.assertNotRegex(guide, r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
         self.assertNotIn("synthetic-env-must-not-be-exposed", guide + result.stdout + result.stderr)
 
-        config = {**os.environ, "PYTHONPATH": str(ROOT), "PYTHONUTF8": "1",
+        config = {**os.environ, "PYTHONPATH": str(PACKAGE_PARENT), "PYTHONUTF8": "1",
                   "PYTHONDONTWRITEBYTECODE": "1"}
         for name in ("BALE_BOT_TOKEN", "VIRTUAL_ENV", "PYTHONHOME"):
             config.pop(name, None)

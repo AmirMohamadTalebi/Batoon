@@ -1,5 +1,7 @@
 """Keep the Persian Bot API table synchronized with the Python source."""
 
+from guide_fixture import read_guide
+
 import ast
 from copy import copy
 from html import unescape
@@ -23,8 +25,10 @@ HELPERS = {
     "from_env": "bt.Bot.from_env",
     "aclose": "bot.aclose",
     "call": "bot.call",
+    "get_me_user": "bot.get_me_user",
     "send_text": "bot.send_text",
     "download_file": "bot.download_file",
+    "unpin_latest_chat_message": "bot.unpin_latest_chat_message",
 }
 
 
@@ -51,7 +55,7 @@ class BotApiReferenceTest(unittest.TestCase):
         self.assertEqual(ast.dump(ast.parse(result, mode="eval").body), ast.dump(expected_result), syntax)
 
     def test_bot_api_reference_covers_each_operation_and_exact_signature_once(self):
-        table = (ROOT / "docs" / "bot-api.md").read_text(encoding="utf-8")
+        table = read_guide(ROOT / "docs" / "bot-api.md")
         parsed = [m.groups() for line in table.splitlines() if (m := ROW.fullmatch(line))]
         official = {remote: (syntax, result) for remote, syntax, result in parsed if remote}
         helpers = {syntax.partition("(")[0]: (syntax, result) for remote, syntax, result in parsed if not remote}

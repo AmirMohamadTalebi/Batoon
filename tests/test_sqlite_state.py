@@ -141,7 +141,7 @@ class SQLiteStateTests(unittest.IsolatedAsyncioTestCase):
                 bt.SQLiteStateStore(self.path, project_key=invalid)
         with self.assertRaisesRegex(TypeError, "project_key"):
             bt.SQLiteStateStore(self.path, project_key=42)
-        for invalid in ("", " ", ":memory:", Path(":memory:")):
+        for invalid in ("", " ", ":memory:", Path(":memory:"), ".", "..", "bad\0path"):
             with self.assertRaisesRegex(ValueError, "persistent SQLite file"):
                 bt.SQLiteStateStore(invalid, project_key="approved")
         self.assertFalse(self.path.exists())

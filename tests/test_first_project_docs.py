@@ -1,5 +1,7 @@
 """Run the published helpdesk tutorial unchanged without network access."""
 
+from guide_fixture import read_guide
+
 import asyncio
 from contextlib import ExitStack, redirect_stdout
 import io
@@ -16,7 +18,7 @@ class HelpdeskTutorialTest(unittest.TestCase):
     def execute_example(self, name):
         path = Path(__file__).resolve().parents[1] / "docs" / "first-project.md"
         source, = re.findall(
-            r"^```python\n(.*?)^```$", path.read_text(encoding="utf-8"), re.M | re.S,
+            r"^```python\n(.*?)^```$", read_guide(path), re.M | re.S,
         )
         namespace = {"__name__": name}
         output = io.StringIO()

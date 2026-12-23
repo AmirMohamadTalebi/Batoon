@@ -55,6 +55,23 @@ class OffsetValidationTests(unittest.IsolatedAsyncioTestCase):
                 await store.save(-1)
             self.assertEqual(await store.load(), 9)
 
+    async def test_sqlite_offset_range_is_checked_before_creation_or_write(self):
+        max_offset = (1 << 63) - 1
+        for key in (None, "synthetic"):
+            with self.subTest(key=key), tempfile.TemporaryDirectory() as directory:
+                db = Path(directory) / "offset.db"
+                store = bt.SQLiteOffsetStore(db, project_key=key)
+                for operation in (store.save, store.advance):
+                    with self.assertRaisesRegex(ValueError, "SQLite integer range"):
+                        await operation(max_offset + 1)
+                    self.assertFalse(db.exists())
+                await store.save(max_offset)
+                self.assertEqual(await store.load(), max_offset)
+                for operation in (store.save, store.advance):
+                    with self.assertRaisesRegex(ValueError, "SQLite integer range"):
+                        await operation(max_offset + 1)
+                    self.assertEqual(await store.load(), max_offset)
+
     async def test_corrupt_persisted_row_is_not_rewritten_or_sent(self):
         for value, kind in ((-1, ValueError), (3.75, TypeError), ("DO_NOT_ECHO", TypeError),
                             (b"DO_NOT_ECHO", TypeError), (None, TypeError)):

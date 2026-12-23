@@ -1,32 +1,113 @@
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
-from typing import Any
+from inspect import CORO_CREATED, getcoroutinestate, isawaitable
+from types import AsyncGeneratorType, CoroutineType
+from typing import Any, Literal, TypeGuard, cast
 
 from .models import Message, _media_size
+
+
+def _sync_filter_result(result: object) -> bool:
+    if type(result) is bool:
+        return result
+    # Async generators are truthy, but are not awaitable or synchronous decisions.
+    if isawaitable(result) or type(result) is AsyncGeneratorType:
+        if type(result) is CoroutineType and getcoroutinestate(result) == CORO_CREATED:
+            result.close()
+        raise TypeError("Message filter predicates must return a synchronous result.")
+    if issubclass(type(result), MessageFilter):
+        raise TypeError("Message filter predicates must return a match result, not another filter.")
+    return cast(bool, result)
+
+
+def _matches_sync(condition: MessageFilter, message: Message) -> bool:
+    return _sync_filter_result(condition.matches(message))
 
 
 class MessageFilter:
     __slots__ = ("_predicate",)
 
     def __init__(self, matches: Callable[[Message], bool]) -> None:
+        if not callable(matches):
+            raise TypeError("MessageFilter requires a callable predicate that checks a Message.")
         self._predicate = matches
 
     def matches(self, message: Message) -> bool:
-        return self._predicate(message)
+        return _sync_filter_result(self._predicate(message))
 
     def __and__(self, other: MessageFilter) -> MessageFilter:
         if not isinstance(other, MessageFilter):
             return NotImplemented
-        return MessageFilter(lambda message: self.matches(message) and other.matches(message))
+        return MessageFilter(lambda message: _matches_sync(self, message) and _matches_sync(other, message))
 
     def __or__(self, other: MessageFilter) -> MessageFilter:
         if not isinstance(other, MessageFilter):
             return NotImplemented
-        return MessageFilter(lambda message: self.matches(message) or other.matches(message))
+        return MessageFilter(lambda message: _matches_sync(self, message) or _matches_sync(other, message))
 
     def __invert__(self) -> MessageFilter:
-        return MessageFilter(lambda message: not self.matches(message))
+        return MessageFilter(lambda message: not _matches_sync(self, message))
+
+
+def any_of(*conditions: MessageFilter) -> MessageFilter:
+    """Match when at least one filter matches, in order; no filters match nothing."""
+    if any(not isinstance(condition, MessageFilter) for condition in conditions):
+        raise TypeError("any_of() requires MessageFilter objects.")
+    return MessageFilter(lambda message: any(_matches_sync(condition, message) for condition in conditions))
+
+
+def all_of(*conditions: MessageFilter) -> MessageFilter:
+    """Match when every filter matches, in order; an empty set is rejected."""
+    if not conditions:
+        raise ValueError("all_of() needs at least one filter.")
+    if any(not isinstance(condition, MessageFilter) for condition in conditions):
+        raise TypeError("all_of() requires MessageFilter objects.")
+    return MessageFilter(lambda message: all(_matches_sync(condition, message) for condition in conditions))
+
+
+class Regex(MessageFilter):
+    """Search one message field using a trusted Python regex, compiled at construction."""
+
+    __slots__ = ()
+
+    def __init__(
+        self, pattern: str | re.Pattern[str], *, flags: int = 0,
+        source: Literal["text", "caption"] = "text", max_length: int | None = None,
+    ) -> None:
+        if not isinstance(pattern, str) and not (
+            isinstance(pattern, re.Pattern) and isinstance(pattern.pattern, str)
+        ):
+            raise TypeError("Regex requires a string or a compiled text pattern.")
+        if not isinstance(flags, int) or isinstance(flags, bool):
+            raise TypeError("Regex flags must be an integer or re.RegexFlag.")
+        if type(source) is not str:
+            raise TypeError("Regex source must be a string.")
+        if source not in ("text", "caption"):
+            raise ValueError("Regex source must be 'text' or 'caption'.")
+        if max_length is not None:
+            if type(max_length) is not int:
+                raise TypeError("Regex max_length must be an integer or None.")
+            if max_length < 0:
+                raise ValueError("Regex max_length must be non-negative.")
+        compiled = re.compile(pattern, flags)
+
+        def matches(message: Message) -> bool:
+            value = message.text if source == "text" else message.caption
+            return (isinstance(value, str)
+                    and (max_length is None or str.__len__(value) <= max_length)
+                    and compiled.search(value) is not None)
+
+        super().__init__(matches)
+
+
+def regex(
+    pattern: str | re.Pattern[str], *, flags: int = 0,
+    source: Literal["text", "caption"] = "text", max_length: int | None = None,
+) -> MessageFilter:
+    """Build a Regex filter, optionally skipping sources longer than max_length code points."""
+    return Regex(pattern, flags=flags, source=source, max_length=max_length)
 
 
 class _TextFilter(MessageFilter):
@@ -73,7 +154,32 @@ caption = _TextFilter(lambda message: message.caption)
 
 def emoji(value: str) -> MessageFilter:
     """Match the exact supplied emoji sequence as the whole message text."""
+    if not isinstance(value, str):
+        raise TypeError("emoji() requires a string.")
     return text(value)
+
+
+def entity(
+    kind: str, *, text: str | None = None, caption: bool = False, ignore_case: bool = False,
+) -> MessageFilter:
+    """Match a valid received entity span, optionally requiring its full displayed text."""
+    if type(kind) is not str:
+        raise TypeError("Entity kind must be a string.")
+    if not kind.strip():
+        raise ValueError("Entity kind must not be blank.")
+    if text is not None and type(text) is not str:
+        raise TypeError("Entity text must be a string or None.")
+    if type(caption) is not bool or type(ignore_case) is not bool:
+        raise TypeError("Entity caption and ignore_case options must be booleans.")
+
+    if text is None:
+        return MessageFilter(lambda message: bool(message.entity_texts(kind, caption=caption)))
+    if ignore_case:
+        folded = text.casefold()
+        return MessageFilter(lambda message: any(
+            span.casefold() == folded for span in message.entity_texts(kind, caption=caption)
+        ))
+    return MessageFilter(lambda message: text in message.entity_texts(kind, caption=caption))
 
 
 def _id_allowlist(ids: tuple[int, ...]) -> frozenset[int]:
@@ -106,8 +212,61 @@ def thread_id(value: int) -> MessageFilter:
 
 
 def chat_type(value: str) -> MessageFilter:
+    if not isinstance(value, str):
+        raise TypeError("Chat type must be a string.")
+    if not str.strip(value):
+        raise ValueError("Chat type must not be blank.")
     return MessageFilter(lambda message: message.chat.type == value)
 
+
+def _is_bare_username(value: object) -> TypeGuard[str]:
+    # Validate routing syntax, not the platform's account naming or ownership rules.
+    return (
+        type(value) is str and bool(value) and value.isprintable()
+        and not any(char.isspace() or char in "@/\\:" for char in value)
+    )
+
+
+def _is_local_command_token(value: str) -> bool:
+    """A reachable local key, not the platform's more restrictive published-menu name."""
+    return bool(value) and not any(
+        char == "@" or char.isspace() or 0xD800 <= ord(char) <= 0xDFFF for char in value
+    )
+
+
+def _command_target_parts(message: Message) -> tuple[str, str | None] | None:
+    parts = message._command_parts()
+    if parts is None:
+        return None
+    name, mention, target = parts[0].partition("@")
+    if not _is_local_command_token(name) or (mention and not _is_bare_username(target)):
+        return None
+    return name, target if mention else None
+
+
+def _looks_like_command(message: Message) -> bool:
+    parts = _command_target_parts(message)
+    return parts is not None and "/" not in parts[0]
+
+
+def _has_attachment(message: Message) -> bool:
+    return (
+        bool(message.photo)
+        or message.video is not None
+        or message.document is not None
+        or message.audio is not None
+        or message.voice is not None
+        or message.animation is not None
+        or message.sticker is not None
+    )
+
+
+private = chat_type("private")
+group = chat_type("group")
+channel = chat_type("channel")
+is_command = MessageFilter(_looks_like_command)
+has_reply = MessageFilter(lambda message: message.reply_to_message is not None)
+has_thread = MessageFilter(lambda message: message.message_thread_id is not None)
 
 contact = MessageFilter(lambda message: message.contact is not None)
 location = MessageFilter(lambda message: message.location is not None)
@@ -116,6 +275,9 @@ new_chat_members = MessageFilter(lambda message: bool(message.new_chat_members))
 left_chat_member = MessageFilter(lambda message: message.left_chat_member is not None)
 forum_topic_created = MessageFilter(lambda message: message.forum_topic_created is not None)
 has_sender = MessageFilter(lambda message: message.sender is not None)
+has_sender_chat = MessageFilter(lambda message: message.sender_chat is not None)
+forwarded = MessageFilter(lambda message: message.forward_origin is not None)
+has_attachment = MessageFilter(_has_attachment)
 
 
 def sender_id(value: int) -> MessageFilter:
@@ -140,10 +302,50 @@ def sender_ids(*ids: int) -> MessageFilter:
     return MessageFilter(matches)
 
 
+def sender_chat_id(value: int) -> MessageFilter:
+    """Match the current sender chat, not the destination or original forwarded chat."""
+    if type(value) is not int:
+        raise TypeError("Sender chat ID must be an integer.")
+
+    def matches(message: Message) -> bool:
+        chat = message.sender_chat
+        return chat is not None and chat.id == value
+
+    return MessageFilter(matches)
+
+
+def forwarded_from(
+    *, user_id: int | None = None, chat_id: int | None = None, message_id: int | None = None,
+) -> MessageFilter:
+    """Match reported origin fields only; original message IDs are scoped to a chat."""
+    for label, value in (("user_id", user_id), ("chat_id", chat_id), ("message_id", message_id)):
+        if value is not None and type(value) is not int:
+            raise TypeError(f"Forward origin {label} must be an integer or None.")
+    if message_id is not None and chat_id is None:
+        raise ValueError("Forward origin message_id requires chat_id.")
+    if user_id is None and chat_id is None:
+        raise ValueError("forwarded_from() requires user_id or chat_id.")
+
+    def matches(message: Message) -> bool:
+        origin = message.forward_origin
+        if origin is None:
+            return False
+        return (
+            (user_id is None or (origin.user is not None and origin.user.id == user_id))
+            and (chat_id is None or (origin.chat is not None and origin.chat.id == chat_id))
+            and (message_id is None or origin.message_id == message_id)
+        )
+
+    return MessageFilter(matches)
+
+
 def reply_to(condition: MessageFilter) -> MessageFilter:
+    if not callable(getattr(condition, "matches", None)):
+        raise TypeError("reply_to() requires a message filter with matches(message). Call filter factories first.")
+
     def matches(message: Message) -> bool:
         original = message.reply_to_message
-        return original is not None and condition.matches(original)
+        return original is not None and _matches_sync(condition, original)
 
     return MessageFilter(matches)
 
@@ -160,8 +362,14 @@ class _MediaFilter(MessageFilter):
     def _get_media(self, message: Message) -> dict[str, Any] | None:
         raw = message.raw
         media = raw.get(self._field)
-        if self._field == "document" and isinstance(raw.get("animation"), dict):
-            return None
+        if self._field in {"document", "animation"} and isinstance(media, dict):
+            sibling = "animation" if self._field == "document" else "document"
+            if isinstance(raw.get(sibling), dict):
+                # Prefer the usable document only when an incomplete animation
+                # marker is hiding it. Preserve raw presence fallback otherwise.
+                selected = "document" if message.animation is None and message.document is not None else "animation"
+                if self._field != selected:
+                    return None
         if self._field == "photo":
             return max(
                 message._photo_items(),
@@ -210,8 +418,8 @@ class _MediaFilter(MessageFilter):
             for key, low, high in bounds:
                 if low is None and high is None:
                     continue
-                value = _media_size(data) if self._field == "photo" and key == "file_size" else data.get(key)
-                if type(value) is not int or (low is not None and value < low) or (
+                value = _media_size(data) if key == "file_size" else data.get(key)
+                if type(value) is not int or value < 0 or (low is not None and value < low) or (
                     high is not None and value > high
                 ):
                     return False

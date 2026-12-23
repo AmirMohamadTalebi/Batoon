@@ -1,25 +1,31 @@
 """Smoke-test the exact Batoon wheel outside the checkout, with no live bot."""
 import argparse
+from base64 import urlsafe_b64encode
+from collections import Counter
+import csv
+from email import message_from_bytes
 import hashlib
+from io import BytesIO, StringIO
 import json
 import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
 import tomllib
+import unicodedata
+from zipfile import BadZipFile, ZipFile
 
 
 REPO = Path(__file__).resolve().parents[2]
-WINDOWS_SOURCE_SMOKE = (
-    "test_cli.py", "test_setup.py", "test_first_project_docs.py", "test_state_survey_docs.py",
-    "test_file_download.py", "test_callback_state.py", "test_offline_network.py",
-    "test_send_text.py", "test_workflow_capabilities.py",
-    "test_state_transition.py", "test_service_messages.py", "test_incoming_data.py",
-)
-
+_VERSION_FIELD = re.compile(r"[0-9]+(?:\.[0-9]+)*(?:(?:a|b|rc)[0-9]+)?(?:\.post[0-9]+)?(?:\.dev[0-9]+)?")
+_WINDOWS_RESERVED = {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"} | {
+    f"{prefix}{digit}" for prefix in ("COM", "LPT") for digit in "123456789¹²³"
+}
+_DIST_PAYLOADS = {"METADATA", "WHEEL", "RECORD", "top_level.txt", "licenses/LICENSE"}
 PROBE = """\
 from importlib.metadata import version
 from pathlib import Path
@@ -37,17 +43,165 @@ if version("batoon") != sys.argv[1]:
 def clean_environment():
     env = {name: value for name, value in os.environ.items()
            if not name.upper().startswith(("PYTHON", "PIP_", "MYPY"))
-           and name.upper() not in ("BALE_BOT_TOKEN", "VIRTUAL_ENV", "__PYVENV_LAUNCHER__",
+           and not name.upper().endswith("_BOT_TOKEN")
+           and name.upper() not in ("VIRTUAL_ENV", "__PYVENV_LAUNCHER__",
                                     "BASH_ENV", "ENV")}
     env.update(PYTHONUTF8="1", PYTHONNOUSERSITE="1", PIP_CONFIG_FILE=os.devnull)
     return env
 
 
-def select_wheel(wheelhouse):
-    wheels = [wheel for wheel in wheelhouse.glob("batoon-*.whl") if wheel.is_file()]
+def select_wheel(wheelhouse, expected_version):
+    wheels = list(wheelhouse.glob("batoon-*.whl"))
     if len(wheels) != 1:
         raise ValueError(f"Expected one Batoon wheel in the wheelhouse; found {len(wheels)}.")
-    return wheels[0]
+    wheel = wheels[0]
+    if (wheel.name != f"batoon-{expected_version}-py3-none-any.whl"
+            or wheel.is_symlink() or not wheel.is_file()):
+        raise ValueError("The wheelhouse must contain the exact regular Batoon wheel named for this version.")
+    return wheel
+
+
+def _package_sources(source_root):
+    package = source_root / "batoon"
+    if package.is_symlink() or not package.is_dir():
+        raise ValueError("An exact Batoon package source tree is required for verification.")
+    paths = {}
+    for path in package.rglob("*"):
+        if path.is_symlink():
+            raise ValueError("Tracked package source must not contain symlinks.")
+        if path.is_file() and (path.suffix in {".py", ".pyi"} or path.name == "py.typed"):
+            with path.open("rb") as source:
+                paths[path.relative_to(source_root).as_posix()] = hashlib.file_digest(source, "sha256").digest()
+    if not {"batoon/__init__.py", "batoon/__main__.py", "batoon/py.typed"} <= paths.keys():
+        raise ValueError("The source tree is missing required Batoon package files.")
+    return paths
+
+
+def _check_wheel_record(archive, files, record_path, digests):
+    record = files[record_path]
+    if record.file_size > 2 * 1024 * 1024:
+        raise ValueError("The Batoon wheel RECORD is unexpectedly large.")
+    seen = set()
+    try:
+        with StringIO(archive.read(record).decode("utf-8"), newline="") as manifest:
+            for row in csv.reader(manifest, strict=True):
+                if len(row) != 3 or row[0] not in files or row[0] in seen:
+                    raise ValueError("Batoon wheel RECORD has invalid or duplicate member paths.")
+                name, digest, size = row
+                seen.add(name)
+                if name == record_path:
+                    if digest or size:
+                        raise ValueError("Batoon wheel RECORD must not give itself a digest or size.")
+                    continue
+                wanted = "sha256=" + urlsafe_b64encode(digests[name]).decode("ascii").rstrip("=")
+                if digest != wanted or size != str(files[name].file_size):
+                    raise ValueError("Batoon wheel RECORD digest or size does not match the archive.")
+    except (UnicodeError, csv.Error):
+        raise ValueError("Batoon wheel RECORD must be readable UTF-8 CSV metadata.") from None
+    if seen != files.keys():
+        raise ValueError("Batoon wheel RECORD does not cover the complete archive inventory.")
+
+
+def _check_wheel_dependencies(info, expected_dependencies):
+    # Keep basic, source-only identity fixtures usable without maintainer tools.
+    from packaging.requirements import InvalidRequirement, Requirement
+
+    if not isinstance(expected_dependencies, list) or not all(
+        isinstance(value, str) for value in expected_dependencies
+    ):
+        raise ValueError("Invalid direct dependency declarations in the source metadata.")
+    declared = info.get_all("Requires-Dist", [])
+    dynamic = info.get_all("Dynamic", [])
+    if not all(isinstance(value, str) for value in (*declared, *dynamic)):
+        raise ValueError("Batoon wheel has invalid direct dependencies.")
+    try:
+        expected = Counter(Requirement(value) for value in expected_dependencies)
+        actual = Counter(Requirement(value) for value in declared)
+    except InvalidRequirement:
+        raise ValueError("Batoon wheel has invalid direct dependencies.") from None
+    if actual != expected or any(value.strip().casefold() == "requires-dist" for value in dynamic):
+        raise ValueError("Batoon wheel direct dependencies do not match the tracked project metadata.")
+
+
+def verify_wheel_artifact(filename, data, expected_version, expected_license, expected_python=None, *,
+                          source_root=REPO, expected_dependencies=None):
+    if (not _VERSION_FIELD.fullmatch(expected_version)
+            or filename != f"batoon-{expected_version}-py3-none-any.whl"):
+        raise ValueError("Batoon wheel filename does not match the exact expected version and tag.")
+    dist = f"batoon-{expected_version}.dist-info"
+    metadata_path, wheel_path = f"{dist}/METADATA", f"{dist}/WHEEL"
+    with ZipFile(BytesIO(data)) as archive:
+        members, nodes = {}, {}
+        for member in archive.infolist():
+            directory = member.is_dir()
+            path = member.filename[:-1] if directory else member.filename
+            parts = path.split("/")
+            if (member.orig_filename != member.filename or member.flag_bits & 1
+                    or stat.S_IFMT(member.external_attr >> 16) not in (0, stat.S_IFDIR if directory else stat.S_IFREG)
+                    or any(part in {"", ".", ".."} or part.endswith((".", " "))
+                           or part.partition(".")[0].rstrip(" ").upper() in _WINDOWS_RESERVED
+                           or any(char in '<>:"\\|?*' or ord(char) < 32 or ord(char) == 127 for char in part)
+                           for part in parts)):
+                raise ValueError("Batoon wheel contains an unsafe path or nonregular member.")
+            for index in range(1, len(parts) + 1):
+                prefix = "/".join(parts[:index])
+                key = unicodedata.normalize("NFC", prefix).casefold()
+                node = (prefix, directory or index < len(parts))
+                if nodes.setdefault(key, node) != node:
+                    raise ValueError("Batoon wheel member paths collide on a supported filesystem.")
+            if path in members:
+                raise ValueError("Batoon wheel contains duplicate archive members.")
+            members[path] = member
+        roots = {path.partition("/")[0] for path in members}
+        if {root for root in roots if root.casefold().endswith(".dist-info")} != {dist}:
+            raise ValueError("Batoon wheel must use the exact expected dist-info directory.")
+        if any(path not in members or members[path].is_dir() or members[path].file_size > 2 * 1024 * 1024
+               for path in (metadata_path, wheel_path)):
+            raise ValueError("Batoon wheel must contain regular standard metadata files.")
+        info = message_from_bytes(archive.read(members[metadata_path]))
+        layout = message_from_bytes(archive.read(members[wheel_path]))
+        if (info.defects or layout.defects or info.get_all("Name") != ["batoon"]
+                or info.get_all("Version") != [expected_version]
+                or (expected_python is not None and info.get_all("Requires-Python") != [expected_python])
+                or layout.get_all("Wheel-Version") != ["1.0"]
+                or layout.get_all("Root-Is-Purelib") != ["true"]
+                or layout.get_all("Tag") != ["py3-none-any"]):
+            raise ValueError("Batoon wheel metadata identity or pure-Python tag does not match the release.")
+        if expected_dependencies is not None:
+            _check_wheel_dependencies(info, expected_dependencies)
+        verify_batoon_wheel_license(archive, metadata_path, expected_license)
+        files = {path: member for path, member in members.items() if not member.is_dir()}
+        package = _package_sources(source_root)
+        record_path = f"{dist}/RECORD"
+        if (set(files) - {f"{dist}/{name}" for name in _DIST_PAYLOADS} != package.keys()
+                or record_path not in files):
+            raise ValueError("Batoon wheel payload does not match the declared source files and metadata inventory.")
+        digests = {}
+        for path, member in files.items():
+            if path == record_path:
+                continue
+            with archive.open(member) as payload:
+                digest = hashlib.file_digest(payload, "sha256").digest()
+            if path in package and digest != package[path]:
+                raise ValueError("Batoon wheel package bytes do not match the exact source tree.")
+            digests[path] = digest
+        _check_wheel_record(archive, files, record_path, digests)
+
+
+def verify_batoon_wheel_license(archive, metadata_path, expected_license=None):
+    metadata = message_from_bytes(archive.read(metadata_path))
+    if (metadata.get_all("License-Expression") != ["LicenseRef-Batoon-Use-1.0"]
+            or metadata.get_all("License-File") != ["LICENSE"]):
+        raise ValueError("The Batoon wheel must declare the exact license expression and file.")
+    license_path = metadata_path.removesuffix("METADATA") + "licenses/LICENSE"
+    license_files = [item for item in archive.infolist() if item.filename == license_path]
+    if (len(license_files) != 1 or license_files[0].is_dir()
+            or stat.S_IFMT(license_files[0].external_attr >> 16) not in (0, stat.S_IFREG)):
+        raise ValueError("The Batoon wheel must contain one regular dist-info license file.")
+    license_bytes = archive.read(license_files[0])
+    if not license_bytes or (expected_license is not None and license_bytes != expected_license):
+        raise ValueError("The Batoon wheel license does not match the tracked LICENSE file.")
+    return license_bytes
 
 
 def readme_command(project):
@@ -98,14 +252,17 @@ def verify_doctor(python, scratch, env, expected_version):
 
 def smoke(scratch, wheelhouse, with_windows_source_smoke, with_type_smoke, with_offline_bundle_smoke):
     env = clean_environment()
+    project_metadata = tomllib.loads((REPO / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+    expected_version = project_metadata["version"]
+    if project_metadata["name"] != "batoon" or not _VERSION_FIELD.fullmatch(expected_version):
+        raise ValueError("Expected Batoon's canonical public package name and version.")
     local_wheelhouse = wheelhouse
     if wheelhouse is None:
         wheelhouse = scratch / "wheelhouse"
         wheelhouse.mkdir()
         # This preparation may use the normal package index. The smoke installation
         # below needs only the files produced here (or in a caller's wheelhouse).
-        build_env = dict(os.environ)
-        build_env.pop("BALE_BOT_TOKEN", None)
+        build_env = {name: value for name, value in os.environ.items() if not name.upper().endswith("_BOT_TOKEN")}
         wheel_command = [
             sys.executable, "-I", "-m", "pip", "wheel", "--disable-pip-version-check",
             "--wheel-dir", str(wheelhouse), str(REPO),
@@ -113,12 +270,18 @@ def smoke(scratch, wheelhouse, with_windows_source_smoke, with_type_smoke, with_
         if with_type_smoke:
             wheel_command += ["--requirement", str(REPO / "requirements-types.txt")]
         subprocess.run(wheel_command, cwd=scratch, env=build_env, check=True, timeout=240)
-    wheel = select_wheel(wheelhouse)
-    with wheel.open("rb") as package:
-        wheel_digest = hashlib.file_digest(package, "sha256").hexdigest()
-    expected_version = tomllib.loads(
-        (REPO / "pyproject.toml").read_text(encoding="utf-8")
-    )["project"]["version"]
+    candidate = select_wheel(wheelhouse, expected_version)
+    wheel_data = candidate.read_bytes()
+    verify_wheel_artifact(candidate.name, wheel_data, expected_version, (REPO / "LICENSE").read_bytes(),
+                          project_metadata["requires-python"],
+                          expected_dependencies=project_metadata.get("dependencies", []))
+    wheel_digest = hashlib.sha256(wheel_data).hexdigest()
+    # Install and smoke the same bytes rather than re-opening the original candidate after validation.
+    verified = scratch / "verified wheel"
+    verified.mkdir()
+    wheel = verified / candidate.name
+    wheel.write_bytes(wheel_data)
+    del wheel_data
 
     venv = scratch / ".venv"
     subprocess.run([sys.executable, "-I", "-m", "venv", str(venv)],
@@ -160,6 +323,16 @@ def smoke(scratch, wheelhouse, with_windows_source_smoke, with_type_smoke, with_
     if not re.search(r"\bRan [1-9]\d* tests?\b", report):
         raise ValueError("The generated unittest command did not run any tests.")
 
+    if not with_windows_source_smoke:
+        print("Running the documented offline echo exercise against the verified installed wheel.", flush=True)
+        echoed = run("-m", "unittest", "discover", "-s", str(REPO / "tests"),
+                     "-p", "test_docs_examples.py", "-k",
+                     "test_documented_offline_echo_does_not_need_a_token_or_source_checkout", "-v", capture=True)
+        report = echoed.stdout + echoed.stderr
+        print(report, end="", flush=True)
+        if not re.search(r"\bRan 1 test\b", report):
+            raise ValueError("The installed-wheel documentation exercise did not run exactly one test.")
+
     if with_type_smoke:
         run("-m", "pip", "install", "--disable-pip-version-check", "--no-index", "--only-binary=:all:",
             "--find-links", str(wheelhouse), "--requirement", str(REPO / "requirements-types.txt"))
@@ -185,17 +358,19 @@ def smoke(scratch, wheelhouse, with_windows_source_smoke, with_type_smoke, with_
         subprocess.run(bundle_command, cwd=scratch, env=env, check=True, timeout=420)
 
     if with_windows_source_smoke:
-        # These are the existing repository tests, separate from the wheel probe.
-        for test_file in WINDOWS_SOURCE_SMOKE:
-            run("-m", "unittest", "discover", "-s", str(REPO / "tests"), "-p", test_file, "-v")
+        # A single discovery includes every library module and preserves intentional skips.
+        # Run from scratch with the same isolated interpreter as the verified wheel probe.
+        print("Running the full Windows library suite against the verified wheel.", flush=True)
+        run("-m", "unittest", "discover", "-s", str(REPO / "tests"), "-v", timeout=240)
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--wheelhouse", type=Path,
                         help="use local wheels instead of building and downloading dependencies")
-    parser.add_argument("--windows-source-smoke", action="store_true",
-                        help="also run the existing Windows source smoke tests")
+    parser.add_argument("--windows-full-suite", "--windows-source-smoke",
+                        dest="windows_source_smoke", action="store_true",
+                        help="run the full library suite against this wheel (Windows gate)")
     parser.add_argument("--type-smoke", action="store_true",
                         help="check the installed wheel's consumer typing using the pinned mypy")
     parser.add_argument("--offline-bundle-smoke", action="store_true",
@@ -205,7 +380,7 @@ def main(argv=None):
     try:
         with tempfile.TemporaryDirectory(prefix="Batoon wheel smoke ") as directory:
             smoke(Path(directory), wheelhouse, args.windows_source_smoke, args.type_smoke, args.offline_bundle_smoke)
-    except (OSError, ValueError, subprocess.SubprocessError) as error:
+    except (OSError, ValueError, BadZipFile, subprocess.SubprocessError) as error:
         print(f"Batoon wheel smoke failed: {error}", file=sys.stderr)
         return 1
     return 0

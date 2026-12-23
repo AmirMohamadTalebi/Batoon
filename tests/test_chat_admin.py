@@ -62,6 +62,34 @@ class ChatAdminTests(unittest.IsolatedAsyncioTestCase):
             await self.bot.unpin_all_chat_messages(42, message_id=5)
         self.assertEqual(self.calls, [])
 
+    async def test_invalid_unicode_chat_admin_inputs_fail_before_serialization(self):
+        bad = "synthetic-private\ud800"
+        for operation, args, expected in (
+            (self.bot.set_chat_title, (42, bad), "title"),
+            (self.bot.set_chat_description, (42, bad), "description"),
+            (self.bot.delete_chat_photo, (bad,), "chat_id"),
+        ):
+            with self.subTest(field=expected):
+                with self.assertRaisesRegex(ValueError, expected) as caught:
+                    await operation(*args)
+                self.assertNotIn("synthetic-private", str(caught.exception))
+                self.assertIsNone(caught.exception.__context__)
+        self.assertEqual(self.calls, [])
+
+    async def test_member_admin_rejects_non_utf8_chat_id_without_exposing_it(self):
+        bad = "synthetic-private\ud800"
+        for operation, kwargs in (
+            (self.bot.ban_chat_member, {}),
+            (self.bot.unban_chat_member, {"only_if_banned": True}),
+            (self.bot.promote_chat_member, {"can_invite_users": True}),
+        ):
+            with self.subTest(operation=operation.__name__):
+                with self.assertRaisesRegex(ValueError, "chat_id") as caught:
+                    await operation(bad, 17, **kwargs)
+                self.assertNotIn("synthetic-private", str(caught.exception))
+                self.assertIsNone(caught.exception.__context__)
+        self.assertEqual(self.calls, [])
+
     async def test_invalid_boolean_is_rejected_without_truthy_coercions(self):
         for result in (1, None, "true", {"ok": True}):
             self.response["result"] = result
@@ -116,6 +144,76 @@ class ChatAdminTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIsNone(chat.linked_chat_id)
                 self.assertEqual(chat.raw, payload)
         self.assertEqual(await self.bot.call("getChat", chat_id=-42), payload)
+
+    async def test_chat_info_optional_text_has_same_contract_as_basic_chat(self):
+        optional_text = {
+            "title": {"bad": True}, "username": 17, "first_name": ["bad"],
+            "last_name": False, "bio": {"bad": True}, "description": [],
+        }
+        payload = {"id": -42, "type": "group", **optional_text}
+        self.response["result"] = payload
+        typed = await self.bot.get_chat(-42)
+        for field in optional_text:
+            self.assertIsNone(getattr(typed, field))
+        self.assertEqual(typed.raw, payload)
+        self.assertEqual(await self.bot.call("getChat", chat_id=-42), payload)
+
+        valid = {"id": -42, "type": "group", "title": "  گروه نمونه  ", "bio": "", "description": "🌿"}
+        self.response["result"] = valid
+        typed = await self.bot.get_chat(-42)
+        self.assertEqual((typed.title, typed.bio, typed.description), ("  گروه نمونه  ", "", "🌿"))
+        self.assertEqual(typed.raw, valid)
+        self.assertEqual(self.calls, [("getChat", {"chat_id": -42})] * 3)
+
+    async def test_typed_chat_photo_requires_file_id_strings_and_keeps_usable_raw_metadata(self):
+        base = {"id": -42, "type": "group"}
+        photo = {"small_file_id": "کوچک", "small_file_unique_id": "small-unique",
+                 "big_file_id": "big-file", "big_file_unique_id": "big-unique"}
+        result = {**base, "photo": photo}
+
+        def handle(request):
+            # JSON escapes the malformed surrogate so the model validation sees it.
+            return httpx.Response(200, content=json.dumps({"ok": True, "result": result}))
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handle), trust_env=False) as http:
+            bot = bt.Bot("SYNTHETIC", http_client=http)
+            good = await bot.get_chat(-42)
+            self.assertEqual(good.photo, bt.ChatPhoto(**photo))
+            self.assertEqual(good.raw, result)
+
+            result["photo"] = {"small_file_id": 42}
+            with self.assertRaisesRegex(bt.ResponseError, "incomplete chat photo") as caught:
+                await bot.get_chat(-42)
+            self.assertIsNone(caught.exception.__context__)
+
+            for field in photo:
+                for malformed in (False, 42, " \t", "synthetic-private\ud800"):
+                    with self.subTest(field=field, value_type=type(malformed)):
+                        result["photo"] = {**photo, field: malformed}
+                        with self.assertRaisesRegex(bt.ResponseError, "invalid chat photo identifiers") as caught:
+                            await bot.get_chat(-42)
+                        self.assertNotIn("synthetic-private", str(caught.exception))
+                        self.assertIsNone(caught.exception.__context__)
+            self.assertEqual(await bot.call("getChat", chat_id=-42), result)
+
+            for field in ("small_file_id", "big_file_id"):
+                for bad_id in ("  HTTPS://example.invalid/synthetic-private", "AtTaCh://synthetic-private"):
+                    with self.subTest(field=field, reference=bad_id):
+                        result["photo"] = {**photo, field: bad_id}
+                        with self.assertRaisesRegex(bt.ResponseError, "invalid chat photo identifiers") as caught:
+                            await bot.get_chat(-42)
+                        self.assertNotIn("synthetic-private", str(caught.exception))
+                        self.assertIsNone(caught.exception.__context__)
+                        self.assertEqual(await bot.call("getChat", chat_id=-42), result)
+
+            opaque = {**photo, "small_file_unique_id": "https://example.invalid/opaque",
+                      "big_file_unique_id": "attach://opaque"}
+            result["photo"] = opaque
+            self.assertEqual((await bot.get_chat(-42)).photo, bt.ChatPhoto(**opaque))
+
+            for absent in (None, []):
+                result["photo"] = absent
+                self.assertIsNone((await bot.get_chat(-42)).photo)
 
     async def test_chat_lookups_reject_invalid_targets_without_request(self):
         for chat_id in (True, False, 4.0, None, [], "", " \t"):

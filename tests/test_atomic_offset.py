@@ -105,6 +105,33 @@ class AtomicOffsetTests(unittest.IsolatedAsyncioTestCase):
                 else:
                     store.save.assert_awaited_once_with(5)
 
+    async def test_unusable_selected_writer_is_rejected_before_fetching_or_handling_updates(self):
+        class Legacy:
+            def __init__(self):
+                self.load = AsyncMock(return_value=None)
+                self.save = AsyncMock()
+
+        class Atomic(Legacy, bt.AdvancingOffsetStore):
+            async def advance(self, next_offset):
+                raise AssertionError("Unexpected call to the original advance method")
+
+        def no_request(request):
+            self.fail("Invalid offset persistence must be rejected before any API request")
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(no_request)) as http:
+            app = bt.App(bt.Bot("SYNTH", http_client=http))
+            handler = AsyncMock()
+            app.on_message(handler)
+            for store_type, method in ((Legacy, "save"), (Atomic, "advance")):
+                for value in (None, 42):
+                    with self.subTest(method=method, value=value):
+                        store = store_type()
+                        setattr(store, method, value)
+                        with self.assertRaisesRegex(TypeError, rf"callable {method}\(\)"):
+                            await app.start(offset_store=store)
+                        store.load.assert_not_awaited()
+                        handler.assert_not_awaited()
+
     async def test_polling_respects_legacy_sqlite_save_overrides_until_advance_is_overridden(self):
         class Legacy(bt.SQLiteOffsetStore):
             async def save(self, offset):

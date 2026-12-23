@@ -129,7 +129,10 @@ class AlbumTests(unittest.IsolatedAsyncioTestCase):
                         else:
                             with self.assertRaises(error):
                                 await task
-                    self.assertTrue(opened and all(f.closed for f in opened))
+                    if mode == "missing":
+                        self.assertEqual(opened, [])
+                    else:
+                        self.assertTrue(opened and all(f.closed for f in opened))
 
     async def test_malformed_results_report_protocol_error(self):
         for result in (None, [], [{"message_id": 1}], [{"chat": {"id": 42}}]):

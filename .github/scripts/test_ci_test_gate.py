@@ -1,0 +1,57 @@
+"""Deferred offline checks of the exact candidate gate (no GitHub calls)."""
+from datetime import datetime, timezone
+import unittest
+
+from ci_test_gate import validate_checkout, validate_dispatch
+
+
+SHA = "a" * 40
+ENV = {
+    "GITHUB_EVENT_NAME": "workflow_dispatch",
+    "GITHUB_REPOSITORY": "AmirMohamadTalebi/Batoon",
+    "GITHUB_REF": "refs/heads/main",
+    "GITHUB_RUN_ATTEMPT": "1",
+    "GITHUB_SHA": SHA,
+}
+
+
+def utc(hour, minute, second=0):
+    return datetime(2026, 12, 30, hour, minute, second, tzinfo=timezone.utc)
+
+
+class CandidateGateTests(unittest.TestCase):
+    def test_admits_only_the_tehran_start_window(self):
+        for now in (utc(0, 30), utc(0, 39, 59)):
+            with self.subTest(now=now):
+                validate_dispatch(now, ENV, SHA)
+        for now in (utc(0, 29, 59), utc(0, 40), utc(6, 30), utc(23, 59)):
+            with self.subTest(now=now), self.assertRaisesRegex(SystemExit, "Outside"):
+                validate_dispatch(now, ENV, SHA)
+
+    def test_rejects_wrong_event_repository_ref_or_existing_run_attempt(self):
+        for field, value in (
+            ("GITHUB_EVENT_NAME", "schedule"), ("GITHUB_REPOSITORY", "someone/Batoon"),
+            ("GITHUB_REF", "refs/tags/v1.0.0b1"), ("GITHUB_RUN_ATTEMPT", "2"),
+            ("GITHUB_RUN_ATTEMPT", ""),
+        ):
+            with self.subTest(field=field, value=value), self.assertRaises(SystemExit):
+                validate_dispatch(utc(0, 30), {**ENV, field: value}, SHA)
+        missing_attempt = {key: value for key, value in ENV.items() if key != "GITHUB_RUN_ATTEMPT"}
+        with self.assertRaisesRegex(SystemExit, "fresh candidate dispatch"):
+            validate_dispatch(utc(0, 30), missing_attempt, SHA)
+
+    def test_requires_the_exact_full_sha_and_case(self):
+        for candidate in (SHA[:8], SHA.upper(), "b" * 40, SHA + " "):
+            with self.subTest(sha=candidate), self.assertRaisesRegex(SystemExit, "full candidate SHA"):
+                validate_dispatch(utc(0, 30), ENV, candidate)
+
+    def test_rejects_old_preview_version_even_for_matching_commit(self):
+        project = {"name": "batoon", "version": "1.0.0b1"}
+        validate_checkout(SHA, project, SHA, "1.0.0b1")
+        for candidate in ("0.2.2.0", "1.0.0", ""):
+            with self.subTest(version=candidate), self.assertRaisesRegex(SystemExit, "package version"):
+                validate_checkout(SHA, project, SHA, candidate)
+        with self.assertRaisesRegex(SystemExit, "checkout"):
+            validate_checkout("b" * 40, project, SHA, "1.0.0b1")
+        with self.assertRaisesRegex(SystemExit, "package version"):
+            validate_checkout(SHA, {**project, "name": "other"}, SHA, "1.0.0b1")

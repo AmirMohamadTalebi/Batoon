@@ -1,0 +1,78 @@
+"""One-read conversation queries with precise missing and falsy semantics."""
+
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import AsyncMock, call
+
+import batoon as bt
+
+
+class StateReadConvenienceTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.path = root / "conversations.db"
+
+    async def test_get_only_protocol_store_receives_one_read_and_never_mutates(self):
+        store = AsyncMock(spec=bt.StateStore)
+        state = bt.BoundState(store, (-42, 7))
+        store.get.return_value = bt.ConversationState("waiting", {"priority": 0})
+        self.assertTrue(await state.is_stage("waiting"))
+        self.assertEqual(await state.data_value("priority", default=9), 0)
+        self.assertEqual(store.mock_calls, [call.get(-42, 7), call.get(-42, 7)])
+
+        store.get.return_value = None
+        self.assertFalse(await state.is_stage("waiting"))
+        self.assertIsNone(await state.data_value("priority"))
+        self.assertEqual(store.get.await_count, 4)
+        store.set.assert_not_awaited()
+        store.clear.assert_not_awaited()
+
+    async def test_invalid_key_or_stage_does_not_read_existing_legacy_store(self):
+        store = AsyncMock(spec=bt.StateStore)
+        state = bt.BoundState(store, (42, 7))
+        for name, error in ((None, TypeError), (False, TypeError), (" ", ValueError),
+                            ("private-stage\ud800", ValueError)):
+            with self.subTest(name=name), self.assertRaises(error) as caught:
+                await state.is_stage(name)
+            self.assertNotIn("private-stage", str(caught.exception))
+        for key, error in ((False, TypeError), (4, TypeError), ("private-key\ud800", ValueError)):
+            with self.subTest(key=key), self.assertRaises(error) as caught:
+                await state.data_value(key)
+            self.assertNotIn("private-key", str(caught.exception))
+        self.assertEqual(store.mock_calls, [])
+
+    async def test_builtin_stores_preserve_exact_stages_missing_falsy_and_detached_data(self):
+        missing = object()
+        for store in (bt.MemoryStateStore(), bt.SQLiteStateStore(self.path, project_key="state-fixture")):
+            with self.subTest(store=type(store).__name__):
+                state = bt.BoundState(store, (42, 7))
+                self.assertFalse(await state.is_stage("waiting"))
+                self.assertIs(await state.data_value("absent", default=missing), missing)
+                self.assertIsNone(await state.get())
+                original = {"zero": 0, "false": False, "empty": "", "none": None, "": "empty-key",
+                            "nested": {"enabled": True}}
+                await state.set("waiting", data=original)
+                self.assertTrue(await state.is_stage("waiting"))
+                self.assertFalse(await state.is_stage("Waiting"))
+                self.assertFalse(await state.is_stage("waiting "))
+                self.assertEqual(await state.data_value("zero", default=9), 0)
+                self.assertIs(await state.data_value("false", default=missing), False)
+                self.assertEqual(await state.data_value("empty", default="fallback"), "")
+                self.assertIsNone(await state.data_value("none", default=missing))
+                self.assertEqual(await state.data_value("", default=missing), "empty-key")
+                self.assertIs(await state.data_value("absent", default=missing), missing)
+                data = await state.data_value("nested")
+                data["enabled"] = False
+                self.assertEqual(await state.get(), bt.ConversationState("waiting", original))
+
+    async def test_store_read_errors_propagate_instead_of_becoming_missing(self):
+        store = AsyncMock(spec=bt.StateStore)
+        state = bt.BoundState(store, (42, 7))
+        error = ValueError("Stored conversation state is invalid.")
+        store.get.side_effect = error
+        for run in (lambda: state.is_stage("waiting"), lambda: state.data_value("priority", default=0)):
+            with self.assertRaises(ValueError) as caught:
+                await run()
+            self.assertIs(caught.exception, error)
+        self.assertEqual(store.mock_calls, [call.get(42, 7)] * 2)

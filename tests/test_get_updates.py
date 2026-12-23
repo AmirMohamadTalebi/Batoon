@@ -95,6 +95,25 @@ class GetUpdatesTests(unittest.IsolatedAsyncioTestCase):
                 self.assertNotIn("do-not-echo", str(ctx.exception))
                 self.assertEqual(count, 1)
 
+    async def test_conflicting_repeat_is_rejected_but_identical_replays_and_raw_are_preserved(self):
+        first = {"update_id": 7, "future": {"marker": "private-event", "flag": True}}
+        identical = {"future": {"flag": True, "marker": "private-event"}, "update_id": 7}
+        alternate = {"update_id": 7, "future": {"marker": "private-event", "flag": 1}}
+        batch = [first, identical]
+
+        def serve(request):
+            return httpx.Response(200, json={"ok": True, "result": batch})
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(serve)) as http:
+            bot = bt.Bot("TEST", http_client=http)
+            self.assertEqual([update.raw for update in await bot.get_updates()], [first, identical])
+            batch.append(alternate)
+            with self.assertRaisesRegex(bt.ResponseError, "conflicting events") as caught:
+                await bot.get_updates()
+            self.assertNotIn("private-event", str(caught.exception))
+            self.assertIsNone(caught.exception.__context__)
+            self.assertEqual(await bot.call("getUpdates"), batch)
+
     async def test_existing_webhook_error_does_not_trigger_reconfiguration(self):
         requests = []
         def transport(request):

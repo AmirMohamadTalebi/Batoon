@@ -1,5 +1,7 @@
 """Execute the documented starters unchanged with synthetic updates and no external network."""
 
+from guide_fixture import read_guide
+
 import asyncio
 from contextlib import redirect_stdout
 import io
@@ -30,10 +32,26 @@ class DocumentationExamplesTest(unittest.TestCase):
         self.enterContext(block_external_network())
 
     def read_python_blocks(self, document):
-        markdown = (ROOT / document).read_text(encoding="utf-8")
+        markdown = (ROOT / document).read_text(encoding="utf-8") if document == "README.md" else read_guide(ROOT / document)
         blocks = PYTHON_FENCE.findall(markdown)
         self.assertTrue(blocks, f"No fenced Python example found in {document}")
         return blocks
+
+    def test_documented_polling_error_report_does_not_log_private_exception(self):
+        document = "docs/updates.md"
+        source, = [block for block in self.read_python_blocks(document)
+                   if "async def log_update_error(" in block]
+        bot, router = object(), object()
+        scope = {"bot": bot, "router": router}
+        with patch("batoon.run_polling") as run:
+            exec(compile(source, document, "exec"), scope)
+        run.assert_called_once_with(bot, router, on_error=scope["log_update_error"])
+        with self.assertLogs("my_bot", level="ERROR") as record:
+            asyncio.run(scope["log_update_error"](17, RuntimeError("synthetic-private-marker")))
+        self.assertEqual(len(record.records), 1)
+        self.assertEqual(record.records[0].getMessage(), "Processing update 17 failed: RuntimeError")
+        self.assertIsNone(record.records[0].exc_info)
+        self.assertNotIn("synthetic-private-marker", "\n".join(record.output))
 
     def run_starter(self, document, *, echo=False):
         blocks = self.read_python_blocks(document)
@@ -130,13 +148,22 @@ class DocumentationExamplesTest(unittest.TestCase):
                 transport=httpx.MockTransport(fake_bale), trust_env=False,
             ) as http:
                 bot = bt.Bot(TOKEN, http_client=http)
-                for uid, text in enumerate(
-                    ("سفارش: ۲۵!", "سلام سفارش: ۲۵!", "سفارش: ۲۵؟", "سفارش: ۲۵! ", None), 1,
-                ):
+                texts = (
+                    "سفارش: ۲۵!", "سلام سفارش: ۲۵!", "سفارش: ۲۵؟", "سفارش: ۲۵! ",
+                    None, "",
+                )
+                for uid, text in enumerate(texts, 1):
                     payload = {"message_id": uid, "chat": CHAT}
                     if text is not None:
                         payload["text"] = text
                     await router.dispatch(bot, {"update_id": uid, "message": payload})
+
+                # Raw update validation rejects a wrong-typed text before matching filters.
+                with self.assertRaisesRegex(ValueError, "Cannot dispatch an invalid message"):
+                    await router.dispatch(bot, {"update_id": len(texts) + 1, "message": {
+                        "message_id": len(texts) + 1, "chat": CHAT,
+                        "text": {"unexpected": "سفارش: ۲۵!"},
+                    }})
 
         asyncio.run(exercise())
         self.assertEqual(sent, [{
@@ -171,6 +198,9 @@ class DocumentationExamplesTest(unittest.TestCase):
                     {"document": {"file_id": "synthetic", "file_unique_id": "stable"}, "caption": receipt},
                     {"text": receipt}, {"photo": [photo]}, {"photo": [photo], "caption": "رسید: ۴۲؟"},
                     {"video": {"file_id": "synthetic", "file_unique_id": "stable"}, "caption": receipt},
+                    {"photo": [{**photo, "file_id": "attach://upload-only"}], "caption": receipt},
+                    {"document": {"file_id": "synthetic"}, "caption": receipt},
+                    {"photo": [photo], "caption": {"unexpected": receipt}},
                 ), 1):
                     await router.dispatch(bot, {"update_id": uid, "message": {
                         "message_id": uid, "chat": CHAT, **fields,
@@ -265,6 +295,23 @@ class DocumentationExamplesTest(unittest.TestCase):
             "chat_id": 42, "text": "سلام!", "reply_to_message_id": 10,
         }])
         self.assertEqual(output.getvalue().strip(), "آزمایش موفق بود")
+
+
+    def test_documented_offline_echo_does_not_need_a_token_or_source_checkout(self):
+        document = "docs/testing.md"
+        source, = [block for block in self.read_python_blocks(document)
+                   if "async def offline_echo_demo():" in block]
+        namespace = {"__name__": "__main__"}
+        output = io.StringIO()
+        with patch.dict(os.environ), redirect_stdout(output):
+            os.environ.pop("BALE_BOT_TOKEN", None)
+            exec(compile(source, document, "exec"), namespace)
+        self.assertEqual(namespace["sent"], [
+            {"chat_id": 42, "reply_to_message_id": 10, "text": "سلام!"},
+            {"chat_id": 42, "reply_to_message_id": 11, "text": "پیام تمرینی"},
+            {"chat_id": 42, "reply_to_message_id": 12, "text": "پیام تمرینی"},
+        ])
+        self.assertEqual(output.getvalue().strip(), "سه پاسخ آفلاین درست ساخته شد.")
 
 
 if __name__ == "__main__":

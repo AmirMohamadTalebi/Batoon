@@ -1,4 +1,6 @@
 """Python authoring shortcuts keep exactly the canonical offline preview formats."""
+from guide_fixture import read_guide
+
 from contextlib import redirect_stdout
 import io
 import json
@@ -21,7 +23,7 @@ class SpecAuthoringTests(unittest.TestCase):
 
     def assert_workflow_example_output(self, section=None):
         guide = Path(__file__).resolve().parents[1] / "docs" / "workflow-spec.md"
-        markdown = guide.read_text(encoding="utf-8")
+        markdown = read_guide(guide)
         if section is not None:
             _, marker, markdown = markdown.partition(section)
             self.assertTrue(marker, f"Missing example section: {section}")

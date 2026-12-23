@@ -55,6 +55,75 @@ class BoundStateTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(await state.clear())
         store.clear.assert_awaited_once_with(-12345, 23456)
 
+    async def test_read_receipt_requires_snapshot_or_none_from_custom_store(self):
+        store = AsyncMock(spec=bt.MemoryStateStore)
+        state = bt.App(self.bot, state_store=store).state_for(inbound(self.bot))
+        snapshot = bt.ConversationState("waiting", {"priority": 1})
+        for response in (None, snapshot, False, {"synthetic-private": "data"}):
+            with self.subTest(response_type=type(response)):
+                store.get.reset_mock()
+                store.get.return_value = response
+                if response is None or response is snapshot:
+                    self.assertIs(await state.get(), response)
+                else:
+                    with self.assertRaisesRegex(TypeError, "must return a ConversationState or None") as caught:
+                        await state.get()
+                    self.assertNotIn("synthetic-private", str(caught.exception))
+                store.get.assert_awaited_once_with(-12345, 23456)
+        with self.assertRaisesRegex(TypeError, "State store get"):
+            await state.is_stage("waiting")
+        with self.assertRaisesRegex(TypeError, "State store get"):
+            await state.data_value("priority", default=0)
+        store.set.assert_not_awaited()
+        store.clear.assert_not_awaited()
+
+    async def test_mutation_receipts_require_real_booleans_from_custom_store(self):
+        store = AsyncMock(spec=bt.MemoryStateStore)
+        state = bt.App(self.bot, state_store=store).state_for(inbound(self.bot))
+        for name, args, expected_args, expected_kwargs in (
+            ("clear", (), (-12345, 23456), {}),
+            ("clear_if", ("waiting",), (-12345, 23456, "waiting"), {}),
+            ("transition", ("waiting", "done"), (-12345, 23456, "waiting", "done"), {"data": None}),
+        ):
+            operation = getattr(state, name)
+            backend = getattr(store, name)
+            for response in ({"synthetic-private": False}, -1, "false", False, True):
+                with self.subTest(operation=name, response_type=type(response)):
+                    backend.reset_mock()
+                    backend.return_value = response
+                    if type(response) is bool:
+                        self.assertIs(await operation(*args), response)
+                    else:
+                        with self.assertRaisesRegex(TypeError, "must return a boolean") as caught:
+                            await operation(*args)
+                        self.assertNotIn("synthetic-private", str(caught.exception))
+                    backend.assert_awaited_once_with(*expected_args, **expected_kwargs)
+
+    async def test_data_mutation_receipts_require_snapshot_or_none_from_custom_store(self):
+        store = AsyncMock(spec=bt.MemoryStateStore)
+        state = bt.App(self.bot, state_store=store).state_for(inbound(self.bot))
+        snapshot = bt.ConversationState("waiting", {"priority": 1})
+
+        class CustomSnapshot(bt.ConversationState):
+            pass
+
+        extended = CustomSnapshot("waiting", {"priority": 2})
+        for name, args in (("update_data", ({"priority": 1},)), ("remove_data", ("phone",))):
+            backend = getattr(store, name)
+            operation = getattr(state, name)
+            for response in (False, {"synthetic-private": "data"}, None, snapshot, extended):
+                with self.subTest(operation=name, response_type=type(response)):
+                    backend.reset_mock()
+                    backend.return_value = response
+                    if response is None or isinstance(response, bt.ConversationState):
+                        self.assertIs(await operation(*args, expected="waiting"), response)
+                    else:
+                        with self.assertRaisesRegex(TypeError, "must return a ConversationState or None") as caught:
+                            await operation(*args, expected="waiting")
+                        self.assertNotIn("synthetic-private", str(caught.exception))
+                    backend.assert_awaited_once_with(-12345, 23456, *args, expected="waiting")
+        store.get.assert_not_awaited()
+
     async def test_other_bot_with_identical_token_is_rejected_before_store(self):
         store = AsyncMock(spec=bt.MemoryStateStore)
         app = bt.App(self.bot, state_store=store)

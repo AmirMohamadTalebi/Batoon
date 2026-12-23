@@ -4,9 +4,11 @@ from dataclasses import dataclass, field
 from typing import Any, Self
 
 from . import filters
+from .action_spec import _json_nesting_is_bounded
 
 _MAX_JSON_BYTES = 256 * 1024
 _MAX_DEPTH = 8
+_MAX_FILTER_JSON_DEPTH = 2 * _MAX_DEPTH  # Root object, each node object and up to depth-1 child arrays.
 _MAX_CHILDREN = 8
 _MAX_NODES = 64
 _MAX_TEXT = 512
@@ -176,7 +178,8 @@ class FilterSpec:
         if type(text) is not str or len(text) > _MAX_JSON_BYTES:
             raise ValueError("Expected a UTF-8 filter document no larger than 256 KiB.")
         try:
-            if len(text.encode("utf-8")) > _MAX_JSON_BYTES:
+            if (len(text.encode("utf-8")) > _MAX_JSON_BYTES
+                    or not _json_nesting_is_bounded(text, _MAX_FILTER_JSON_DEPTH)):
                 raise ValueError
             document = json.loads(text, object_pairs_hook=_pairs)
         except (ValueError, RecursionError):

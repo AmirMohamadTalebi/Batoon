@@ -1,6 +1,6 @@
-include mkdocs.yml requirements-docs.txt
+include LICENSE
 include requirements-types.txt tests/typing/consumer.py
-recursive-include docs *.md *.css
+include tests/guide_fixture.py tests/fixtures/guide_examples.json
 prune build
 prune dist
 prune site

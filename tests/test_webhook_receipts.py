@@ -1,5 +1,9 @@
 """Receipt lifecycle only: local temporary SQLite, no external APIs."""
+from guide_fixture import read_guide
+
 import asyncio
+import os
+import re
 import sqlite3
 import tempfile
 import threading
@@ -7,6 +11,8 @@ import unittest
 from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
 
 import batoon as bt
 
@@ -15,10 +21,30 @@ class ReceiptTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        self.path = Path(temp.name) / "receipt ? #.db"
+        filename = "receipt % #.db" if os.name == "nt" else "receipt ? #.db"
+        self.path = Path(temp.name) / filename
 
     def store(self, name="project-A"):
         return bt.SQLiteWebhookReceiptStore(self.path, project_key=name)
+
+    async def test_documented_webhook_example_rejects_missing_handle_even_optimized(self):
+        path = Path(__file__).resolve().parents[1] / "docs" / "webhook-receipts.md"
+        source, = [block for block in re.findall(r"^```python\n(.*?)^```$", read_guide(path), re.M | re.S)
+                   if "async def process_verified_update(" in block]
+        scope = {"__name__": "webhook_receipt_docs"}
+        exec(compile(source, str(path), "exec", optimize=1), scope)
+        payload = {"update_id": 42}
+        app = SimpleNamespace(parse_update=Mock(return_value=SimpleNamespace(kind="message", update_id=42)),
+                              dispatch=AsyncMock())
+        ledger = SimpleNamespace(claim=AsyncMock(return_value=bt.WebhookClaim("claimed")),
+                                 complete=AsyncMock(), mark_uncertain=AsyncMock())
+        with self.assertRaisesRegex(RuntimeError, "did not include a handle"):
+            await scope["process_verified_update"](app, ledger, payload)
+        app.parse_update.assert_called_once_with(payload)
+        ledger.claim.assert_awaited_once_with(42)
+        app.dispatch.assert_not_awaited()
+        ledger.complete.assert_not_awaited()
+        ledger.mark_uncertain.assert_not_awaited()
 
     async def test_only_one_winner_among_independent_connections_and_out_of_order_ids(self):
         stores = [self.store() for _ in range(12)]
@@ -162,16 +188,25 @@ class ReceiptTests(unittest.IsolatedAsyncioTestCase):
             if message.text == "raise":
                 raise RuntimeError("synthetic uncertain result")
 
+        async def claim_verified(payload):
+            update = app.parse_update(payload)
+            return update, await ledger.claim(update.update_id)
+
+        with self.assertRaisesRegex(ValueError, "Cannot parse an invalid edited_message"):
+            await claim_verified({"update_id": 42, "edited_message": {}})
+        self.assertFalse(self.path.exists())
+        self.assertEqual(seen, [])
+
         outcomes = []
         for uid, text in ((42, "ok"), (40, "raise"), (42, "ok"), (40, "raise")):
-            claim = await ledger.claim(uid)
+            update, claim = await claim_verified({"update_id": uid, "message": {
+                "message_id": uid, "chat": {"id": 9}, "text": text,
+            }})
             if claim.handle is None:
                 outcomes.append(claim.outcome)
                 continue
             try:
-                await app.dispatch({"update_id": uid, "message": {
-                    "message_id": uid, "chat": {"id": 9}, "text": text,
-                }})
+                await app.dispatch(update)
             except RuntimeError:
                 await ledger.mark_uncertain(claim.handle)
             else:

@@ -36,11 +36,19 @@ def _invoice_fields(
     if len(payload.encode("utf-8")) > 128:
         raise ValueError("payload must be between 1 and 128 UTF-8 bytes.")
     _text(provider_token, "provider_token")
-    if not isinstance(prices, Sequence) or isinstance(prices, (str, bytes)):
+    if not isinstance(prices, Sequence) or isinstance(prices, (str, bytes, bytearray, memoryview)):
         raise TypeError("prices must be a sequence of LabeledPrice items.")
-    if not prices:
+    lines = tuple(prices)
+    if not lines:
         raise ValueError("At least one LabeledPrice is required.")
-    if any(not isinstance(line, LabeledPrice) for line in prices):
-        raise TypeError("prices must contain only LabeledPrice items.")
+    price_data = []
+    for line in lines:
+        if not isinstance(line, LabeledPrice):
+            raise TypeError("prices must contain only LabeledPrice items.")
+        label = _text(line.label, "label")
+        amount = line.amount
+        if type(amount) is not int:
+            raise TypeError("amount must be an integer number of rials.")
+        price_data.append({"label": label, "amount": amount})
     return {"title": title, "description": description, "payload": payload, "provider_token": provider_token,
-            "prices": [{"label": line.label, "amount": line.amount} for line in prices]}
+            "prices": price_data}

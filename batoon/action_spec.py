@@ -5,6 +5,7 @@ from typing import Any, Self
 
 
 _MAX_JSON_BYTES = 32 * 1024
+_MAX_JSON_DEPTH = 2  # Document object and action object.
 _MAX_TEXT = 4096
 _REPLY = "reply_text"
 _TARGET = "triggering_chat"
@@ -32,6 +33,30 @@ def _pairs(pairs: list[tuple[str, object]]) -> dict[str, object]:
             raise ValueError("Duplicate action document field.")
         result[key] = value
     return result
+
+
+def _json_nesting_is_bounded(text: str, max_depth: int) -> bool:
+    """Check container nesting before decoding; brackets in JSON string literals do not count."""
+    closing: list[str] = []
+    quoted = escaped = False
+    for char in text:
+        if quoted:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == '"':
+                quoted = False
+        elif char == '"':
+            quoted = True
+        elif char == "{" or char == "[":
+            if len(closing) >= max_depth:
+                return False
+            closing.append("}" if char == "{" else "]")
+        elif char == "}" or char == "]":
+            if not closing or closing.pop() != char:
+                return False
+    return not quoted and not closing
 
 
 @dataclass(frozen=True, slots=True, init=False)
@@ -67,7 +92,8 @@ class ActionSpec:
         if type(text) is not str or len(text) > _MAX_JSON_BYTES:
             raise ValueError("Expected an action JSON string no larger than 32 KiB.")
         try:
-            if len(text.encode("utf-8")) > _MAX_JSON_BYTES:
+            if (len(text.encode("utf-8")) > _MAX_JSON_BYTES
+                    or not _json_nesting_is_bounded(text, _MAX_JSON_DEPTH)):
                 raise ValueError
             data = json.loads(text, object_pairs_hook=_pairs)
         except (ValueError, RecursionError):

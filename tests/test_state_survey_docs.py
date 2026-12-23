@@ -1,5 +1,7 @@
 """Run the documented two-step survey in memory and SQLite without networking."""
 
+from guide_fixture import read_guide
+
 from contextlib import ExitStack, redirect_stdout
 import io
 from pathlib import Path
@@ -15,7 +17,7 @@ class StateSurveyDocsTest(unittest.TestCase):
     def run_example(self, *flags):
         path = Path(__file__).resolve().parents[1] / "docs" / "examples" / "state-survey.md"
         source, = re.findall(
-            r"^```python[ \t]*\n(.*?)^```[ \t]*$", path.read_text(encoding="utf-8"), re.M | re.S,
+            r"^```python[ \t]*\n(.*?)^```[ \t]*$", read_guide(path), re.M | re.S,
         )
         output = io.StringIO()
         with ExitStack() as guards:

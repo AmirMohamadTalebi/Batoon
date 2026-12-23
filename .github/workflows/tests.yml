@@ -1,270 +1,126 @@
-name: Batoon checks
+name: Batoon exact candidate checks (04:00 Tehran)
 
 on:
-  push:
-    branches: [main]
-  pull_request:
-    branches: [main]
   workflow_dispatch:
-  schedule:
-    - cron: '30 0 * * *'  # UTC: 04:00 Tehran; GitHub may queue the run.
+    inputs:
+      candidate_sha:
+        description: Full commit SHA matching the dispatched branch
+        required: true
+        type: string
+      expected_version:
+        description: Exact Batoon version the candidate must declare
+        required: true
+        type: string
+
+concurrency:
+  group: batoon-04-manager-gate
+  cancel-in-progress: false
 
 permissions:
   contents: read
 
+env:
+  PIP_DISABLE_PIP_VERSION_CHECK: '1'
+  PIP_NO_INPUT: '1'
+  CANDIDATE_SHA: ${{ inputs.candidate_sha }}
+  CANDIDATE_VERSION: ${{ inputs.expected_version }}
+
 jobs:
   tests:
+    timeout-minutes: 45
     runs-on: ubuntu-latest
-    outputs:
-      full: ${{ steps.select.outputs.full }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # official v4.2.2
         with:
-          fetch-depth: 0
+          ref: ${{ github.sha }}
           persist-credentials: false
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # official v5.6.0
         with:
           python-version: '3.12'
-      - name: Test release version selection
-        run: python -m unittest discover -s .github/scripts -p 'test_ci_versions.py' -q
-      - id: select
-        name: Choose checks
-        run: |
-          python - <<'PY'
-          import json
-          import os
-          from pathlib import Path
-          import re
-          import subprocess
-          import sys
-          import tomllib
-
-          sys.path.insert(0, str(Path(".github/scripts").resolve()))
-          from ci_versions import allows_path_selection
-
-          FULL = {"full": True, "targets": [], "docs": True}
-          SAFETY = {
-              "test_core.APIClientTests",
-              "test_core.KeyboardTests.test_rejects_invalid_button_actions_and_http_miniapp",
-              "test_webhook.WebhookTests.test_invalid_url_is_rejected_without_network",
-          }
-          DOC_EXAMPLES = {"test_docs_examples", "test_first_project_docs"}
-          MEDIA = {
-              "test_album", "test_file_download", "test_common_media_send",
-              "test_send_sticker", "test_sticker_packs", "test_inbound_media",
-          }
-          GROUP_ADMIN = {
-              "test_chat_admin", "test_invite_links", "test_leave_chat", "test_member_management",
-          }
-          COVERAGE = {
-              "batoon/__init__.py": DOC_EXAMPLES | {
-                  "test_setup", "test_album", "test_incoming_data", "test_inbound_media",
-                  "test_message_entities", "test_passive_payments", "test_reply_keyboard",
-                  "test_invoice_actions", "test_router_composition", "test_route_manifest", "test_pre_checkout_routing",
-                  "test_bound_state", "test_state_transition", "test_sqlite_state", "test_conversation_state", "test_atomic_offset", "test_keyed_offsets", "test_callback_state", "test_response_boundary",
-                  "test_webhook_receipts", "test_bot_api_docs", "test_cli", "test_filter_spec", "test_project_stores", "test_action_spec", "test_workflow_spec", "test_workflow_capabilities", "test_send_text", "test_spec_authoring",
-              },
-              "batoon/__main__.py": {"test_cli"},
-              "batoon/filter_spec.py": {"test_filter_spec", "test_workflow_spec", "test_workflow_capabilities", "test_spec_authoring"},
-              "batoon/action_spec.py": {"test_action_spec", "test_workflow_spec", "test_workflow_capabilities", "test_spec_authoring"},
-              "batoon/workflow_spec.py": {"test_workflow_spec", "test_workflow_capabilities", "test_spec_authoring"},
-              "batoon/project_stores.py": {"test_project_stores", "test_state_transition", "test_webhook_receipts", "test_keyed_offsets"},
-              "batoon/webhook_receipts.py": {"test_webhook_receipts"},
-              "batoon/album.py": {"test_album"},
-              "batoon/app.py": DOC_EXAMPLES | {"test_app", "test_setup", "test_edited_messages", "test_router_composition", "test_route_manifest", "test_pre_checkout_routing", "test_bound_state", "test_conversation_state", "test_polling_lifecycle", "test_callback_state"},
-              "batoon/invoices.py": {"test_invoice_actions"},
-              "batoon/state.py": {"test_state_transition", "test_conversation_state", "test_sqlite_state", "test_bound_state", "test_state_survey_docs"},
-              "batoon/sqlite_state.py": {"test_state_transition", "test_sqlite_state", "test_bound_state", "test_state_survey_docs"},
-              "batoon/route_manifest.py": {"test_route_manifest", "test_router_composition"},
-              "batoon/client.py": DOC_EXAMPLES | MEDIA | GROUP_ADMIN | {
-                  "test_core.APIClientTests", "test_core.PollingTests", "test_setup",
-                  "test_webhook", "test_app.AppRunTests", "test_ask_review",
-                  "test_get_updates", "test_retry_after", "test_send_contact_location", "test_bot_api_docs",
-                  "test_reply_keyboard", "test_passive_payments", "test_invoice_actions", "test_polling_lifecycle", "test_example_projects_docs", "test_response_boundary", "test_message_results", "test_callback_answer", "test_mixed_update_lanes", "test_send_text", "test_edit_results", "test_direct_dispatch_boundary",
-              },
-              "batoon/router.py": DOC_EXAMPLES | {
-                  "test_core.PollingTests", "test_core.RouterTests", "test_app",
-                  "test_setup", "test_edited_messages", "test_incoming_data", "test_passive_payments", "test_router_composition", "test_route_manifest", "test_routing_order_docs", "test_pre_checkout_routing",
-                  "test_polling_lifecycle", "test_offset_validation", "test_atomic_offset", "test_keyed_offsets", "test_example_projects_docs", "test_mixed_update_lanes", "test_response_boundary", "test_direct_dispatch_boundary",
-              },
-              "batoon/models.py": DOC_EXAMPLES | {
-                  "test_core.APIClientTests", "test_core.RouterTests", "test_app.AppRoutingTests",
-                  "test_album", "test_edited_messages", "test_get_updates", "test_inbound_media", "test_bot_api_docs",
-                  "test_incoming_data", "test_invite_links", "test_message_entities", "test_service_messages",
-                  "test_passive_payments", "test_send_contact_location", "test_pre_checkout_routing", "test_message_results", "test_callback_answer", "test_callback_state", "test_mixed_update_lanes", "test_edit_results", "test_direct_dispatch_boundary",
-              },
-              "batoon/keyboard.py": {
-                  "test_core.KeyboardTests", "test_reply_keyboard", "test_first_project_docs",
-              },
-              "batoon/filters.py": {
-                  "test_core.RouterTests", "test_app.AppRoutingTests", "test_edited_messages",
-                  "test_inbound_media", "test_incoming_data", "test_first_project_docs", "test_filter_spec", "test_spec_authoring", "test_service_messages",
-                  "test_workflow_spec", "test_workflow_capabilities", "test_routing_order_docs",
-              },
-              "batoon/offset_store.py": {"test_core.OffsetStoreTests", "test_core.PollingTests", "test_offset_validation", "test_atomic_offset", "test_keyed_offsets"},
-          }
-          DOC_FILES = {"README.md", "mkdocs.yml", "requirements-docs.txt"}
-          DOC_COVERAGE = {
-              "README.md": {"test_docs_examples"},
-              "docs/app.md": {"test_docs_examples"},
-              "docs/filters.md": {"test_docs_examples"},
-              "docs/callbacks.md": {"test_route_manifest"},
-              "docs/routing.md": {"test_route_manifest", "test_routing_order_docs"},
-              "docs/reference.md": {"test_route_manifest"},
-              "docs/quickstart.md": {"test_docs_examples", "test_cli"},
-              "docs/testing.md": {"test_docs_examples"},
-              "docs/first-project.md": {"test_first_project_docs"},
-              "docs/examples/order-confirmation.md": {"test_example_projects_docs"},
-              "docs/examples/file-links.md": {"test_example_projects_docs"},
-              "docs/examples/state-survey.md": {"test_state_survey_docs"},
-              "docs/bot-api.md": {"test_bot_api_docs"},
-              "docs/webhook-receipts.md": {"test_webhook_receipts"},
-              "docs/filter-spec.md": {"test_filter_spec", "test_spec_authoring"},
-              "docs/action-spec.md": {"test_action_spec", "test_spec_authoring"},
-              "docs/workflow-spec.md": {"test_workflow_spec", "test_spec_authoring"},
-              "docs/concepts.md": {"test_spec_authoring"},
-              "docs/api-coverage.md": {"test_spec_authoring"},
-              "docs/media.md": MEDIA,
-          }
-          # Changes to shared network guards, dependency tooling and security-sensitive
-          # boundaries need the same full matrix as maintenance/packaging paths.
-          FULL_PATHS = {
-              "batoon/invoices.py", "batoon/webhook_receipts.py", "requirements-docs.txt",
-              "tests/test_offline_network.py", "tests/test_security.py", "tests/test_logging_safety.py",
-          }
-          NEUTRAL = {"pyproject.toml", ".gitignore", "AGENTS.md"}
-
-          def git(*args):
-              return subprocess.check_output(["git", *args])
-
-          def choose(event_name, event):
-              if event_name == "push":
-                  base = event.get("before")
-              elif event_name == "pull_request":
-                  base = event["pull_request"]["base"]["sha"]
-              else:
-                  return FULL
-              if not base or not re.fullmatch(r"[0-9a-f]{40}", base) or base == "0" * 40:
-                  return FULL
-
-              old = tomllib.loads(git("show", f"{base}:pyproject.toml").decode())
-              new = tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))
-              previous = old["project"].pop("version")
-              current = new["project"].pop("version")
-              if old != new or not allows_path_selection(previous, current):
-                  return FULL
-
-              paths = git("diff", "--name-only", "--no-renames", "-z", base, "HEAD").decode().split("\0")
-              targets = set(SAFETY)
-              for module in ("test_security", "test_logging_safety"):
-                  if Path(f"tests/{module}.py").is_file():
-                      targets.add(module)
-              docs = False
-              for path in filter(None, paths):
-                  if path in FULL_PATHS or not Path(path).is_file() or Path(path).is_symlink():
-                      return FULL
-                  if path in DOC_FILES or (path.startswith("docs/") and path.endswith(".md")) or path == "docs/stylesheets/batoon.css":
-                      docs = True
-                      targets.update(DOC_COVERAGE.get(path, ()))
-                  elif path in COVERAGE:
-                      targets.update(COVERAGE[path])
-                  elif re.fullmatch(r"tests/test_[a-zA-Z0-9_]+\.py", path) and Path(path).is_file():
-                      targets.add(Path(path).stem)
-                  elif path not in NEUTRAL:
-                      return FULL
-
-              # A whole module already includes its individual classes and tests.
-              targets = {t for t in targets if not any(
-                  t.startswith(other + ".") for other in targets
-              )}
-              return {"full": False, "targets": sorted(targets), "docs": docs}
-
-          try:
-              event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
-              plan = choose(os.environ["GITHUB_EVENT_NAME"], event)
-          except (OSError, ValueError, KeyError, TypeError, subprocess.CalledProcessError) as exc:
-              print(f"Could not safely classify changes ({type(exc).__name__}); using full checks.")
-              plan = FULL
-
-          print(json.dumps(plan))
-          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
-              for name, value in plan.items():
-                  output.write(f"{name}={json.dumps(value)}\n")
-          PY
+      - name: Confirm time window and exact candidate
+        run: python -I .github/scripts/ci_test_gate.py "$CANDIDATE_SHA" "$CANDIDATE_VERSION"
       - run: python -m pip install .
-      - name: Run selected checks
-        env:
-          TARGETS: ${{ steps.select.outputs.targets }}
-          PYTHONPATH: tests
+      - name: Run full library and release checks
         run: |
-          python - <<'PY'
-          import json
-          import os
-          import subprocess
-          import sys
-
-          targets = json.loads(os.environ["TARGETS"])
-          args = [sys.executable, "-m", "unittest"]
-          args.extend(["-v", *targets] if targets else ["discover", "-s", "tests", "-v"])
-          subprocess.run(args, check=True)
-          PY
+          python -m unittest discover -s tests -v
+          python -m unittest discover -s .github/scripts -p 'test_ci_versions.py' -q
+          python -m unittest discover -s .github/scripts -p 'test_ci_test_gate.py' -q
+          python -m unittest discover -s .github/scripts -p 'test_release_artifact_identity.py' -q
       - name: Smoke installed wheel outside checkout
-        if: ${{ !cancelled() && steps.select.outputs.full == 'true' }}
         run: |
           python -m pip install 'packaging>=24,<27'
           python -m unittest discover -s .github/scripts -p 'test_build_offline_bundle.py' -q
           python -m unittest discover -s .github/scripts -p 'test_offline_bundle_smoke.py' -q
           python .github/scripts/wheel_smoke.py --type-smoke --offline-bundle-smoke
       - name: Smoke wheel rebuilt from tracked source distribution
-        if: ${{ !cancelled() && steps.select.outputs.full == 'true' }}
         run: |
           python -m pip install 'build>=1.2,<2'
           python -m unittest discover -s .github/scripts -p 'test_sdist_smoke.py' -q
           python .github/scripts/sdist_smoke.py
-      - name: Build docs
-        if: ${{ !cancelled() && steps.select.outputs.docs == 'true' }}
-        run: |
-          python -m pip install -r requirements-docs.txt
-          python -m mkdocs build --strict
 
   full-matrix:
-    needs: tests
-    if: ${{ !cancelled() && needs.tests.outputs.full == 'true' }}
+    timeout-minutes: 45
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
         python-version: ['3.11', '3.13']
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # official v4.2.2
         with:
+          ref: ${{ github.sha }}
           persist-credentials: false
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # official v5.6.0
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Confirm time window and exact candidate
+        run: python -I .github/scripts/ci_test_gate.py "$CANDIDATE_SHA" "$CANDIDATE_VERSION"
       - name: Install exact wheel and verify offline ZIP
         run: |
+          set -euo pipefail
           python -m pip install 'packaging>=24,<27'
           wheelhouse="$(mktemp -d)"
-          python -m pip wheel --wheel-dir "$wheelhouse" .
-          python -m pip install --no-index --find-links "$wheelhouse" "$wheelhouse"/batoon-*.whl
-          python .github/scripts/offline_bundle_smoke.py "$wheelhouse"/batoon-*.whl
+          python -m pip wheel --no-cache-dir --wheel-dir "$wheelhouse" .
+          wheel="$(python -I - "$wheelhouse" <<'PY'
+          import runpy, sys, tomllib
+          from pathlib import Path
+          helper = runpy.run_path(".github/scripts/wheel_smoke.py")
+          project = tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))["project"]
+          if project["name"] != "batoon":
+              raise SystemExit("The checkout does not declare the Batoon package.")
+          candidate = helper["select_wheel"](Path(sys.argv[1]), project["version"])
+          helper["verify_wheel_artifact"](candidate.name, candidate.read_bytes(), project["version"],
+                                          Path("LICENSE").read_bytes(), project["requires-python"],
+                                          expected_dependencies=project.get("dependencies", []))
+          print(candidate)
+          PY
+          )"
+          python .github/scripts/offline_bundle_smoke.py "$wheel"
+          python -m pip install --no-index --only-binary=:all: --find-links "$wheelhouse" "$wheel"
       - run: python -m unittest discover -s tests -v
 
   windows-smoke:
-    name: Windows smoke (Python 3.12)
-    needs: tests
-    if: ${{ !cancelled() && needs.tests.outputs.full == 'true' }}
+    timeout-minutes: 45
+    name: Windows full suite (Python 3.12)
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # official v4.2.2
         with:
+          ref: ${{ github.sha }}
           persist-credentials: false
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # official v5.6.0
         with:
           python-version: '3.12'
-      - name: Smoke installed wheel and run Windows regression tests
+      - name: Confirm time window and exact candidate
+        shell: pwsh
+        run: python -I .github/scripts/ci_test_gate.py "$env:CANDIDATE_SHA" "$env:CANDIDATE_VERSION"
+      - name: Check release artifact identity on Windows
+        shell: pwsh
+        run: python -m unittest discover -s .github/scripts -p 'test_release_artifact_identity.py' -q
+      - name: Verify installed wheel, offline ZIP, and full library suite
         shell: pwsh
         run: |
           python -m pip install 'packaging>=24,<27'
-          python .github/scripts/wheel_smoke.py --windows-source-smoke --offline-bundle-smoke
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python .github/scripts/wheel_smoke.py --windows-full-suite --offline-bundle-smoke
+          exit $LASTEXITCODE

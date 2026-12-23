@@ -4,7 +4,9 @@ import re
 import sqlite3
 from collections.abc import Iterator
 from contextlib import closing, contextmanager
+from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Literal
 
 
 # Distinct from the historical, single-slot table. Never copy its cursor implicitly.
@@ -13,7 +15,33 @@ _KEYED_SCHEMA = f"""CREATE TABLE {_KEYED_TABLE} (
     project_key TEXT PRIMARY KEY NOT NULL COLLATE BINARY,
     next_offset INTEGER NOT NULL CHECK (typeof(next_offset) = 'integer' AND next_offset >= 0)
 )"""
+_LEGACY_TABLE = "batoon_polling_offset"
 _PROJECT_KEY = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+
+
+def _sqlite_file_path(path: str | Path) -> Path:
+    if not isinstance(path, (str, Path)):
+        raise TypeError("path must be a local filesystem path.")
+    raw = str(path)
+    if not raw.strip() or raw == ":memory:" or "\0" in raw:
+        raise ValueError("A persistent SQLite file is required.")
+    location = Path(path)
+    if location.name in ("", ".."):
+        raise ValueError("A persistent SQLite file is required.")
+    return location.absolute()
+
+
+@dataclass(frozen=True, slots=True)
+class OffsetCheckpoint:
+    """One read-only offset snapshot for the selected SQLite project or legacy slot."""
+
+    status: Literal["missing_database", "missing_table", "unset", "stored"]
+    project_key: str | None = field(repr=False)
+    next_offset: int | None = None
+
+    @property
+    def scope(self) -> Literal["legacy", "project"]:
+        return "legacy" if self.project_key is None else "project"
 
 
 def _check_next_offset(value: object) -> int:
@@ -23,6 +51,13 @@ def _check_next_offset(value: object) -> int:
     if value < 0:
         raise ValueError("Stored polling offset must be non-negative.")
     return value
+
+
+def _check_sqlite_offset(value: object) -> int:
+    offset = _check_next_offset(value)
+    if offset > (1 << 63) - 1:
+        raise ValueError("Stored polling offset exceeds SQLite integer range.")
+    return offset
 
 
 class AdvancingOffsetStore(ABC):
@@ -42,36 +77,28 @@ class SQLiteOffsetStore(AdvancingOffsetStore):
                 raise TypeError("project_key must be a string.")
             if _PROJECT_KEY.fullmatch(project_key) is None:
                 raise ValueError("Invalid polling project_key; use 1–64 ASCII letters, digits, dots, hyphens or underscores, starting with a letter or digit.")
-        # Resolving SQLite's in-memory sentinel would turn it into a real filename.
-        if str(path) == ":memory:":
-            raise ValueError("A persistent SQLite file is required; :memory: is not supported.")
         self._project_key = project_key
-        self._path = Path(path).absolute()
+        self._path = _sqlite_file_path(path)
 
     async def load(self) -> int | None:
         return await asyncio.to_thread(self._load)
 
+    async def inspect_checkpoint(self) -> OffsetCheckpoint:
+        """Inspect the configured offset without creating the database or any table."""
+        return await asyncio.to_thread(self._inspect_checkpoint)
+
     async def save(self, offset: int) -> None:
-        await asyncio.to_thread(self._save, _check_next_offset(offset))
+        await asyncio.to_thread(self._save, _check_sqlite_offset(offset))
 
     async def advance(self, next_offset: int) -> None:
-        await asyncio.to_thread(self._advance, _check_next_offset(next_offset))
+        await asyncio.to_thread(self._advance, _check_sqlite_offset(next_offset))
 
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
         with closing(sqlite3.connect(self._path)) as db, db:
             if self._project_key is not None:
                 db.execute(_KEYED_SCHEMA.replace("CREATE TABLE", "CREATE TABLE IF NOT EXISTS", 1))
-                stored = db.execute(
-                    "SELECT type, sql FROM sqlite_master WHERE name = ? COLLATE NOCASE", (_KEYED_TABLE,),
-                ).fetchone()
-                triggers = db.execute(
-                    "SELECT 1 FROM sqlite_master WHERE type='trigger' AND tbl_name=? COLLATE NOCASE LIMIT 1",
-                    (_KEYED_TABLE,),
-                ).fetchone()
-                # Refuse to use an unknown schema, e.g. a case-insensitive primary key.
-                if stored != ("table", _KEYED_SCHEMA) or triggers is not None:
-                    raise sqlite3.DatabaseError("Incompatible Batoon project offset table.")
+                self._validate_keyed_schema(db, self._schema_entry(db, _KEYED_TABLE))
                 yield db
                 return
             db.execute("""
@@ -80,14 +107,82 @@ class SQLiteOffsetStore(AdvancingOffsetStore):
                     next_offset INTEGER NOT NULL
                 )
             """)
+            self._validate_legacy_schema(db, self._schema_entry(db, _LEGACY_TABLE))
             yield db
 
+    @staticmethod
+    def _schema_entry(db: sqlite3.Connection, table: str) -> tuple[str, str | None] | None:
+        row = db.execute(
+            "SELECT type, sql FROM sqlite_master WHERE name = ? COLLATE NOCASE", (table,),
+        ).fetchone()
+        return (row[0], row[1]) if row is not None else None
+
+    @staticmethod
+    def _validate_legacy_schema(db: sqlite3.Connection, stored: tuple[str, str | None] | None) -> None:
+        trigger = db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='trigger' AND tbl_name=? COLLATE NOCASE LIMIT 1",
+            (_LEGACY_TABLE,),
+        ).fetchone()
+        # Older tables need not use the exact current SQL, but must be ordinary
+        # tables with no persistent trigger that can silently rewrite a cursor.
+        if (stored is None or stored[0] != "table" or stored[1] is None
+                or not stored[1].upper().startswith("CREATE TABLE") or trigger is not None):
+            raise sqlite3.DatabaseError("Incompatible Batoon legacy offset table.")
+
+    @staticmethod
+    def _validate_keyed_schema(db: sqlite3.Connection, stored: tuple[str, str | None] | None) -> None:
+        trigger = db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='trigger' AND tbl_name=? COLLATE NOCASE LIMIT 1",
+            (_KEYED_TABLE,),
+        ).fetchone()
+        # Refuse unknown schemas, e.g. a case-insensitive project primary key.
+        if stored != ("table", _KEYED_SCHEMA) or trigger is not None:
+            raise sqlite3.DatabaseError("Incompatible Batoon project offset table.")
+
+    def _inspect_checkpoint(self) -> OffsetCheckpoint:
+        try:
+            self._path.stat()
+        except FileNotFoundError:
+            return OffsetCheckpoint("missing_database", self._project_key)
+        # Use the URI from the anchored path so literal '?', '#' and '%' in paths
+        # cannot change connection options. Opening in mode=ro never creates a DB.
+        try:
+            handle = sqlite3.connect(f"{self._path.as_uri()}?mode=ro", uri=True)
+        except sqlite3.OperationalError as error:
+            if getattr(error, "sqlite_errorcode", None) == sqlite3.SQLITE_CANTOPEN:
+                try:
+                    self._path.stat()
+                except FileNotFoundError:
+                    return OffsetCheckpoint("missing_database", self._project_key)
+            raise
+        with closing(handle) as db:
+            db.execute("BEGIN")  # Keep the schema check and cursor read in one snapshot.
+            table = _LEGACY_TABLE if self._project_key is None else _KEYED_TABLE
+            stored = self._schema_entry(db, table)
+            if stored is None:
+                return OffsetCheckpoint("missing_table", self._project_key)
+            if self._project_key is not None:
+                self._validate_keyed_schema(db, stored)
+            else:
+                self._validate_legacy_schema(db, stored)
+            offset = self._read(db)
+            return OffsetCheckpoint("unset" if offset is None else "stored", self._project_key, offset)
+
     def _read(self, db: sqlite3.Connection) -> int | None:
+        # Never pass an invalid TEXT cursor through the driver's UTF-8 decoder.
+        # An existing noninteger row maps to None *inside the row*, not no row.
+        integer_value = "CASE WHEN typeof(next_offset) = 'integer' THEN next_offset END"
         if self._project_key is None:
-            row = db.execute("SELECT next_offset FROM batoon_polling_offset WHERE slot = 1").fetchone()
+            rows = db.execute(
+                f"SELECT {integer_value} FROM batoon_polling_offset WHERE slot = 1 LIMIT 2"
+            ).fetchall()
+            if len(rows) > 1:
+                raise sqlite3.DatabaseError("Incompatible Batoon legacy offset table.")
+            row = rows[0] if rows else None
         else:
             row = db.execute(
-                "SELECT next_offset FROM batoon_polling_offsets_v1 WHERE project_key = ?", (self._project_key,),
+                f"SELECT {integer_value} FROM batoon_polling_offsets_v1 WHERE project_key = ?",
+                (self._project_key,),
             ).fetchone()
         return _check_next_offset(row[0]) if row is not None else None
 

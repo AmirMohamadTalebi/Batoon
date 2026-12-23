@@ -1,5 +1,7 @@
 """Run the complete example-project snippets using synthetic updates only."""
 
+from guide_fixture import read_guide
+
 import asyncio
 from contextlib import chdir, closing
 import json
@@ -61,7 +63,7 @@ class ExampleProjectsDocsTest(unittest.TestCase):
     def compile_doc(self, name):
         path = DOCS / name
         blocks = re.findall(
-            r"^```python[ \t]*\n(.*?)^```[ \t]*$", path.read_text(encoding="utf-8"), re.M | re.S,
+            r"^```python[ \t]*\n(.*?)^```[ \t]*$", read_guide(path), re.M | re.S,
         )
         self.assertEqual(len(blocks), 1, f"Expected one complete Python example in {name}")
         return compile(blocks[0], str(path), "exec")
@@ -201,7 +203,7 @@ class ExampleProjectsDocsTest(unittest.TestCase):
             exec(self.compile_doc("order-confirmation.md"), {"__name__": "__main__"})
         unused_bot, router = stopped.call_args.args
         bot = AsyncMock(spec=bt.Bot)
-        bot.send_message.return_value = {"message_id": 501, "chat": GROUP}
+        bot.send_text.return_value = bt.Message.from_dict(bot, {"message_id": 501, "chat": GROUP})
         calls = []
 
         async def answer(method, **data):

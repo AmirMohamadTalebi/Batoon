@@ -1,0 +1,44 @@
+"""Fail closed before any hosted SDK or release checks."""
+from datetime import datetime, timedelta, timezone
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tomllib
+
+
+def validate_dispatch(now, environment, expected_sha):
+    # Explicit UTC offset avoids relying on a tzdata install on Windows runners.
+    tehran = now.astimezone(timezone(timedelta(hours=3, minutes=30)))
+    if not (tehran.hour == 4 and tehran.minute < 10):
+        raise SystemExit("Outside the 04:00-04:09 Tehran start window; no checks started.")
+    if (environment.get("GITHUB_EVENT_NAME") != "workflow_dispatch"
+            or environment.get("GITHUB_REPOSITORY") != "AmirMohamadTalebi/Batoon"
+            or not environment.get("GITHUB_REF", "").startswith("refs/heads/")):
+        raise SystemExit("Only a manual branch dispatch in the official repository may run these checks.")
+    if environment.get("GITHUB_RUN_ATTEMPT") != "1":
+        raise SystemExit("Start a fresh candidate dispatch; rerunning an earlier run is not allowed.")
+    if not re.fullmatch(r"[0-9a-f]{40}", expected_sha) or expected_sha != environment.get("GITHUB_SHA"):
+        raise SystemExit("The required full candidate SHA must exactly match the workflow dispatch commit.")
+
+
+def validate_checkout(head, project, expected_sha, expected_version):
+    if head != expected_sha:
+        raise SystemExit("The checkout is not the exact candidate commit.")
+    if not expected_version or (project.get("name"), project.get("version")) != ("batoon", expected_version):
+        raise SystemExit("The expected package version does not match the candidate checkout.")
+
+
+def main(expected_sha, expected_version):
+    validate_dispatch(datetime.now(timezone.utc), os.environ, expected_sha)
+    head = subprocess.check_output(["git", "rev-parse", "--verify", "HEAD"], text=True).strip()
+    project = tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))["project"]
+    validate_checkout(head, project, expected_sha, expected_version)
+    print(f"Admitted exact candidate {expected_sha} for the 04:00 Tehran check.", flush=True)
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 3:
+        raise SystemExit("Expected full candidate SHA and exact package version.")
+    main(sys.argv[1], sys.argv[2])

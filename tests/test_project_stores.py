@@ -138,13 +138,14 @@ class ProjectStoresTests(unittest.IsolatedAsyncioTestCase):
             return app
 
         async def host_delivery(app, stores, uid):
-            claim = await stores.receipts.claim(uid)
+            update = app.parse_update(event(uid))
+            claim = await stores.receipts.claim(update.update_id)
             if claim.outcome != "claimed":
                 self.assertIsNone(claim.handle)
                 return claim.outcome
             self.assertIsNotNone(claim.handle)
             try:
-                await app.dispatch(event(uid))
+                await app.dispatch(update)
             except Exception as handler_error:
                 try:
                     await stores.receipts.mark_uncertain(claim.handle)

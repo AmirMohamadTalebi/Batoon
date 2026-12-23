@@ -39,6 +39,14 @@ class CallbackAnswerTests(unittest.IsolatedAsyncioTestCase):
             "callback_query_id": "2-synthetic", "text": text, "show_alert": True,
         })])
 
+    async def test_callback_id_must_be_utf8_before_transport(self):
+        callback = bt.CallbackQuery.from_dict(self.bot, {"id": "synthetic-private\ud800"})
+        with self.assertRaisesRegex(ValueError, "Callback ID must be valid UTF-8") as caught:
+            await callback.answer()
+        self.assertNotIn("synthetic-private", str(caught.exception))
+        self.assertIsNone(caught.exception.__context__)
+        self.assertEqual(self.calls, [])
+
     async def test_malformed_success_results_not_coerced_retried_or_leaked(self):
         for bad in ({"synthetic-private-result": True}, [True], 1, 0, "true", None):
             with self.subTest(result_type=type(bad).__name__):

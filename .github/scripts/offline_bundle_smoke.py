@@ -1,7 +1,9 @@
 """Build and verify the offline ZIP, then install it without socket or DNS access."""
 import argparse
-from hashlib import sha256
+from hashlib import file_digest, sha256
+from io import BytesIO
 import json
+import os
 import re
 from pathlib import Path
 import stat
@@ -39,21 +41,27 @@ runpy.run_module("pip", run_name="__main__")
 """
 
 
-def verify_bundle(archive_path, digest, wheel_path, locks):
-    with archive_path.open("rb") as stream:
-        if sha256(stream.read()).hexdigest() != digest:
-            raise ValueError("The offline ZIP SHA-256 does not match the builder output.")
+def verify_bundle(archive_path, digest, wheel_path, locks, expected_license=None):
+    # Open and inspect the same bytes rather than re-opening a path after hashing.
+    data = archive_path.read_bytes()
+    if sha256(data).hexdigest() != digest:
+        raise ValueError("The offline ZIP SHA-256 does not match the builder output.")
 
-    wheel_digests = {
-        wheel_path.name: sha256(wheel_path.read_bytes()).hexdigest(),
-        **{lock.filename: lock.digest for lock in locks},
-    }
-    expected = {"README-offline.txt", "requirements-offline.txt", "SHA256SUMS"}
+    locks = tuple(locks)
+    filenames = [wheel_path.name, *(lock.filename for lock in locks)]
+    if (len({filename.casefold() for filename in filenames}) != len(filenames)
+            or any(not builder.WHEEL_FILENAME.fullmatch(filename) for filename in filenames)):
+        raise ValueError("Expected unique safe offline wheel filenames.")
+    builder.require_regular_wheel(wheel_path)
+    wheel_digests = {wheel_path.name: sha256(wheel_path.read_bytes()).hexdigest(),
+                     **{lock.filename: lock.digest for lock in locks}}
+    expected = {"LICENSE", "README-offline.txt", "requirements-offline.txt", "SHA256SUMS"}
     expected.update(f"wheelhouse/{filename}" for filename in wheel_digests)
-    with ZipFile(archive_path) as archive:
+    with ZipFile(BytesIO(data)) as archive:
         members = archive.infolist()
         if (len(members) != len(expected) or {member.filename for member in members} != expected
-                or any(member.is_dir() or stat.S_IFMT(member.external_attr >> 16) not in (0, stat.S_IFREG)
+                or any(member.is_dir() or member.orig_filename != member.filename or member.flag_bits & 1
+                       or stat.S_IFMT(member.external_attr >> 16) not in (0, stat.S_IFREG)
                        for member in members)):
             raise ValueError("The offline ZIP does not contain exactly the permitted regular files.")
         files = {name: archive.read(name) for name in expected}
@@ -66,8 +74,15 @@ def verify_bundle(archive_path, digest, wheel_path, locks):
         if checksums[f"wheelhouse/{filename}"] != expected_digest:
             raise ValueError("An offline wheel does not match the original Batoon wheel or runtime lock.")
 
-    wheels = sorted((builder.inspect_wheel(name, files[f"wheelhouse/{name}"]) for name in wheel_digests),
+    wheels = sorted((builder.inspect_wheel(name, files[f"wheelhouse/{name}"], expected_license)
+                     for name in wheel_digests),
                     key=lambda wheel: wheel.name)
+    builder.validate_targets(wheels)
+    batoon = next(item for item in wheels if item.filename == wheel_path.name)
+    if not batoon.license_bytes or files["LICENSE"] != batoon.license_bytes:
+        raise ValueError("The offline ZIP LICENSE does not match the Batoon wheel license.")
+    if files["README-offline.txt"] != builder.README.format(version=batoon.version).encode("utf-8"):
+        raise ValueError("The offline ZIP README does not match the approved install instructions.")
     requirements = "".join(f"{wheel.name}=={wheel.version} --hash=sha256:{wheel.digest}\n" for wheel in wheels)
     if files["requirements-offline.txt"] != requirements.encode("ascii"):
         raise ValueError("The offline requirements are not the exact expected wheel pins.")
@@ -86,7 +101,7 @@ def smoke(scratch, wheel_path, wheelhouse):
     if match is None:
         raise ValueError("The offline builder did not report a SHA-256 digest.")
     locks = builder.parse_lock(builder.LOCK.read_text(encoding="utf-8"))
-    files = verify_bundle(archive, match[1], wheel_path, locks)
+    files = verify_bundle(archive, match[1], wheel_path, locks, (builder.ROOT / "LICENSE").read_bytes())
     print(f"Verified offline ZIP SHA-256: {match[1]}", flush=True)
 
     unpacked = scratch / "extracted ZIP with spaces"
@@ -110,9 +125,26 @@ def smoke(scratch, wheel_path, wheelhouse):
         "--no-cache-dir", "--no-index", "--only-binary=:all:", "--require-hashes",
         "--find-links", "wheelhouse", "-r", "requirements-offline.txt")
     run("-m", "pip", "--isolated", "check", "--disable-pip-version-check")
-    version = builder.inspect_wheel(wheel_path.name, wheel_path.read_bytes()).version
+    version = builder.inspect_wheel(wheel_path.name, files[f"wheelhouse/{wheel_path.name}"]).version
     if run("-m", "batoon", "--version", capture=True).stdout.strip() != f"Batoon {version}":
         raise ValueError("Offline installed Batoon returned the wrong version.")
+    environment_doctor = run("-m", "batoon", "doctor", "--environment-only", "--json", capture=True)
+    environment_status = json.loads(environment_doctor.stdout)
+    if environment_doctor.stderr or not isinstance(environment_status, dict):
+        raise ValueError("Offline installed environment doctor returned an invalid report.")
+    packages = environment_status.get("packages")
+    if (environment_status.get("mode") != "environment_only"
+            or environment_status.get("python_meets_minimum") is not True
+            or environment_status.get("virtual_environment") is not True
+            or environment_status.get("metadata_ok") is not True
+            or environment_status.get("token_checked") is not False
+            or environment_status.get("online_validation_performed") is not False
+            or "token_configured" in environment_status
+            or not isinstance(packages, dict)
+            or packages.get("batoon") != {"status": "present", "version": str(version)}
+            or not isinstance(packages.get("httpx"), dict)
+            or packages["httpx"].get("status") != "present"):
+        raise ValueError("Offline installed environment doctor did not confirm local package metadata.")
     doctor = run("-m", "batoon", "doctor", "--json", capture=True, check=False)
     status = json.loads(doctor.stdout)
     if (doctor.returncode != 1 or doctor.stderr or not isinstance(status, dict)
@@ -131,18 +163,61 @@ def smoke(scratch, wheel_path, wheelhouse):
     if not re.search(r"\bRan [1-9]\d* tests?\b", report):
         raise ValueError("The generated offline starter command ran no tests.")
     print("Verified offline ZIP installation, doctor, and generated starter.", flush=True)
+    return archive, match[1]
+
+
+def retain_verified_zip(archive, destination, digest):
+    """Publish the exact smoke-verified bytes, but never replace an existing ZIP."""
+    data = archive.read_bytes()
+    if sha256(data).hexdigest() != digest:
+        raise ValueError("Source ZIP changed after the offline smoke verification.")
+    temporary = None
+    original_error = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=destination.parent, suffix=".part", delete=False) as output:
+            temporary = Path(output.name)
+            output.write(data)
+        with temporary.open("rb") as retained:
+            if file_digest(retained, "sha256").hexdigest() != digest:
+                raise ValueError("Retained ZIP did not match the verified smoke artifact.")
+        if os.name == "nt":
+            temporary.rename(destination)  # On Windows rename refuses an existing destination.
+        else:
+            os.link(temporary, destination)  # Atomic, no-overwrite publication on the same filesystem.
+    except BaseException as error:
+        original_error = error
+        raise
+    finally:
+        if temporary is not None:
+            try:
+                temporary.unlink(missing_ok=True)
+            except OSError:
+                if original_error is None:
+                    raise
+                original_error.add_note("Could not remove the temporary offline ZIP file.")
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("wheel", type=Path, help="exact Batoon wheel already built by this CI job")
     parser.add_argument("--wheelhouse", type=Path, help="use verified local runtime files instead of public downloads")
+    parser.add_argument("--keep-zip", type=Path, help="keep the same verified ZIP only after successful smoke")
     args = parser.parse_args(argv)
     try:
+        builder.require_regular_wheel(args.wheel)
         with tempfile.TemporaryDirectory(prefix="Batoon offline ZIP smoke ") as directory:
-            smoke(Path(directory), args.wheel.resolve(), args.wheelhouse.resolve() if args.wheelhouse else None)
+            if args.keep_zip is not None and (args.keep_zip.suffix != ".zip" or args.keep_zip.exists()
+                                              or args.keep_zip.is_symlink()):
+                raise ValueError("Choose a new --keep-zip filename ending in .zip.")
+            archive, digest = smoke(Path(directory), args.wheel.absolute(),
+                                    args.wheelhouse.resolve() if args.wheelhouse else None)
+            if args.keep_zip is not None:
+                retain_verified_zip(archive, args.keep_zip, digest)
+                print(f"Retained verified offline ZIP SHA-256: {digest}", flush=True)
     except (OSError, ValueError, BadZipFile, subprocess.SubprocessError) as error:
         print(f"Offline ZIP smoke failed: {error}", file=sys.stderr)
+        if "Could not remove the temporary offline ZIP file." in getattr(error, "__notes__", ()):
+            print("Could not remove the temporary offline ZIP file.", file=sys.stderr)
         return 1
     return 0
 

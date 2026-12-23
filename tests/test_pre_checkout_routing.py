@@ -1,5 +1,6 @@
 """Synthetic routing only; none of these handlers sends a financial decision."""
 import unittest
+from functools import partial
 from unittest.mock import AsyncMock
 
 import batoon as bt
@@ -68,6 +69,52 @@ class PreCheckoutRoutingTests(unittest.IsolatedAsyncioTestCase):
                 await self.app.dispatch({**precheckout(), **extra})
         for handler in handlers:
             handler.assert_not_awaited()
+        self.assertFalse(self.bot.mock_calls)
+
+    async def test_invalid_signature_is_rejected_before_registration(self):
+        async def missing():
+            pass
+
+        async def needs_order(query, *, order):
+            pass
+
+        for handler in (missing, needs_order):
+            with self.assertRaisesRegex(TypeError, r"^on_pre_checkout_query handler must accept \(query\)"):
+                self.app.on_pre_checkout_query(handler)
+
+        for handler in (bt.filters.text, bt.filters.chat_type, partial(bt.filters.regex, "x")):
+            with self.assertRaisesRegex(TypeError, "does not accept message filters"):
+                self.app.on_pre_checkout_query(handler)
+            self.assertFalse(self.app.route_summary().pre_checkout_handler)
+
+        seen = AsyncMock()
+
+        class Receiver:
+            async def receive(self, query, /, *, audit=False):
+                await seen(query.update_id, audit)
+
+        self.app.on_pre_checkout_query(Receiver().receive)
+        await self.app.dispatch(precheckout())
+        seen.assert_awaited_once_with(17, False)
+        self.assertFalse(self.bot.mock_calls)
+
+    async def test_empty_parentheses_does_not_claim_precheckout_slot_until_applied(self):
+        first = self.app.on_pre_checkout_query()
+        second = self.app.router.on_pre_checkout_query()
+        self.assertFalse(self.app.route_summary().pre_checkout_handler)
+        with self.assertRaises(TypeError):
+            first(bt.filters.text)
+        self.assertFalse(self.app.route_summary().pre_checkout_handler)
+        handler, duplicate = AsyncMock(), AsyncMock()
+        self.assertIs(first(handler), handler)
+        self.assertTrue(self.app.route_summary().pre_checkout_handler)
+        with self.assertRaisesRegex(ValueError, "Duplicate"):
+            second(duplicate)
+        with self.assertRaises(TypeError):
+            self.app.on_pre_checkout_query(None)
+        await self.app.dispatch(precheckout())
+        handler.assert_awaited_once()
+        duplicate.assert_not_awaited()
         self.assertFalse(self.bot.mock_calls)
 
     async def test_duplicate_handler_and_include_fail_atomically(self):

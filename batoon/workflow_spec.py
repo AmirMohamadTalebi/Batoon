@@ -4,14 +4,15 @@ from collections.abc import Iterator
 from dataclasses import dataclass, field
 from typing import Any, Self, cast
 
-from .action_spec import ActionSpec, _action_palette
-from .filter_spec import FilterSpec, _CHAT_TYPES, _filter_palette
+from .action_spec import ActionSpec, _action_palette, _json_nesting_is_bounded
+from .filter_spec import FilterSpec, _CHAT_TYPES, _MAX_FILTER_JSON_DEPTH, _filter_palette
 from .models import Message
 
 
 _MAX_FIXTURE_TEXT = 4096
 _MAX_RULES = 16
 _MAX_JSON_BYTES = 512 * 1024
+_MAX_WORKFLOW_JSON_DEPTH = _MAX_FILTER_JSON_DEPTH + 3  # Workflow object, rules array and rule object.
 
 
 def _fields(raw: object, a: str, b: str) -> dict[str, Any]:
@@ -113,7 +114,8 @@ class WorkflowSpec:
         if type(text) is not str or len(text) > _MAX_JSON_BYTES:
             raise ValueError("Expected a workflow JSON string no larger than 512 KiB.")
         try:
-            if len(text.encode("utf-8")) > _MAX_JSON_BYTES:
+            if (len(text.encode("utf-8")) > _MAX_JSON_BYTES
+                    or not _json_nesting_is_bounded(text, _MAX_WORKFLOW_JSON_DEPTH)):
                 raise ValueError
             doc = json.loads(text, object_pairs_hook=_json_object)
         except (ValueError, RecursionError):

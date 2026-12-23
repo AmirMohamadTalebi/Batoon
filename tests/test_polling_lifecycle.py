@@ -20,6 +20,68 @@ def method(request):
 
 
 class PollingLifecycleTests(unittest.IsolatedAsyncioTestCase):
+    async def test_managed_polling_preserves_api_error_when_owned_close_fails(self):
+        calls = []
+        def fake(request):
+            name = method(request)
+            calls.append(name)
+            if name == "getUpdates":
+                return httpx.Response(429, json={"ok": False})
+            return response({"url": ""} if name == "getWebhookInfo" else {})
+        http = httpx.AsyncClient(transport=httpx.MockTransport(fake), trust_env=False)
+        try:
+            with patch("batoon.client.httpx.AsyncClient", return_value=http):
+                app = bt.App(bt.Bot("SYNTHETIC"))
+            with patch.object(http, "aclose", side_effect=OSError("synthetic-private-close")) as close:
+                with self.assertRaises(bt.APIError) as caught:
+                    await app.start()
+                close.assert_awaited_once()
+            self.assertEqual(caught.exception.status_code, 429)
+            self.assertEqual(caught.exception.__notes__, ["Could not close the Bot HTTP client."])
+            self.assertIsNone(caught.exception.__context__)
+            self.assertNotIn("synthetic-private-close", str(caught.exception))
+            self.assertEqual(calls, ["getWebhookInfo", "getMe", "getUpdates"])
+        finally:
+            await http.aclose()
+
+    async def test_bot_context_keeps_body_cancellation_but_not_close_only_failure(self):
+        async with httpx.AsyncClient(transport=httpx.MockTransport(
+            lambda request: self.fail("Unexpected request")
+        ), trust_env=False) as http:
+            bot = bt.Bot("SYNTHETIC", http_client=http)
+            close_failure = OSError("synthetic-private-close")
+            with patch.object(bot, "aclose", side_effect=close_failure):
+                with self.assertRaises(asyncio.CancelledError) as cancelled:
+                    async with bot:
+                        raise asyncio.CancelledError
+                self.assertEqual(cancelled.exception.__notes__, ["Could not close the Bot HTTP client."])
+                self.assertIsNone(cancelled.exception.__context__)
+                with self.assertRaises(OSError) as close_only:
+                    async with bot:
+                        pass
+                self.assertIs(close_only.exception, close_failure)
+
+    async def test_custom_body_exception_survives_even_if_note_is_not_supported(self):
+        class CustomError(RuntimeError):
+            def add_note(self, note):
+                raise AssertionError("Do not invoke overridden note method")
+
+        malformed = CustomError("original")
+        malformed.__notes__ = "not-a-list"
+        ordinary = CustomError("original")
+        async with httpx.AsyncClient(transport=httpx.MockTransport(
+            lambda request: self.fail("Unexpected request")
+        ), trust_env=False) as http:
+            bot = bt.Bot("SYNTHETIC", http_client=http)
+            for original in (malformed, ordinary):
+                with patch.object(bot, "aclose", side_effect=OSError("synthetic-close")):
+                    with self.assertRaises(CustomError) as caught:
+                        async with bot:
+                            raise original
+                self.assertIs(caught.exception, original)
+                self.assertIsNone(caught.exception.__context__)
+            self.assertEqual(ordinary.__notes__, ["Could not close the Bot HTTP client."])
+
     async def test_sync_calls_in_running_loop_fail_without_leaking_or_touching_bot(self):
         calls = []
 
@@ -285,8 +347,38 @@ class PollingBatchTests(unittest.IsolatedAsyncioTestCase):
                       {"update_id": 18, "pre_checkout_query": q, "callback_query": {"id": "c"}}]
         for bad in ([good, item] for item in bad_values):
             await self.assert_batch_rejected(bad)
+        await self.assert_batch_rejected([good, {"update_id": 17, "callback_query": {"id": "DONOTLOG"}}])
         for result in ({}, None, False):
             await self.assert_batch_rejected(result)
+
+    async def test_duplicate_update_id_key_in_http_json_rejects_entire_batch(self):
+        calls = []
+
+        def fake(request):
+            name = method(request)
+            calls.append(name)
+            if len(calls) > 3:
+                self.fail("unexpected retry after duplicate JSON key")
+            if name == "getWebhookInfo":
+                return response({"url": ""})
+            if name != "getUpdates":
+                return response({})
+            return httpx.Response(200, content=(
+                b'{"ok":true,"result":[{"update_id":17,"message":{"message_id":1,'
+                b'"chat":{"id":3},"text":"/test"}},{"update_id":18,"update_id":900}]}'
+            ), headers={"Content-Type": "application/json"})
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(fake), trust_env=False) as http:
+            app = bt.App(bt.Bot("TEST", http_client=http))
+            handler, hook, store = AsyncMock(), AsyncMock(), AsyncMock(spec=bt.OffsetStore)
+            app.command("test")(handler)
+            store.load.return_value = 17
+            with self.assertRaisesRegex(bt.ResponseError, "invalid JSON"):
+                await app.start(offset_store=store, on_error=hook)
+            self.assertEqual(calls, ["getWebhookInfo", "getMe", "getUpdates"])
+            handler.assert_not_awaited()
+            hook.assert_not_awaited()
+            store.save.assert_not_awaited()
 
     async def assert_batch_rejected(self, result):
         calls = []

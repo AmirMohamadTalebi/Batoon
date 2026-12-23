@@ -1,17 +1,21 @@
 """Offline smoke safety checks, without fetching or installing test packages."""
+from contextlib import redirect_stderr
 from hashlib import sha256
-from io import BytesIO
+from io import BytesIO, StringIO
+import os
 from pathlib import Path
 import stat
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 from zipfile import ZipFile, ZipInfo
 
-from build_offline_bundle import LockedWheel, zip_bundle
-from offline_bundle_smoke import NETWORK_GUARD, verify_bundle
-from test_build_offline_bundle import wheel
+from build_offline_bundle import LockedWheel, main as build_main, zip_bundle
+from offline_bundle_smoke import NETWORK_GUARD, main as smoke_main, retain_verified_zip, verify_bundle
+from test_build_offline_bundle import data_for, wheel
+from wheel_smoke import clean_environment
 
 
 class OfflineBundleSmokeTests(unittest.TestCase):
@@ -60,6 +64,31 @@ class OfflineBundleSmokeTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "permitted regular"):
             self.check(self.bundle, extra=link)
 
+    def test_builder_and_smoke_admit_only_regular_input_wheels(self):
+        invalid = self.root / "directory-1.0-py3-none-any.whl"
+        invalid.mkdir()
+        candidates = [invalid]
+        if os.name != "nt":
+            link = self.root / "link-1.0-py3-none-any.whl"
+            link.symlink_to(self.wheel_path)
+            candidates.append(link)
+        if hasattr(os, "mkfifo"):
+            fifo = self.root / "fifo-1.0-py3-none-any.whl"
+            os.mkfifo(fifo)
+            candidates.append(fifo)
+        target = self.root / "must-not-be-created.zip"
+        for candidate in candidates:
+            with (
+                self.subTest(candidate=candidate.name),
+                redirect_stderr(StringIO()) as errors,
+                patch.object(Path, "read_bytes", side_effect=AssertionError("invalid input must not be read")),
+                patch("offline_bundle_smoke.smoke", side_effect=AssertionError("must reject before launching smoke")),
+            ):
+                self.assertEqual(build_main([str(candidate), "--output", str(target)]), 1)
+                self.assertEqual(smoke_main([str(candidate), "--keep-zip", str(target)]), 1)
+                self.assertIn("regular, non-symlink input wheel file", errors.getvalue())
+                self.assertFalse(target.exists())
+
     def test_rejects_changed_internal_hash_exact_runtime_wheel_or_requirements(self):
         changed = {**self.bundle, f"wheelhouse/{self.sample.filename}": b"tampered"}
         with self.assertRaisesRegex(ValueError, "internal SHA256SUMS"):
@@ -69,11 +98,96 @@ class OfflineBundleSmokeTests(unittest.TestCase):
         wrong_requirements = {**self.bundle, "requirements-offline.txt": b"--index-url https://example.invalid/"}
         with self.assertRaisesRegex(ValueError, "exact expected wheel pins"):
             self.check(self.recalculate_manifest(wrong_requirements))
+        wrong_license = {**self.bundle, "LICENSE": b"wrong license"}
+        with self.assertRaisesRegex(ValueError, "LICENSE does not match"):
+            self.check(self.recalculate_manifest(wrong_license))
+
+    def test_matching_hashes_cannot_hide_a_dependency_without_install_record(self):
+        filename, broken = data_for("sample", record="missing")
+        self.assertEqual(filename, self.sample.filename)
+        digest = sha256(broken).hexdigest()
+        old_digest = self.sample.digest.encode("ascii")
+        self.locks = [LockedWheel(filename, digest, "unused")]
+        requirements = self.bundle["requirements-offline.txt"]
+        self.assertEqual(requirements.count(old_digest), 1)
+        files = {
+            **self.bundle, f"wheelhouse/{filename}": broken,
+            "requirements-offline.txt": requirements.replace(old_digest, digest.encode("ascii")),
+        }
+        # Pass the outer digest, inner manifest and pinned-wheel checks. The
+        # dependency is still not installable and must fail before extraction.
+        with self.assertRaisesRegex(ValueError, "regular RECORD"):
+            self.check(self.recalculate_manifest(files))
+
+    def test_rejects_replaced_readme_even_when_inner_hashes_are_recalculated(self):
+        changed = {**self.bundle, "README-offline.txt": b"Modified install instructions.\n"}
+        with self.assertRaisesRegex(ValueError, "approved install instructions"):
+            self.check(self.recalculate_manifest(changed))
+
+    def test_retains_exact_verified_bytes_without_replacement_or_partial_files(self):
+        self.check(self.bundle)
+        exact = self.archive.read_bytes()
+        digest = sha256(exact).hexdigest()
+        target = self.root / "retained.zip"
+        changed_target = self.root / "not-retained.zip"
+        with self.assertRaisesRegex(ValueError, "Source ZIP changed"):
+            retain_verified_zip(self.archive, changed_target, "0" * 64)
+        self.assertFalse(changed_target.exists())
+        retain_verified_zip(self.archive, target, digest)
+        self.assertEqual(target.read_bytes(), exact)
+        with self.assertRaises(FileExistsError):
+            retain_verified_zip(self.archive, target, digest)
+        self.assertEqual(target.read_bytes(), exact)
+        self.assertEqual(list(self.root.glob("*.part")), [])
+
+    def test_retention_keeps_existing_file_error_if_temp_cleanup_fails(self):
+        self.check(self.bundle)
+        exact = self.archive.read_bytes()
+        digest = sha256(exact).hexdigest()
+        target = self.root / "retained.zip"
+        target.write_bytes(b"existing content")
+        real_unlink = Path.unlink
+
+        def fail_temporary_cleanup(path, *, missing_ok=False):
+            if path.suffix == ".part":
+                raise PermissionError("synthetic-private-cleanup-path")
+            return real_unlink(path, missing_ok=missing_ok)
+
+        with patch.object(Path, "unlink", new=fail_temporary_cleanup):
+            with self.assertRaises(FileExistsError) as caught:
+                retain_verified_zip(self.archive, target, digest)
+        self.assertEqual(target.read_bytes(), b"existing content")
+        self.assertEqual(caught.exception.__notes__, ["Could not remove the temporary offline ZIP file."])
+        self.assertIsNone(caught.exception.__context__)
+        self.assertNotIn("synthetic-private-cleanup-path", str(caught.exception))
+
+    @staticmethod
+    def run_guard_probe(probe):
+        # Preserve platform bootstrap variables (notably SystemRoot on Windows),
+        # but use a fixed text encoding in both the child and its captured logs.
+        return subprocess.run([sys.executable, "-I", "-X", "utf8", "-c", NETWORK_GUARD + probe],
+                              env=clean_environment(), capture_output=True, text=True,
+                              encoding="utf-8", timeout=10)
+
+    def test_clean_child_environment_retains_windows_bootstrap_without_credentials(self):
+        fixture = {
+            "SystemRoot": r"C:\Windows",
+            "TEMP": r"C:\Test Directory\Temp",
+            "BALE_BOT_TOKEN": "synthetic-default-token",
+            "SUPPORT_BOT_TOKEN": "synthetic-project-token",
+            "PIP_INDEX_URL": "https://example.invalid/synthetic-index",
+            "PYTHONPATH": "synthetic-project-path",
+        }
+        # Inspect a mocked mapping; leave the real OS bootstrap environment untouched.
+        with patch("wheel_smoke.os.environ", fixture):
+            clean = {name.casefold(): value for name, value in clean_environment().items()}
+        self.assertEqual(clean["systemroot"], fixture["SystemRoot"])
+        self.assertEqual(clean["temp"], fixture["TEMP"])
+        self.assertTrue({"bale_bot_token", "support_bot_token", "pip_index_url", "pythonpath"}.isdisjoint(clean))
+        self.assertEqual(clean["pip_config_file"], os.devnull)
 
     def test_audit_guard_allows_local_hostname_without_exposing_it(self):
-        probe = "import socket; assert socket.gethostname()"
-        result = subprocess.run([sys.executable, "-I", "-c", NETWORK_GUARD + probe],
-                                capture_output=True, text=True, timeout=10)
+        result = self.run_guard_probe("import socket; assert socket.gethostname()")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout, "")
 
@@ -84,7 +198,6 @@ class OfflineBundleSmokeTests(unittest.TestCase):
             "import subprocess, sys; subprocess.run([sys.executable, '-V'])",
         ):
             with self.subTest(probe=probe):
-                result = subprocess.run([sys.executable, "-I", "-c", NETWORK_GUARD + probe],
-                                        capture_output=True, text=True, timeout=10)
+                result = self.run_guard_probe(probe)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("Network and child processes are disabled", result.stderr)

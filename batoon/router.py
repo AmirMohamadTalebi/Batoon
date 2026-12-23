@@ -1,13 +1,20 @@
 import asyncio
-from collections.abc import Awaitable, Callable, Iterable
-from typing import Any, Protocol, TypeVar, overload
+from collections.abc import Awaitable, Callable, Iterable, Iterator
+from dataclasses import dataclass, field
+from enum import Enum
+from functools import partial
+from inspect import CO_VARARGS
+from types import FunctionType, MethodType
+from typing import Any, Literal, Protocol, TypedDict, TypeVar, overload
 
-from .client import APIError, Bot, NetworkError, _validated_update_batch, _webhook_info
-from .filters import MessageFilter
-from .models import (CallbackQuery, Chat, Message, PreCheckoutQuery, Update, _has_mixed_update_types,
-                     _raw_update_problem, _valid_callback_fields, _valid_update_id)
+from . import filters as _filters
+from .client import APIError, Bot, NetworkError, ResponseError, _validated_update_batch, _webhook_info
+from .filters import MessageFilter, _command_target_parts, _is_bare_username, _is_local_command_token
+from .keyboard import _check_callback_data
+from .models import (BotCommand, CallbackQuery, Chat, Message, PreCheckoutQuery, Update, _has_mixed_update_types,
+                     _raw_event_problem, _raw_update_problem, _valid_callback_fields, _valid_typed_message, _valid_update_id)
 from .offset_store import AdvancingOffsetStore, SQLiteOffsetStore, _check_next_offset
-from .route_manifest import CallbackLane, CommandRoute, MessageLane, RouteManifest
+from .route_manifest import CallbackLane, CommandRoute, MessageLane, RouteManifest, RouteSummary
 
 MessageHandler = Callable[[Message], Awaitable[None]]
 CallbackHandler = Callable[[CallbackQuery], Awaitable[None]]
@@ -19,10 +26,31 @@ _MessageHandlerT = TypeVar("_MessageHandlerT", bound=MessageHandler)
 _CallbackGroupHandlerT = TypeVar("_CallbackGroupHandlerT", bound=CallbackGroupHandler)
 _CallbackHandlerT = TypeVar("_CallbackHandlerT", bound=CallbackHandler)
 _PreCheckoutHandlerT = TypeVar("_PreCheckoutHandlerT", bound=PreCheckoutHandler)
+_MAX_RATE_LIMIT_WAIT = 60
+_MAX_POLL_RETRIES = 3
+_MESSAGE_FILTER_FACTORIES = (
+    MessageFilter, _filters.Regex, _filters.all_of, _filters.any_of, _filters.chat_id, _filters.chat_ids,
+    _filters.chat_type, _filters.emoji, _filters.entity, _filters.forwarded_from, _filters.regex,
+    _filters.reply_to, _filters.sender_chat_id, _filters.sender_id, _filters.sender_ids, _filters.thread_id,
+    _filters.text, _filters.caption, _filters.photo, _filters.video, _filters.animation, _filters.audio,
+    _filters.voice, _filters.document, _filters.sticker,
+)
+
+
+class _OmittedHandler(Enum):
+    VALUE = 0
 
 
 class _MessageDecorator(Protocol):
     def __call__(self, handler: _MessageHandlerT, /) -> _MessageHandlerT: ...
+
+
+class _CallbackDecorator(Protocol):
+    def __call__(self, handler: _CallbackHandlerT, /) -> _CallbackHandlerT: ...
+
+
+class _PreCheckoutDecorator(Protocol):
+    def __call__(self, handler: _PreCheckoutHandlerT, /) -> _PreCheckoutHandlerT: ...
 
 
 class OffsetStore(Protocol):
@@ -31,21 +59,157 @@ class OffsetStore(Protocol):
     async def save(self, offset: int) -> None: ...
 
 
+def _is_message_filter_factory(handler: object) -> bool:
+    target = handler
+    # A plain partial still calls the same factory; user-defined wrappers/subclasses may do other work.
+    while type(target) is partial:
+        target = target.func
+    return any(target is factory for factory in _MESSAGE_FILTER_FACTORIES)
+
+
+def _require_message_handler(handler: object, decorator: str) -> None:
+    if _is_message_filter_factory(handler):
+        raise TypeError(
+            f"{decorator} received an uncalled filter factory. "
+            "Call it first, for example filters.chat_type('private')."
+        )
+    if not callable(handler):
+        raise TypeError(f"{decorator} expects a callable message handler.")
+    _require_handler_arity(handler, decorator, ("message",))
+
+
+def _require_callback_handler(handler: object, decorator: str, *, grouped: bool = False) -> None:
+    if _is_message_filter_factory(handler) or (isinstance(handler, MessageFilter) and not callable(handler)):
+        raise TypeError(f"{decorator} does not accept message filters. Register an async callback handler instead.")
+    if not callable(handler):
+        raise TypeError(f"{decorator} expects an async handler.")
+    _require_handler_arity(handler, decorator, ("callback", "value") if grouped else ("callback",))
+
+
+def _require_handler_arity(handler: object, decorator: str, arguments: tuple[str, ...]) -> None:
+    # Check only plain Python functions and their bound methods. Callable objects and
+    # partials can adapt arguments or return awaitables; do not invoke or introspect them.
+    positional = len(arguments)
+    function: object = handler
+    if type(handler) is MethodType:
+        function = handler.__func__
+        positional += 1
+    if type(function) is not FunctionType:
+        return
+    code = function.__code__
+    defaults = function.__defaults__
+    required = code.co_argcount - (tuple.__len__(defaults) if defaults is not None else 0)
+    keyword_defaults = function.__kwdefaults__
+    keyword_only = code.co_varnames[code.co_argcount:code.co_argcount + code.co_kwonlyargcount]
+    if (positional < required or (positional > code.co_argcount and not (code.co_flags & CO_VARARGS))
+            or any(keyword_defaults is None or not dict.__contains__(keyword_defaults, name)
+                   for name in keyword_only)):
+        expected = ", ".join(arguments)
+        raise TypeError(f"{decorator} handler must accept ({expected}) without other required arguments.")
+
+
+@dataclass(frozen=True, slots=True)
+class MessageRoute:
+    """The selected message route, without a handler, predicate, or message payload."""
+
+    kind: Literal["command", "filtered", "fallback"]
+    command: CommandRoute | None = field(default=None, repr=False)
+    filter_position: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class RouterIncludeConflict:
+    """One reason an include would fail; callback keys and groups are never exposed."""
+
+    kind: Literal[
+        "self", "source", "command", "callback", "callback_group",
+        "on_pre_checkout_query", "on_message", "on_edited_message", "on_callback",
+    ]
+    count: int = 1
+    command_names: tuple[str, ...] | None = field(default=None, repr=False)
+
+
+def _include_error_message(conflict: RouterIncludeConflict) -> str:
+    kind = conflict.kind
+    if kind == "self":
+        return "A Router cannot include itself."
+    if kind == "source":
+        return "A Router source can appear only once in a composition."
+    if kind == "command":
+        names = ", ".join(repr(name) for name in (conflict.command_names or ()))
+        return f"Duplicate command or alias: {names}."
+    if kind == "callback":
+        return f"Duplicate callback data ({conflict.count} conflicting keys)."
+    if kind == "callback_group":
+        return f"Duplicate callback group ({conflict.count} conflicting namespaces)."
+    if kind == "on_pre_checkout_query":
+        return "Duplicate on_pre_checkout_query handler."
+    return f"Duplicate {kind} fallback."
+
+
 def _polling_writer(store: OffsetStore) -> Callable[[int], Awaitable[None]]:
+    method = "save"
     if isinstance(store, AdvancingOffsetStore):
         cls = type(store)
         # Existing SQLite subclasses may use save() for their own persistence or hooks.
         # Resolve inherited overrides as well; only a custom advance() supersedes them.
         if not (issubclass(cls, SQLiteOffsetStore) and cls.save is not SQLiteOffsetStore.save
                 and cls.advance is SQLiteOffsetStore.advance):
-            return store.advance
-    return store.save
+            method = "advance"
+    persist = getattr(store, method, None)
+    if not callable(persist):
+        raise TypeError(f"Polling offset store must provide a callable {method}() method.")
+    return persist
+
+
+def _polling_username(identity: object) -> str | None:
+    if not isinstance(identity, dict):
+        raise ResponseError("Polling requires getMe to return a bot identity object.")
+    missing = object()
+    bot_id = dict.get(identity, "id", missing)
+    if bot_id is not missing and (type(bot_id) is not int or bot_id <= 0):
+        raise ResponseError("Polling requires a positive integer getMe.id when present.")
+    bot_flag = dict.get(identity, "is_bot", missing)
+    if bot_flag is not missing and bot_flag is not True:
+        raise ResponseError("Polling requires getMe.is_bot to be true when present.")
+    username = dict.get(identity, "username")
+    if username is None:
+        return None
+    if not _is_bare_username(username):
+        raise ResponseError("Polling requires getMe.username to be a bare username when present.")
+    return username
+
+
+def _require_message_shape(message: Message, *, operation: Literal["dispatch", "preview"]) -> None:
+    if not isinstance(message.chat, Chat) or type(message.chat.id) is not int:
+        raise ValueError(f"Cannot {operation} a message with an invalid chat identifier.")
+    if not _valid_typed_message(message):
+        raise ValueError(f"Cannot {operation} an invalid message.")
+
+
+def _targeted_command_key(message: Message, username: str | None) -> str | None:
+    parts = _command_target_parts(message)
+    if parts is None:
+        return None
+    name, target = parts
+    if target is not None and not (_is_bare_username(username) and target.casefold() == username.casefold()):
+        return None
+    return name.casefold()
+
+
+def _command_registration_key(value: object, label: str) -> str:
+    if type(value) is not str or not value:
+        raise ValueError(f"{label} must be a nonempty string.")
+    if not _is_local_command_token(value):
+        raise ValueError(f"{label} must be valid Unicode with no whitespace or '@'.")
+    return value.casefold()
 
 
 class Router:
     def __init__(self) -> None:
         self._commands: dict[str, tuple[MessageHandler, MessageFilter | None]] = {}
         self._command_alias_of: dict[str, str] = {}
+        self._command_descriptions: dict[str, str] = {}
         self._message: MessageHandler | None = None
         self._filtered_messages: list[tuple[MessageFilter, MessageHandler]] = []
         self._edited_message: MessageHandler | None = None
@@ -56,37 +220,56 @@ class Router:
         self._callback_groups: dict[str, CallbackGroupHandler] = {}
         self._router_sources = {object()}
 
+    def include_conflicts(
+        self, other: "Router", *, include_command_names: bool = False,
+    ) -> tuple[RouterIncludeConflict, ...]:
+        """Preview current composition conflicts without copying or invoking anything."""
+        if not isinstance(other, Router):
+            raise TypeError("include_conflicts expects a Router.")
+        if type(include_command_names) is not bool:
+            raise TypeError("include_command_names must be a boolean.")
+        return tuple(self._iter_include_conflicts(other, include_command_names=include_command_names))
+
+    def _iter_include_conflicts(
+        self, other: "Router", *, include_command_names: bool,
+    ) -> Iterator[RouterIncludeConflict]:
+        if other is self:
+            yield RouterIncludeConflict("self")
+            return
+        shared_sources = self._router_sources & other._router_sources
+        if shared_sources:
+            yield RouterIncludeConflict("source", len(shared_sources))
+
+        command_keys = self._commands.keys() & other._commands.keys()
+        if command_keys:
+            names = tuple(sorted(command_keys)) if include_command_names else None
+            yield RouterIncludeConflict("command", len(command_keys), command_names=names)
+        callback_keys = self._callbacks_by_data.keys() & other._callbacks_by_data.keys()
+        if callback_keys:
+            yield RouterIncludeConflict("callback", len(callback_keys))
+        groups = self._callback_groups.keys() & other._callback_groups.keys()
+        if groups:
+            yield RouterIncludeConflict("callback_group", len(groups))
+        if self._pre_checkout is not None and other._pre_checkout is not None:
+            yield RouterIncludeConflict("on_pre_checkout_query")
+        if self._message is not None and other._message is not None:
+            yield RouterIncludeConflict("on_message")
+        if self._edited_message is not None and other._edited_message is not None:
+            yield RouterIncludeConflict("on_edited_message")
+        if self._callback is not None and other._callback is not None:
+            yield RouterIncludeConflict("on_callback")
+
     def include_router(self, other: "Router") -> None:
         """Copy a configured Router's registrations, rejecting conflicts before changing this Router."""
         if not isinstance(other, Router):
             raise TypeError("include_router expects a Router.")
-        if other is self:
-            raise ValueError("A Router cannot include itself.")
-        if not self._router_sources.isdisjoint(other._router_sources):
-            raise ValueError("A Router source can appear only once in a composition.")
-
-        collisions = self._commands.keys() & other._commands.keys()
-        if collisions:
-            keys = ", ".join(repr(key) for key in sorted(collisions))
-            raise ValueError(f"Duplicate command or alias: {keys}.")
-        collisions = self._callbacks_by_data.keys() & other._callbacks_by_data.keys()
-        if collisions:
-            raise ValueError(f"Duplicate callback data ({len(collisions)} conflicting keys).")
-        collisions = self._callback_groups.keys() & other._callback_groups.keys()
-        if collisions:
-            raise ValueError(f"Duplicate callback group ({len(collisions)} conflicting namespaces).")
-        if self._pre_checkout is not None and other._pre_checkout is not None:
-            raise ValueError("Duplicate on_pre_checkout_query handler.")
-        for name, current, incoming in (
-            ("on_message", self._message, other._message),
-            ("on_edited_message", self._edited_message, other._edited_message),
-            ("on_callback", self._callback, other._callback),
-        ):
-            if current is not None and incoming is not None:
-                raise ValueError(f"Duplicate {name} fallback.")
+        conflict = next(self._iter_include_conflicts(other, include_command_names=True), None)
+        if conflict is not None:
+            raise ValueError(_include_error_message(conflict))
 
         self._commands.update(other._commands)
         self._command_alias_of.update(other._command_alias_of)
+        self._command_descriptions.update(other._command_descriptions)
         self._callbacks_by_data.update(other._callbacks_by_data)
         self._callback_groups.update(other._callback_groups)
         self._filtered_messages.extend(other._filtered_messages)
@@ -100,6 +283,22 @@ class Router:
         if other._pre_checkout is not None:
             self._pre_checkout = other._pre_checkout
         self._router_sources.update(other._router_sources)
+
+    def route_summary(self) -> RouteSummary:
+        """Return route counts and composition size without building or exposing name lists."""
+        return RouteSummary(
+            included_routers=len(self._router_sources) - 1,
+            command_keys=len(self._commands),
+            command_aliases=len(self._command_alias_of),
+            message_filters=len(self._filtered_messages),
+            edited_message_filters=len(self._filtered_edited_messages),
+            callback_keys=len(self._callbacks_by_data),
+            callback_groups=len(self._callback_groups),
+            message_fallback=self._message is not None,
+            edited_message_fallback=self._edited_message is not None,
+            callback_fallback=self._callback is not None,
+            pre_checkout_handler=self._pre_checkout is not None,
+        )
 
     def describe_routes(self, *, include_callback_data: bool = False) -> RouteManifest:
         """Describe the configured routes without invoking handlers or filters."""
@@ -124,92 +323,228 @@ class Router:
             ),
         )
 
+    def command_menu(self) -> list[BotCommand]:
+        """Preview opt-in primary commands locally; never publish or evaluate route filters."""
+        return [
+            BotCommand(name, self._command_descriptions[name])
+            for name in self._commands if name in self._command_descriptions
+        ]
+
+    def command_route_for(self, message: Message, *, username: str | None = None) -> CommandRoute | None:
+        """Describe the command candidate by text alone, without checking authorization or running a handler."""
+        if not isinstance(message, Message):
+            raise TypeError("command_route_for expects a Message.")
+        _require_message_shape(message, operation="preview")
+        key = _targeted_command_key(message, username)
+        if key is None:
+            return None
+        registration = self._commands.get(key)
+        if registration is None:
+            return None
+        return CommandRoute(key, self._command_alias_of.get(key), registration[1] is not None)
+
+    def message_route_for(
+        self, message: Message, *, username: str | None = None, edited: bool = False,
+    ) -> MessageRoute | None:
+        """Preview routing by evaluating configured predicates, but never invoke a handler."""
+        if not isinstance(message, Message):
+            raise TypeError("message_route_for expects a Message.")
+        if type(edited) is not bool:
+            raise TypeError("edited must be a boolean.")
+        _require_message_shape(message, operation="preview")
+        _, route = self._select_message_handler(message, username=username, edited=edited, describe=True)
+        return route
+
+    def _select_message_handler(
+        self, message: Message, *, username: str | None = None, edited: bool = False,
+        describe: bool = False,
+    ) -> tuple[MessageHandler | None, MessageRoute | None]:
+        if not edited:
+            key = _targeted_command_key(message, username)
+            if key is not None:
+                registration = self._commands.get(key)
+                if registration is not None:
+                    handler, condition = registration
+                    # A user predicate can mutate registrations; describe the candidate being tested.
+                    alias = self._command_alias_of.get(key) if describe else None
+                    if (condition is None or _filters._matches_sync(condition, message)) and handler is not None:
+                        if not describe:
+                            return handler, None
+                        return handler, MessageRoute("command", command=CommandRoute(key, alias, condition is not None))
+
+        # Snapshot the fallback before invoking predicates, as the dispatch path did before.
+        filters, fallback = ((self._filtered_edited_messages, self._edited_message) if edited else
+                             (self._filtered_messages, self._message))
+        for position, (predicate, candidate) in enumerate(filters, 1):
+            if _filters._matches_sync(predicate, message):
+                matched = (
+                    MessageRoute("filtered", filter_position=position)
+                    if describe and candidate is not None else None
+                )
+                return candidate, matched
+        return fallback, MessageRoute("fallback") if describe and fallback is not None else None
+
     def command(
         self, name: str, *, aliases: str | Iterable[str] = (), filter: MessageFilter | None = None,
+        description: str | None = None,
     ) -> Callable[[_MessageHandlerT], _MessageHandlerT]:
+        """Register a command, optionally giving it a public-facing menu description."""
         def register(handler: _MessageHandlerT) -> _MessageHandlerT:
-            if type(name) is not str or not name:
-                raise ValueError("Command name must be a nonempty string.")
+            primary = _command_registration_key(name, "Command name")
             if filter is not None and not callable(getattr(filter, "matches", None)):
                 raise TypeError(
                     "A command filter must provide matches(message). "
                     "Call filter factories first, for example filters.chat_type('private')."
                 )
-            primary = name.casefold()
+            if description is not None:
+                if type(description) is not str:
+                    raise TypeError("Command description must be a string or None.")
+                if not description.strip():
+                    raise ValueError("Command description must not be blank.")
+                if any(0xD800 <= ord(char) <= 0xDFFF for char in description):
+                    raise ValueError("Command description must contain valid Unicode.")
+                if "/" in primary:
+                    raise ValueError("A described command must be a bare command name.")
+            _require_message_handler(handler, "command")
             alias_names = (aliases,) if isinstance(aliases, str) else aliases
             keys = [primary]
             for alias in alias_names:
-                if type(alias) is not str or not alias:
-                    raise ValueError("Each command alias must be a nonempty string.")
-                keys.append(alias.casefold())
+                keys.append(_command_registration_key(alias, "Each command alias"))
 
             for key in keys:
                 self._commands[key] = (handler, filter)
+                self._command_descriptions.pop(key, None)
                 if key == primary:
                     self._command_alias_of.pop(key, None)
                 else:
                     self._command_alias_of[key] = primary
+            if description is not None:
+                self._command_descriptions[primary] = description
             return handler
 
         return register
 
     @overload
-    def on_message(self, handler: _MessageHandlerT) -> _MessageHandlerT: ...
+    def on_message(self) -> _MessageDecorator: ...
 
     @overload
     def on_message(
         self, handler: MessageFilter,
     ) -> _MessageDecorator: ...
 
+    @overload
+    def on_message(self, handler: _MessageHandlerT) -> _MessageHandlerT: ...
+
     def on_message(
-        self, handler: MessageHandler | MessageFilter,
+        self, handler: MessageHandler | MessageFilter | Literal[_OmittedHandler.VALUE] = _OmittedHandler.VALUE,
     ) -> MessageHandler | _MessageDecorator:
+        if handler is _OmittedHandler.VALUE:
+            def register_default(default_handler: _MessageHandlerT) -> _MessageHandlerT:
+                _require_message_handler(default_handler, "on_message")
+                self._message = default_handler
+                return default_handler
+
+            return register_default
         if isinstance(handler, MessageFilter):
             def register(filtered_handler: _MessageHandlerT) -> _MessageHandlerT:
+                _require_message_handler(filtered_handler, "on_message")
                 self._filtered_messages.append((handler, filtered_handler))
                 return filtered_handler
 
             return register
+        _require_message_handler(handler, "on_message")
         self._message = handler
         return handler
 
     @overload
-    def on_edited_message(self, handler: _MessageHandlerT) -> _MessageHandlerT: ...
+    def on_edited_message(self) -> _MessageDecorator: ...
 
     @overload
     def on_edited_message(
         self, handler: MessageFilter,
     ) -> _MessageDecorator: ...
 
+    @overload
+    def on_edited_message(self, handler: _MessageHandlerT) -> _MessageHandlerT: ...
+
     def on_edited_message(
-        self, handler: MessageHandler | MessageFilter,
+        self, handler: MessageHandler | MessageFilter | Literal[_OmittedHandler.VALUE] = _OmittedHandler.VALUE,
     ) -> MessageHandler | _MessageDecorator:
         """Register a handler for edited messages only."""
+        if handler is _OmittedHandler.VALUE:
+            def register_default(default_handler: _MessageHandlerT) -> _MessageHandlerT:
+                _require_message_handler(default_handler, "on_edited_message")
+                self._edited_message = default_handler
+                return default_handler
+
+            return register_default
         if isinstance(handler, MessageFilter):
             def register(filtered_handler: _MessageHandlerT) -> _MessageHandlerT:
+                _require_message_handler(filtered_handler, "on_edited_message")
                 self._filtered_edited_messages.append((handler, filtered_handler))
                 return filtered_handler
 
             return register
+        _require_message_handler(handler, "on_edited_message")
         self._edited_message = handler
         return handler
 
-    def on_pre_checkout_query(self, handler: _PreCheckoutHandlerT) -> _PreCheckoutHandlerT:
-        """Register the single pre-checkout handler. Registration does not answer payments."""
-        if not callable(handler):
-            raise TypeError("on_pre_checkout_query expects an async handler.")
-        if self._pre_checkout is not None:
-            raise ValueError("Duplicate on_pre_checkout_query handler.")
-        self._pre_checkout = handler
-        return handler
+    @overload
+    def on_pre_checkout_query(self) -> _PreCheckoutDecorator: ...
 
-    def on_callback(self, handler: _CallbackHandlerT) -> _CallbackHandlerT:
-        self._callback = handler
-        return handler
+    @overload
+    def on_pre_checkout_query(self, handler: _PreCheckoutHandlerT) -> _PreCheckoutHandlerT: ...
+
+    def on_pre_checkout_query(
+        self, handler: PreCheckoutHandler | Literal[_OmittedHandler.VALUE] = _OmittedHandler.VALUE,
+    ) -> PreCheckoutHandler | _PreCheckoutDecorator:
+        """Register the single pre-checkout handler. Registration does not answer payments."""
+        def register(pre_checkout_handler: _PreCheckoutHandlerT) -> _PreCheckoutHandlerT:
+            if not callable(pre_checkout_handler):
+                raise TypeError("on_pre_checkout_query expects an async handler.")
+            if self._pre_checkout is not None:
+                raise ValueError("Duplicate on_pre_checkout_query handler.")
+            if _is_message_filter_factory(pre_checkout_handler):
+                raise TypeError("on_pre_checkout_query does not accept message filters. Register an async pre-checkout handler instead.")
+            _require_handler_arity(pre_checkout_handler, "on_pre_checkout_query", ("query",))
+            self._pre_checkout = pre_checkout_handler
+            return pre_checkout_handler
+
+        if handler is _OmittedHandler.VALUE:
+            return register
+        return register(handler)
+
+    @overload
+    def on_callback(self) -> _CallbackDecorator: ...
+
+    @overload
+    def on_callback(self, handler: _CallbackHandlerT) -> _CallbackHandlerT: ...
+
+    def on_callback(
+        self, handler: CallbackHandler | Literal[_OmittedHandler.VALUE] = _OmittedHandler.VALUE,
+    ) -> CallbackHandler | _CallbackDecorator:
+        def register(callback_handler: _CallbackHandlerT) -> _CallbackHandlerT:
+            if isinstance(callback_handler, str) and not callable(callback_handler):
+                raise TypeError("on_callback expects an async handler. Use callback('key') for an exact key.")
+            _require_callback_handler(callback_handler, "on_callback")
+            self._callback = callback_handler
+            return callback_handler
+
+        if handler is _OmittedHandler.VALUE:
+            return register
+        return register(handler)
 
     def callback(self, data: str) -> Callable[[_CallbackHandlerT], _CallbackHandlerT]:
+        """Register an exact callback key; the legacy empty string is distinct from None."""
+        if not isinstance(data, str):
+            raise TypeError("Exact callback data must be a string.")
+        key = str.__str__(data)  # Keep string enums usable without hashing a subclass as a route key.
+        if key:
+            _check_callback_data(key)
+
         def register(handler: _CallbackHandlerT) -> _CallbackHandlerT:
-            self._callbacks_by_data[data] = handler
+            _require_callback_handler(handler, "callback")
+            self._callbacks_by_data[key] = handler
             return handler
 
         return register
@@ -222,12 +557,46 @@ class Router:
             raise TypeError("Callback group namespace must be a string.")
         if not namespace.strip() or ":" in namespace:
             raise ValueError("Callback group namespace must be nonblank and cannot contain ':'.")
+        # A valid group key leaves room for the delimiter and at least one byte of value.
+        if len(namespace) > 62:
+            raise ValueError("Callback group namespace must fit within 62 UTF-8 bytes.")
+        try:
+            _check_callback_data(f"{namespace}:x")
+        except ValueError:
+            raise ValueError("Callback group namespace must be valid UTF-8 text within 62 bytes.") from None
 
         def register(handler: _CallbackGroupHandlerT) -> _CallbackGroupHandlerT:
+            _require_callback_handler(handler, "callback_group", grouped=True)
             self._callback_groups[namespace] = handler
             return handler
 
         return register
+
+    def _callback_key_and_value(self, data: str | None) -> tuple[str | None, str | None]:
+        if not isinstance(data, str):
+            return None, None
+        data = str.__str__(data)
+        if data:
+            try:
+                _check_callback_data(data)
+            except ValueError:
+                return None, None
+        if data in self._callbacks_by_data:
+            return data, None
+        if self._callback_groups:
+            namespace, separator, value = data.partition(":")
+            if separator and value and namespace in self._callback_groups:
+                return namespace, value
+        return None, None
+
+    def callback_route_for(self, data: str | None) -> Literal["exact", "group", "fallback"] | None:
+        """Return the matching route kind without exposing its key, executing it, or sending requests."""
+        if data is not None and not isinstance(data, str):
+            raise TypeError("callback_route_for expects callback data as a string or None.")
+        key, value = self._callback_key_and_value(data)
+        if key is not None:
+            return "exact" if value is None else "group"
+        return "fallback" if self._callback is not None else None
 
     async def dispatch(
         self, bot: Bot, update: Update | dict[str, Any], *, username: str | None = None,
@@ -240,19 +609,32 @@ class Router:
         else:
             if not isinstance(update, Update) or not _valid_update_id(update.update_id):
                 raise ValueError("Cannot dispatch an invalid update identifier.")
+            if not isinstance(update.raw, dict):
+                raise ValueError("Cannot dispatch an invalid update body.")
             if _has_mixed_update_types(update):
                 raise ValueError("Update contains multiple known event types.")
+            messages = (update.message, update.edited_message)
+            callback = update.callback_query
+            if any(event is not None and not isinstance(event, Message) for event in messages):
+                raise ValueError("Cannot dispatch an invalid message.")
+            if callback is not None and not isinstance(callback, CallbackQuery):
+                raise ValueError("Cannot dispatch an invalid callback query.")
             if any(
                 event is not None and event._bot is not bot
                 for event in (update.message, update.callback_query, update.edited_message)
             ):
                 raise ValueError("This Update belongs to a different Bot instance.")
-            for event in (update.message, update.edited_message):
-                if event is not None and (not isinstance(event.chat, Chat) or type(event.chat.id) is not int):
-                    raise ValueError("Cannot dispatch a message with an invalid chat identifier.")
-            callback = update.callback_query
+            for event in messages:
+                if event is not None:
+                    _require_message_shape(event, operation="dispatch")
             if callback is not None and not _valid_callback_fields(callback.id, callback.data):
                 raise ValueError("Cannot dispatch an invalid callback query.")
+            # Keep raw-only omitted optional edits a no-op, but reject malformed
+            # raw bodies when a concrete typed lane would reach a handler.
+            if any(event is not None for event in (*messages, callback)):
+                problem = _raw_event_problem(update.raw)
+                if problem:
+                    raise ValueError(f"Cannot dispatch {problem}.")
         if update.raw.get("pre_checkout_query") is not None:
             query = update.pre_checkout_query
             if query is None or not query.id.strip() or type(query.update_id) is not int or query.update_id < 0:
@@ -264,46 +646,22 @@ class Router:
             return
         message = update.message
         if message is not None:
-            handler = None
-            command_parts = message._command_parts()
-            if command_parts is not None:
-                command, mention, target = command_parts[0].partition("@")
-                if not mention or (target and username and target.casefold() == username.casefold()):
-                    registration = self._commands.get(command.casefold())
-                    if registration is not None:
-                        command_handler, condition = registration
-                        if condition is None or condition.matches(message):
-                            handler = command_handler
-            if handler is None:
-                handler = next(
-                    (handler for condition, handler in self._filtered_messages if condition.matches(message)),
-                    self._message,
-                )
+            handler, _ = self._select_message_handler(message, username=username)
             if handler is not None:
                 await handler(message)
         elif update.callback_query is not None:
             callback = update.callback_query
-            data = callback.data
-            if data is not None:
-                exact_handler = self._callbacks_by_data.get(data)
-                if exact_handler is not None:
-                    await exact_handler(callback)
-                    return
-                if self._callback_groups and isinstance(data, str):
-                    namespace, separator, value = str.partition(data, ":")
-                    if separator and value:
-                        group_handler = self._callback_groups.get(namespace)
-                        if group_handler is not None:
-                            await group_handler(callback, value)
-                            return
-            if self._callback is not None:
+            key, value = self._callback_key_and_value(callback.data)
+            if key is not None:
+                if value is None:
+                    await self._callbacks_by_data[key](callback)
+                else:
+                    await self._callback_groups[key](callback, value)
+            elif self._callback is not None:
                 await self._callback(callback)
         elif update.edited_message is not None:
             edited = update.edited_message
-            edited_handler = next(
-                (handler for condition, handler in self._filtered_edited_messages if condition.matches(edited)),
-                self._edited_message,
-            )
+            edited_handler, _ = self._select_message_handler(edited, edited=True)
             if edited_handler is not None:
                 await edited_handler(edited)
 
@@ -315,40 +673,71 @@ def _validate_polling_timeout(timeout: int) -> None:
         raise ValueError("Polling timeout must be positive.")
 
 
+class _RateLimitOptions(TypedDict, total=False):
+    max_rate_limit_wait: int
+
+
+def _rate_limit_options(value: int | None) -> _RateLimitOptions:
+    if value is None:
+        return {}
+    if type(value) is not int:
+        raise TypeError("max_rate_limit_wait must be an integer or None.")
+    if not 1 <= value <= _MAX_RATE_LIMIT_WAIT:
+        raise ValueError(f"max_rate_limit_wait must be between 1 and {_MAX_RATE_LIMIT_WAIT} seconds.")
+    return {"max_rate_limit_wait": value}
+
+
+def _polling_retry_delay(
+    error: NetworkError | APIError, failures: int, max_rate_limit_wait: int | None,
+) -> int | None:
+    if failures >= _MAX_POLL_RETRIES:
+        return None
+    if isinstance(error, NetworkError):
+        return 1 << failures
+    if error.status_code == 429 or (error.status_code == 200 and error.error_code == 429):
+        hint = error.retry_after
+        if max_rate_limit_wait is not None and type(hint) is int and 1 <= hint <= max_rate_limit_wait:
+            return hint
+        return None
+    return (1 << failures) if 500 <= error.status_code < 600 else None
+
+
 async def start_polling(
     bot: Bot, router: Router, *, offset_store: OffsetStore | None = None,
-    timeout: int = 20, on_error: PollingErrorHandler | None = None,
+    timeout: int = 20, on_error: PollingErrorHandler | None = None, max_rate_limit_wait: int | None = None,
 ) -> None:
     """Poll without managing the caller's HTTP client."""
     _validate_polling_timeout(timeout)
+    rate_limit = _rate_limit_options(max_rate_limit_wait)
     with bot._polling_lease():
-        await _poll_loop(bot, router, offset_store=offset_store, timeout=timeout, on_error=on_error)
+        await _poll_loop(bot, router, offset_store=offset_store, timeout=timeout, on_error=on_error, **rate_limit)
 
 
 async def _managed_polling(
     bot: Bot, router: Router, *, offset_store: OffsetStore | None = None,
-    timeout: int = 20, on_error: PollingErrorHandler | None = None,
+    timeout: int = 20, on_error: PollingErrorHandler | None = None, max_rate_limit_wait: int | None = None,
 ) -> None:
     # A rejected start must not enter/exit the active caller's bot context.
     _validate_polling_timeout(timeout)
+    rate_limit = _rate_limit_options(max_rate_limit_wait)
     with bot._polling_lease():
         async with bot:
-            await _poll_loop(bot, router, offset_store=offset_store, timeout=timeout, on_error=on_error)
+            await _poll_loop(bot, router, offset_store=offset_store, timeout=timeout, on_error=on_error, **rate_limit)
 
 
 async def _poll_loop(
     bot: Bot, router: Router, *, offset_store: OffsetStore | None = None,
-    timeout: int = 20, on_error: PollingErrorHandler | None = None,
+    timeout: int = 20, on_error: PollingErrorHandler | None = None, max_rate_limit_wait: int | None = None,
 ) -> None:
+    # A coincidentally named advance() in a legacy store is not an opt-in.
+    persist = _polling_writer(offset_store) if offset_store is not None else None
     if _webhook_info(await bot.call("getWebhookInfo")).is_active:
         raise RuntimeError("Disable the active webhook before starting polling.")
 
-    username = (await bot.get_me()).get("username")
+    username = _polling_username(await bot.get_me())
     offset = await offset_store.load() if offset_store is not None else None
     if offset is not None:
         offset = _check_next_offset(offset)
-    # A coincidentally named advance() in a legacy store is not an opt-in.
-    persist = _polling_writer(offset_store) if offset_store is not None else None
     failures = 0
 
     while True:
@@ -358,11 +747,10 @@ async def _poll_loop(
         try:
             updates = await bot.call("getUpdates", **params)
         except (NetworkError, APIError) as error:
-            if isinstance(error, APIError) and not 500 <= error.status_code < 600:
+            delay = _polling_retry_delay(error, failures, max_rate_limit_wait)
+            if delay is None:
                 raise
-            if failures >= 3:
-                raise
-            await asyncio.sleep(2**failures)
+            await asyncio.sleep(delay)
             failures += 1
             continue
 
@@ -378,7 +766,8 @@ async def _poll_loop(
                     try:
                         await on_error(update_id, error)
                     except Exception as report_error:
-                        raise error from report_error
+                        if report_error is not error:
+                            raise error from report_error
                 raise
             offset = update_id + 1
             if persist is not None:
@@ -395,7 +784,10 @@ def _require_no_running_loop(entrypoint: str, alternative: str) -> None:
 
 def run_polling(
     bot: Bot, router: Router, *, offset_store: OffsetStore | None = None,
-    timeout: int = 20, on_error: PollingErrorHandler | None = None,
+    timeout: int = 20, on_error: PollingErrorHandler | None = None, max_rate_limit_wait: int | None = None,
 ) -> None:
     _require_no_running_loop("run_polling()", "await start_polling(...) with a caller-managed Bot")
-    asyncio.run(_managed_polling(bot, router, offset_store=offset_store, timeout=timeout, on_error=on_error))
+    asyncio.run(_managed_polling(
+        bot, router, offset_store=offset_store, timeout=timeout, on_error=on_error,
+        max_rate_limit_wait=max_rate_limit_wait,
+    ))

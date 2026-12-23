@@ -1,20 +1,33 @@
 from collections.abc import Callable, Iterable
-from typing import Any, Self, overload
+from typing import Any, Literal, Self, overload
 
 import httpx
 
-from .client import Bot
+from .client import Bot, ResponseError
 from .filters import MessageFilter
-from .models import CallbackQuery, Chat, Message, Update, User
-from .route_manifest import RouteManifest
+from .models import (
+    BotCommand, CallbackQuery, Chat, Message, Update, User,
+    _raw_update_problem, _valid_callback_fields,
+)
+from .route_manifest import CommandRoute, RouteManifest, RouteSummary
 from .router import (
     CallbackGroupHandler as CallbackGroupHandler, CallbackHandler as CallbackHandler,
     PreCheckoutHandler as PreCheckoutHandler,
-    MessageHandler, OffsetStore, PollingErrorHandler, Router,
+    MessageHandler, MessageRoute, OffsetStore, PollingErrorHandler, Router, RouterIncludeConflict,
     _CallbackGroupHandlerT, _CallbackHandlerT, _MessageDecorator, _MessageHandlerT,
-    _PreCheckoutHandlerT, _managed_polling, _require_no_running_loop, run_polling,
+    _PreCheckoutHandlerT, _OmittedHandler, _CallbackDecorator, _PreCheckoutDecorator, _managed_polling, _rate_limit_options, _require_no_running_loop, run_polling,
 )
+from .sqlite_state import SQLiteStateStore
 from .state import BoundState, MemoryStateStore, StateStore
+
+
+def _validate_app_components(router: object, state_store: object) -> None:
+    # Reject common class/name mistakes before constructing a Bot, without
+    # excluding user implementations of the structural StateStore protocol.
+    if router is Router or type(router) in (str, bytes):
+        raise TypeError("App router must be a Router instance. Use Router(), not Router or its name.")
+    if state_store is SQLiteStateStore or state_store is MemoryStateStore or type(state_store) in (str, bytes):
+        raise TypeError("App state_store must be a store instance, not a class or name. Configure the store first.")
 
 
 class App:
@@ -23,6 +36,9 @@ class App:
     def __init__(
         self, bot: Bot, *, router: Router | None = None, state_store: StateStore | None = None,
     ) -> None:
+        if isinstance(bot, (str, bytes)) or bot is None or isinstance(bot, Router):
+            raise TypeError("App expects a Bot instance, not a token, variable name or Router. Use App.from_env() or App(bot).")
+        _validate_app_components(router, state_store)
         self.bot = bot
         self.router = router if router is not None else Router()
         self.state: StateStore = state_store if state_store is not None else MemoryStateStore()
@@ -33,16 +49,19 @@ class App:
         http_client: httpx.AsyncClient | None = None,
         router: Router | None = None, state_store: StateStore | None = None,
     ) -> Self:
+        _validate_app_components(router, state_store)
         bot = Bot.from_env(variable, http_client=http_client)
         if state_store is None:
             return cls(bot, router=router)
         return cls(bot, router=router, state_store=state_store)
 
     def state_for(self, message: Message | CallbackQuery) -> BoundState:
-        """Bind state to an owned message sender or callback clicker without store access."""
+        """Bind chat/user state (shared across topics) without accessing the store or checking permissions."""
         if isinstance(message, CallbackQuery):
             if message._bot is not self.bot:
                 raise ValueError("This CallbackQuery belongs to a different Bot instance.")
+            if not isinstance(message.raw, dict) or not _valid_callback_fields(message.id, message.data):
+                raise ValueError("Callback state requires valid CallbackQuery data.")
             attached = message.message
             if not isinstance(attached, Message):
                 raise ValueError("Callback state requires a valid attached Message.")
@@ -60,53 +79,114 @@ class App:
             raise TypeError("state_for expects a Message or CallbackQuery.")
         if message._bot is not self.bot:
             raise ValueError("This Message belongs to a different Bot instance.")
+        if not isinstance(message.raw, dict):
+            raise ValueError("Conversation state requires valid Message data.")
         if message.raw.get("sender_chat") is not None:
             raise ValueError("Conversation state requires a user sender, not sender_chat.")
-        sender = message.sender
-        if sender is None or type(message.chat.id) is not int or type(sender.id) is not int:
+        chat = message.chat
+        if not isinstance(chat, Chat) or type(chat.id) is not int:
             raise ValueError("Conversation state requires integer chat and user sender IDs.")
-        return BoundState(self.state, (message.chat.id, sender.id))
+        if type(message.message_id) is not int:
+            raise ValueError("Conversation state requires a valid Message ID.")
+        sender = message.sender
+        if not isinstance(sender, User) or type(sender.id) is not int:
+            raise ValueError("Conversation state requires integer chat and user sender IDs.")
+        return BoundState(self.state, (chat.id, sender.id))
 
     def include_router(self, router: Router) -> None:
         """Copy a configured section into this App's Router."""
         self.router.include_router(router)
 
+    def include_conflicts(
+        self, router: Router, *, include_command_names: bool = False,
+    ) -> tuple[RouterIncludeConflict, ...]:
+        """Preview conflicts with this App's Router, without including the section."""
+        return self.router.include_conflicts(router, include_command_names=include_command_names)
+
     def describe_routes(self, *, include_callback_data: bool = False) -> RouteManifest:
         """Return a read-only snapshot of this App's configured routes."""
         return self.router.describe_routes(include_callback_data=include_callback_data)
 
+    def route_summary(self) -> RouteSummary:
+        """Return counts only, without invoking or exposing registered handlers."""
+        return self.router.route_summary()
+
     def command(
         self, name: str, *, aliases: str | Iterable[str] = (), filter: MessageFilter | None = None,
+        description: str | None = None,
     ) -> Callable[[_MessageHandlerT], _MessageHandlerT]:
-        return self.router.command(name, aliases=aliases, filter=filter)
+        if description is None:
+            return self.router.command(name, aliases=aliases, filter=filter)
+        return self.router.command(name, aliases=aliases, filter=filter, description=description)
+
+    def command_menu(self) -> list[BotCommand]:
+        """Return the Router's local preview; the caller decides whether to publish it."""
+        return self.router.command_menu()
+
+    async def publish_command_menu(self, *, clear_if_empty: bool = False) -> bool:
+        """Replace the bot's menu explicitly; an empty preview normally sends nothing."""
+        if type(clear_if_empty) is not bool:
+            raise TypeError("clear_if_empty must be a boolean.")
+        commands = self.command_menu()
+        if commands:
+            result = await self.bot.set_my_commands(commands)
+        elif clear_if_empty:
+            result = await self.bot.delete_my_commands()
+        else:
+            return False
+        if type(result) is not bool:
+            raise ResponseError("Command menu publication did not return a boolean result.")
+        return result
+
+    def command_route_for(self, message: Message, *, username: str | None = None) -> CommandRoute | None:
+        """Inspect the Router's candidate command without checking its filter or calling the bot."""
+        return self.router.command_route_for(message, username=username)
+
+    def message_route_for(
+        self, message: Message, *, username: str | None = None, edited: bool = False,
+    ) -> MessageRoute | None:
+        """Preview this App's message routing with predicates, without invoking a handler."""
+        if isinstance(message, Message) and message._bot is not self.bot:
+            raise ValueError("This Message belongs to a different Bot instance.")
+        return self.router.message_route_for(message, username=username, edited=edited)
 
     @overload
-    def on_message(self, handler: _MessageHandlerT) -> _MessageHandlerT: ...
+    def on_message(self) -> _MessageDecorator: ...
 
     @overload
     def on_message(
         self, handler: MessageFilter,
     ) -> _MessageDecorator: ...
 
+    @overload
+    def on_message(self, handler: _MessageHandlerT) -> _MessageHandlerT: ...
+
     def on_message(
-        self, handler: MessageHandler | MessageFilter,
+        self, handler: MessageHandler | MessageFilter | Literal[_OmittedHandler.VALUE] = _OmittedHandler.VALUE,
     ) -> MessageHandler | _MessageDecorator:
+        if handler is _OmittedHandler.VALUE:
+            return self.router.on_message()
         if isinstance(handler, MessageFilter):
             return self.router.on_message(handler)
         return self.router.on_message(handler)
 
     @overload
-    def on_edited_message(self, handler: _MessageHandlerT) -> _MessageHandlerT: ...
+    def on_edited_message(self) -> _MessageDecorator: ...
 
     @overload
     def on_edited_message(
         self, handler: MessageFilter,
     ) -> _MessageDecorator: ...
 
+    @overload
+    def on_edited_message(self, handler: _MessageHandlerT) -> _MessageHandlerT: ...
+
     def on_edited_message(
-        self, handler: MessageHandler | MessageFilter,
+        self, handler: MessageHandler | MessageFilter | Literal[_OmittedHandler.VALUE] = _OmittedHandler.VALUE,
     ) -> MessageHandler | _MessageDecorator:
         """Register a handler for edited messages only."""
+        if handler is _OmittedHandler.VALUE:
+            return self.router.on_edited_message()
         if isinstance(handler, MessageFilter):
             return self.router.on_edited_message(handler)
         return self.router.on_edited_message(handler)
@@ -114,38 +194,73 @@ class App:
     def callback(self, data: str) -> Callable[[_CallbackHandlerT], _CallbackHandlerT]:
         return self.router.callback(data)
 
+    def callback_route_for(self, data: str | None) -> Literal["exact", "group", "fallback"] | None:
+        """Inspect the matching callback route kind without executing it or making requests."""
+        return self.router.callback_route_for(data)
+
     def callback_group(
         self, namespace: str,
     ) -> Callable[[_CallbackGroupHandlerT], _CallbackGroupHandlerT]:
         """Register a handler for literal namespace:value data, after exact routes."""
         return self.router.callback_group(namespace)
 
-    def on_pre_checkout_query(self, handler: _PreCheckoutHandlerT) -> _PreCheckoutHandlerT:
+    @overload
+    def on_pre_checkout_query(self) -> _PreCheckoutDecorator: ...
+
+    @overload
+    def on_pre_checkout_query(self, handler: _PreCheckoutHandlerT) -> _PreCheckoutHandlerT: ...
+
+    def on_pre_checkout_query(
+        self, handler: PreCheckoutHandler | Literal[_OmittedHandler.VALUE] = _OmittedHandler.VALUE,
+    ) -> PreCheckoutHandler | _PreCheckoutDecorator:
         """Register a pre-checkout handler, without implicitly making a financial decision."""
+        if handler is _OmittedHandler.VALUE:
+            return self.router.on_pre_checkout_query()
         return self.router.on_pre_checkout_query(handler)
 
-    def on_callback(self, handler: _CallbackHandlerT) -> _CallbackHandlerT:
+    @overload
+    def on_callback(self) -> _CallbackDecorator: ...
+
+    @overload
+    def on_callback(self, handler: _CallbackHandlerT) -> _CallbackHandlerT: ...
+
+    def on_callback(
+        self, handler: CallbackHandler | Literal[_OmittedHandler.VALUE] = _OmittedHandler.VALUE,
+    ) -> CallbackHandler | _CallbackDecorator:
+        if handler is _OmittedHandler.VALUE:
+            return self.router.on_callback()
         return self.router.on_callback(handler)
 
+    def parse_update(self, payload: dict[str, Any]) -> Update:
+        """Validate and bind one decoded webhook payload without dispatch or authentication."""
+        problem = _raw_update_problem(payload)
+        if problem is not None:
+            raise ValueError(f"Cannot parse {problem}.")
+        return Update.from_dict(self.bot, payload)
+
     async def dispatch(self, update: Update | dict[str, Any], *, username: str | None = None) -> None:
-        """Route one update; the caller manages the bot lifecycle."""
+        """Route one update without fetching identity; pass a bare username to match mentions."""
         await self.router.dispatch(self.bot, update, username=username)
 
     def run(
         self, *, offset_store: OffsetStore | None = None, timeout: int = 20,
-        on_error: PollingErrorHandler | None = None,
+        on_error: PollingErrorHandler | None = None, max_rate_limit_wait: int | None = None,
     ) -> None:
         """Run standalone polling and close any HTTP client owned by the bot."""
         _require_no_running_loop("App.run()", "await app.start()")
-        run_polling(self.bot, self.router, offset_store=offset_store, timeout=timeout, on_error=on_error)
+        run_polling(
+            self.bot, self.router, offset_store=offset_store, timeout=timeout, on_error=on_error,
+            **_rate_limit_options(max_rate_limit_wait),
+        )
 
     async def start(
         self, *, offset_store: OffsetStore | None = None, timeout: int = 20,
-        on_error: PollingErrorHandler | None = None,
+        on_error: PollingErrorHandler | None = None, max_rate_limit_wait: int | None = None,
     ) -> None:
         """Run polling in an existing event loop, with the same lifecycle as run()."""
         await _managed_polling(
             self.bot, self.router, offset_store=offset_store, timeout=timeout, on_error=on_error,
+            max_rate_limit_wait=max_rate_limit_wait,
         )
 
     async def aclose(self) -> None:

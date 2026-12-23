@@ -1,16 +1,21 @@
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Awaitable, Callable, Iterator, Sequence
 from dataclasses import dataclass, field
 from enum import Enum
 import json
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Self
+from typing import TYPE_CHECKING, Any, Literal, Self, get_args
 
-from .keyboard import InlineKeyboard
+from .album import AlbumPhoto, AlbumVideo
+from .keyboard import InlineKeyboard, ReplyKeyboardMarkup, ReplyKeyboardRemove
 
 if TYPE_CHECKING:
-    from .client import Bot
+    from .client import Bot, ChatAction
+
+
+_SendMarkup = InlineKeyboard | ReplyKeyboardMarkup | ReplyKeyboardRemove | dict[str, Any]
+_MediaKind = Literal["photo", "video", "document", "audio", "voice", "animation", "sticker"]
 
 
 class _MarkupDefault(Enum):
@@ -66,14 +71,39 @@ class BotCommand:
     description: str
 
 
+def _wire_string(value: object) -> str | None:
+    return value if isinstance(value, str) else None
+
+
+def _wire_bool(value: object) -> bool | None:
+    return value if type(value) is bool else None
+
+
+def _wire_int(value: object) -> int | None:
+    return value if type(value) is int else None
+
+
+def _validate_wire_text(value: object, name: str) -> None:
+    if not isinstance(value, str):
+        raise TypeError(f"{name} must be a string.")
+    try:
+        str.encode(value, "utf-8")
+    except UnicodeError:
+        pass
+    else:
+        return
+    # Do not keep an encoding exception containing the original private value.
+    raise ValueError(f"{name} must be valid UTF-8 text.")
+
+
 @dataclass(frozen=True, slots=True)
 class User:
-    id: int
-    first_name: str | None = None
+    id: int = field(repr=False)
+    first_name: str | None = field(default=None, repr=False)
     is_bot: bool | None = None
-    last_name: str | None = None
-    username: str | None = None
-    language_code: str | None = None
+    last_name: str | None = field(default=None, repr=False)
+    username: str | None = field(default=None, repr=False)
+    language_code: str | None = field(default=None, repr=False)
     has_main_web_app: bool | None = None
     has_topics_enabled: bool | None = None
     allows_users_to_create_topics: bool | None = None
@@ -82,17 +112,20 @@ class User:
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> Self:
+        user_id = _wire_int(data["id"])
+        if user_id is None:
+            raise TypeError("User ID must be an integer.")
         return cls(
-            id=data["id"],
-            first_name=data.get("first_name"),
-            is_bot=data.get("is_bot"),
-            last_name=data.get("last_name"),
-            username=data.get("username"),
-            language_code=data.get("language_code"),
-            has_main_web_app=data.get("has_main_web_app"),
-            has_topics_enabled=data.get("has_topics_enabled"),
-            allows_users_to_create_topics=data.get("allows_users_to_create_topics"),
-            can_join_groups=data.get("can_join_groups"),
+            id=user_id,
+            first_name=_wire_string(data.get("first_name")),
+            is_bot=_wire_bool(data.get("is_bot")),
+            last_name=_wire_string(data.get("last_name")),
+            username=_wire_string(data.get("username")),
+            language_code=_wire_string(data.get("language_code")),
+            has_main_web_app=_wire_bool(data.get("has_main_web_app")),
+            has_topics_enabled=_wire_bool(data.get("has_topics_enabled")),
+            allows_users_to_create_topics=_wire_bool(data.get("allows_users_to_create_topics")),
+            can_join_groups=_wire_bool(data.get("can_join_groups")),
             raw=data,
         )
 
@@ -150,64 +183,72 @@ class ChatMember:
 
 @dataclass(frozen=True, slots=True)
 class Chat:
-    id: int
+    id: int = field(repr=False)
     type: str | None = None
-    title: str | None = None
-    username: str | None = None
-    first_name: str | None = None
-    last_name: str | None = None
+    title: str | None = field(default=None, repr=False)
+    username: str | None = field(default=None, repr=False)
+    first_name: str | None = field(default=None, repr=False)
+    last_name: str | None = field(default=None, repr=False)
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> Self:
         return cls(
             id=data["id"],
-            type=data.get("type"),
-            title=data.get("title"),
-            username=data.get("username"),
-            first_name=data.get("first_name"),
-            last_name=data.get("last_name"),
+            type=_wire_string(data.get("type")),
+            title=_wire_string(data.get("title")),
+            username=_wire_string(data.get("username")),
+            first_name=_wire_string(data.get("first_name")),
+            last_name=_wire_string(data.get("last_name")),
         )
 
 
 @dataclass(frozen=True, slots=True)
+class ForwardOrigin:
+    """Original-message details reported by Bale, not proof of sender identity."""
+
+    user: User | None = field(default=None, repr=False)
+    chat: Chat | None = field(default=None, repr=False)
+    message_id: int | None = field(default=None, repr=False)
+    date: int | None = field(default=None, repr=False)
+
+
+@dataclass(frozen=True, slots=True)
 class ChatPhoto:
-    small_file_id: str
-    small_file_unique_id: str
-    big_file_id: str
-    big_file_unique_id: str
+    small_file_id: str = field(repr=False)
+    small_file_unique_id: str = field(repr=False)
+    big_file_id: str = field(repr=False)
+    big_file_unique_id: str = field(repr=False)
 
 
 @dataclass(frozen=True, slots=True)
 class ChatFullInfo(Chat):
     photo: ChatPhoto | None = None
-    bio: str | None = None
-    description: str | None = None
+    bio: str | None = field(default=None, repr=False)
+    description: str | None = field(default=None, repr=False)
     invite_link: str | None = field(default=None, repr=False)
-    linked_chat_id: str | None = None
+    linked_chat_id: str | None = field(default=None, repr=False)
     raw: dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> Self:
         photo = data.get("photo")
-        invite_link = data.get("invite_link")
-        linked_chat_id = data.get("linked_chat_id")
         return cls(
             id=data["id"],
-            type=data.get("type"),
-            title=data.get("title"),
-            username=data.get("username"),
-            first_name=data.get("first_name"),
-            last_name=data.get("last_name"),
+            type=_wire_string(data.get("type")),
+            title=_wire_string(data.get("title")),
+            username=_wire_string(data.get("username")),
+            first_name=_wire_string(data.get("first_name")),
+            last_name=_wire_string(data.get("last_name")),
             photo=ChatPhoto(
                 small_file_id=photo["small_file_id"],
                 small_file_unique_id=photo["small_file_unique_id"],
                 big_file_id=photo["big_file_id"],
                 big_file_unique_id=photo["big_file_unique_id"],
             ) if isinstance(photo, dict) else None,
-            bio=data.get("bio"),
-            description=data.get("description"),
-            invite_link=invite_link if isinstance(invite_link, str) else None,
-            linked_chat_id=linked_chat_id if isinstance(linked_chat_id, str) else None,
+            bio=_wire_string(data.get("bio")),
+            description=_wire_string(data.get("description")),
+            invite_link=_wire_string(data.get("invite_link")),
+            linked_chat_id=_wire_string(data.get("linked_chat_id")),
             raw=data,
         )
 
@@ -316,8 +357,8 @@ def _service_member(value: object) -> User | None:
 
 @dataclass(frozen=True, slots=True)
 class PhotoSize:
-    file_id: str
-    file_unique_id: str
+    file_id: str = field(repr=False)
+    file_unique_id: str = field(repr=False)
     width: int
     height: int
     file_size: int | None = None
@@ -332,18 +373,18 @@ class PhotoSize:
 
 @dataclass(frozen=True, slots=True)
 class File:
-    file_id: str
-    file_unique_id: str
+    file_id: str = field(repr=False)
+    file_unique_id: str = field(repr=False)
     file_size: int | None = None
-    file_path: str | None = None
+    file_path: str | None = field(default=None, repr=False)
     raw: dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
 
 
 @dataclass(frozen=True, slots=True)
 class Document:
-    file_id: str
-    file_unique_id: str
-    file_name: str | None = None
+    file_id: str = field(repr=False)
+    file_unique_id: str = field(repr=False)
+    file_name: str | None = field(default=None, repr=False)
     mime_type: str | None = None
     file_size: int | None = None
 
@@ -351,19 +392,19 @@ class Document:
     def from_dict(cls, data: dict[str, Any]) -> Self:
         return cls(
             file_id=data["file_id"], file_unique_id=data["file_unique_id"],
-            file_name=data.get("file_name"), mime_type=data.get("mime_type"),
-            file_size=data.get("file_size"),
+            file_name=_media_text(data, "file_name"), mime_type=_media_text(data, "mime_type"),
+            file_size=_media_size(data),
         )
 
 
 @dataclass(frozen=True, slots=True)
 class Video:
-    file_id: str
-    file_unique_id: str
+    file_id: str = field(repr=False)
+    file_unique_id: str = field(repr=False)
     width: int
     height: int
     duration: int
-    file_name: str | None = None
+    file_name: str | None = field(default=None, repr=False)
     mime_type: str | None = None
     file_size: int | None = None
 
@@ -372,15 +413,31 @@ class Video:
         return cls(
             file_id=data["file_id"], file_unique_id=data["file_unique_id"],
             width=data["width"], height=data["height"], duration=data["duration"],
-            file_name=data.get("file_name"), mime_type=data.get("mime_type"),
-            file_size=data.get("file_size"),
+            file_name=_media_text(data, "file_name"), mime_type=_media_text(data, "mime_type"),
+            file_size=_media_size(data),
         )
+
+
+def _is_http_file_url(value: str) -> bool:
+    return str.lstrip(value).casefold().startswith(("http://", "https://"))
 
 
 def _media_item(raw: object, *, ints: tuple[str, ...] = (), strings: tuple[str, ...] = ()) -> dict[str, Any] | None:
     if not isinstance(raw, dict):
         return None
-    if any(not isinstance(raw.get(key), str) for key in ("file_id", "file_unique_id", *strings)):
+    for key in ("file_id", "file_unique_id"):
+        value = raw.get(key)
+        if not isinstance(value, str) or not str.strip(value):
+            return None
+        try:
+            str.encode(value, "utf-8")
+        except UnicodeError:
+            return None
+        if key == "file_id" and (
+            str.lstrip(value).casefold().startswith("attach://") or _is_http_file_url(value)
+        ):
+            return None
+    if any(not isinstance(raw.get(key), str) for key in strings):
         return None
     if any(type(raw.get(key)) is not int or raw[key] < 0 for key in ints):
         return None
@@ -469,21 +526,33 @@ class MessageEntity:
 
     def extract(self, text: str | None) -> str | None:
         """Read the span from its original, unmodified text; invalid boundaries return None."""
-        if not isinstance(text, str) or type(self.offset) is not int or type(self.length) is not int:
+        encoded = _entity_source(text)
+        return self._extract_utf16(encoded) if encoded is not None else None
+
+    def _extract_utf16(self, encoded: bytes) -> str | None:
+        if type(self.offset) is not int or type(self.length) is not int:
             return None
         if self.offset < 0 or self.length < 0:
             return None
+        start, end = self.offset * 2, (self.offset + self.length) * 2
+        if end > len(encoded):
+            return None
+        # A low surrogate at the start means the offset splits a pair, even for an empty span.
+        if start < len(encoded) and 0xDC <= encoded[start + 1] <= 0xDF:
+            return None
         try:
-            encoded = text.encode("utf-16-le")  # No BOM: offset zero starts at the first character.
-            start, end = self.offset * 2, (self.offset + self.length) * 2
-            if end > len(encoded):
-                return None
-            # A low surrogate at the start means the offset splits a pair, even for an empty span.
-            if start < len(encoded) and 0xDC <= encoded[start + 1] <= 0xDF:
-                return None
             return encoded[start:end].decode("utf-16-le")
         except UnicodeError:
             return None
+
+
+def _entity_source(text: str | None) -> bytes | None:
+    if not isinstance(text, str):
+        return None
+    try:
+        return text.encode("utf-16-le")  # No BOM: offset zero is the first character.
+    except UnicodeError:
+        return None
 
 
 def _message_entities(value: object) -> tuple[MessageEntity, ...]:
@@ -504,7 +573,7 @@ def _message_entities(value: object) -> tuple[MessageEntity, ...]:
 class Message:
     message_id: int
     chat: Chat
-    text: str | None
+    text: str | None = field(repr=False)
     raw: dict[str, Any] = field(repr=False)
     _bot: Bot = field(repr=False, compare=False)
     update_id: int | None = field(default=None, kw_only=True, compare=False, repr=False)
@@ -568,11 +637,22 @@ class Message:
 
     @property
     def forward_from_message_id(self) -> int | None:
-        return self.raw.get("forward_from_message_id")
+        return _wire_int(self.raw.get("forward_from_message_id"))
 
     @property
     def forward_date(self) -> int | None:
-        return self.raw.get("forward_date")
+        return _wire_int(self.raw.get("forward_date"))
+
+    @property
+    def forward_origin(self) -> ForwardOrigin | None:
+        """Read available legacy origin fields without filling gaps from the current sender."""
+        user = self.forward_from
+        chat = self.forward_from_chat
+        message_id = self.forward_from_message_id
+        date = self.forward_date
+        if user is None and chat is None and message_id is None and date is None:
+            return None
+        return ForwardOrigin(user=user, chat=chat, message_id=message_id, date=date)
 
     def _photo_items(self) -> Iterator[dict[str, Any]]:
         photos = self.raw.get("photo")
@@ -589,17 +669,38 @@ class Message:
 
     @property
     def best_photo(self) -> PhotoSize | None:
-        return max(self.photo, key=lambda size: size.width * size.height, default=None)
+        return self.choose_photo()
+
+    def choose_photo(
+        self, *, max_width: int | None = None, max_height: int | None = None,
+    ) -> PhotoSize | None:
+        """Choose a supplied photo variant by pixel dimensions, without I/O.
+
+        Prefer the largest pixel area, preserving message order on ties.
+        """
+        for name, limit in (("max_width", max_width), ("max_height", max_height)):
+            if limit is not None:
+                if type(limit) is not int:
+                    raise TypeError(f"{name} must be an integer or None.")
+                if limit <= 0:
+                    raise ValueError(f"{name} must be positive.")
+        return max(
+            (size for size in self.photo
+             if (max_width is None or size.width <= max_width)
+             and (max_height is None or size.height <= max_height)),
+            key=lambda size: size.width * size.height,
+            default=None,
+        )
 
     @property
     def video(self) -> Video | None:
-        data = self.raw.get("video")
-        return Video.from_dict(data) if isinstance(data, dict) else None
+        data = _media_item(self.raw.get("video"), ints=("width", "height", "duration"))
+        return Video.from_dict(data) if data is not None else None
 
     @property
     def document(self) -> Document | None:
-        data = self.raw.get("document")
-        return Document.from_dict(data) if isinstance(data, dict) else None
+        data = _media_item(self.raw.get("document"))
+        return Document.from_dict(data) if data is not None else None
 
     @property
     def audio(self) -> Audio | None:
@@ -637,9 +738,7 @@ class Message:
         phone, first = item.get("phone_number"), item.get("first_name")
         if not isinstance(phone, str) or not isinstance(first, str):
             return None
-        last, user_id = item.get("last_name"), item.get("user_id")
-        return Contact(phone, first, last if isinstance(last, str) else None,
-                       user_id if type(user_id) is int else None)
+        return Contact(phone, first, _wire_string(item.get("last_name")), _wire_int(item.get("user_id")))
 
     @property
     def location(self) -> Location | None:
@@ -662,7 +761,8 @@ class Message:
 
     @property
     def caption(self) -> str | None:
-        return self.raw.get("caption")
+        """Read a text caption; missing or non-text wire values return None."""
+        return _wire_string(self.raw.get("caption"))
 
     @property
     def entities(self) -> tuple[MessageEntity, ...]:
@@ -676,37 +776,153 @@ class Message:
 
     @property
     def caption_entities(self) -> tuple[dict[str, Any], ...]:
-        return tuple(self.raw.get("caption_entities", ()))
+        """Raw caption entity objects in wire order, ignoring malformed containers/items."""
+        items = self.raw.get("caption_entities")
+        if not isinstance(items, (list, tuple)):
+            return ()
+        return tuple(item for item in items if isinstance(item, dict))
+
+    def entity_texts(self, kind: str | None = None, *, caption: bool = False) -> tuple[str, ...]:
+        """Extract valid spans in wire order, optionally matching one exact entity type."""
+        if kind is not None and not isinstance(kind, str):
+            raise TypeError("kind must be a string or None.")
+        return tuple(text for _, text in self._entity_spans(caption=caption, kind=kind))
+
+    def entity_types(self, *, caption: bool = False) -> tuple[str, ...]:
+        """List distinct entity types with valid spans, in first-appearance order."""
+        return tuple(dict.fromkeys(kind for kind, _ in self._entity_spans(caption=caption)))
+
+    def _entity_spans(self, *, caption: bool, kind: str | None = None) -> Iterator[tuple[str, str]]:
+        if type(caption) is not bool:
+            raise TypeError("caption must be a boolean.")
+        entities = self.typed_caption_entities if caption else self.entities
+        if not entities:
+            return
+        encoded = _entity_source(self.caption if caption else self.text)
+        if encoded is None:
+            return
+        for entity in entities:
+            if kind is not None and entity.type != kind:
+                continue
+            value = entity._extract_utf16(encoded)
+            if value is not None:
+                yield entity.type, value
 
     async def download_photo(
         self, destination: Path | str, *, max_size: int | None = None,
+        max_width: int | None = None, max_height: int | None = None,
     ) -> Path:
-        photo = self.best_photo
-        if photo is None:
-            raise ValueError("This message has no photo.")
-        return await self._bot.download_file(photo.file_id, destination, max_size=max_size)
+        """Download the largest supplied photo variant within optional pixel bounds."""
+        if max_width is None and max_height is None:
+            photo = self.best_photo
+        else:
+            photo = self.choose_photo(max_width=max_width, max_height=max_height)
+            if photo is None:
+                raise ValueError("This message has no photo within the requested dimensions.")
+        return await self._download_attachment(
+            photo.file_id if photo else None, "photo", destination, max_size,
+        )
 
     async def download_video(
         self, destination: Path | str, *, max_size: int | None = None,
     ) -> Path:
         video = self.video
-        if video is None:
-            raise ValueError("This message has no video.")
-        return await self._bot.download_file(video.file_id, destination, max_size=max_size)
+        return await self._download_attachment(
+            video.file_id if video else None, "video", destination, max_size,
+        )
 
     async def download_document(
         self, destination: Path | str, *, max_size: int | None = None,
     ) -> Path:
         document = self.document
-        if document is None:
-            raise ValueError("This message has no document.")
-        return await self._bot.download_file(document.file_id, destination, max_size=max_size)
+        return await self._download_attachment(
+            document.file_id if document else None, "document", destination, max_size,
+        )
+
+    async def download_audio(
+        self, destination: Path | str, *, max_size: int | None = None,
+    ) -> Path:
+        audio = self.audio
+        return await self._download_attachment(
+            audio.file_id if audio else None, "audio", destination, max_size,
+        )
+
+    async def download_voice(
+        self, destination: Path | str, *, max_size: int | None = None,
+    ) -> Path:
+        voice = self.voice
+        return await self._download_attachment(
+            voice.file_id if voice else None, "voice", destination, max_size,
+        )
+
+    async def download_animation(
+        self, destination: Path | str, *, max_size: int | None = None,
+    ) -> Path:
+        animation = self.animation
+        return await self._download_attachment(
+            animation.file_id if animation else None, "animation", destination, max_size,
+        )
+
+    async def download_sticker(
+        self, destination: Path | str, *, max_size: int | None = None,
+    ) -> Path:
+        sticker = self.sticker
+        return await self._download_attachment(
+            sticker.file_id if sticker else None, "sticker", destination, max_size,
+        )
+
+    def _media_candidates(self) -> Iterator[tuple[_MediaKind, str]]:
+        attachments: tuple[
+            tuple[_MediaKind, PhotoSize | Video | Document | Audio | Voice | Animation | Sticker | None], ...
+        ] = (
+            ("photo", self.best_photo),
+            ("video", self.video),
+            ("document", self.document),
+            ("audio", self.audio),
+            ("voice", self.voice),
+            ("animation", self.animation),
+            ("sticker", self.sticker),
+        )
+        for kind, item in attachments:
+            if item is not None and item.file_id.strip():
+                yield kind, item.file_id
+
+    @property
+    def media_types(self) -> tuple[_MediaKind, ...]:
+        """List locally recognized downloadable attachment types, without I/O.
+
+        Multiple photo sizes count as one type. Presence is based on the
+        message metadata and does not guarantee availability for download.
+        """
+        return tuple(kind for kind, _ in self._media_candidates())
+
+    async def download_media(
+        self, destination: Path | str, *, max_size: int | None = None,
+    ) -> Path:
+        """Download the message's sole usable attachment; never guess across types."""
+        candidates = tuple(self._media_candidates())
+        if not candidates:
+            raise ValueError("This message has no downloadable media.")
+        if len(candidates) != 1:
+            raise ValueError("This message has multiple media types. Choose a specific download method.")
+        _, file_id = candidates[0]
+        return await self._bot.download_file(file_id, destination, max_size=max_size)
+
+    async def _download_attachment(
+        self, file_id: str | None, kind: str, destination: Path | str, max_size: int | None,
+    ) -> Path:
+        if file_id is None or not file_id.strip():
+            raise ValueError(f"This message has no {kind}.")
+        return await self._bot.download_file(file_id, destination, max_size=max_size)
 
     @classmethod
     def from_dict(
         cls, bot: Bot, data: dict[str, Any], *, update_id: int | None = None,
     ) -> Self:
-        return cls(data["message_id"], Chat.from_dict(data["chat"]), data.get("text"), data, bot, update_id=update_id)
+        return cls(
+            data["message_id"], Chat.from_dict(data["chat"]), _wire_string(data.get("text")),
+            data, bot, update_id=update_id,
+        )
 
     @classmethod
     def _from_optional_dict(
@@ -722,54 +938,375 @@ class Message:
     def reply_to_message(self) -> Message | None:
         return Message._from_optional_dict(self._bot, self.raw.get("reply_to_message"))
 
-    def _set_reply_defaults(self, params: dict[str, Any]) -> None:
-        params.setdefault("reply_to_message_id", self.message_id)
-        thread_id = self.message_thread_id
+    @property
+    def reply_id(self) -> int | None:
+        """ID of the attached replied-to message in this chat, if available."""
+        original = self.reply_to_message
+        if original is None or type(self.chat.id) is not int or original.chat.id != self.chat.id:
+            return None
+        return original.message_id
+
+    def _set_bound_topic_default(self, params: dict[str, Any]) -> None:
+        # The public accessor maps malformed data to None for inspection. Outbound
+        # sends must distinguish that from an update that did not have a topic.
+        thread_id = self.raw.get("message_thread_id")
         if thread_id is not None:
-            params.setdefault("message_thread_id", thread_id)
+            if type(thread_id) is not int:
+                raise TypeError("This message requires an integer topic ID.")
+            if params.setdefault("message_thread_id", thread_id) is None:
+                raise ValueError("An inherited topic cannot be omitted from a bound send.")
+
+    def _set_reply_defaults(self, params: dict[str, Any]) -> None:
+        self._set_bound_topic_default(params)
+        if "reply_to_message_id" not in params:
+            params["reply_to_message_id"] = self._numeric_message_id()
+
+    def _numeric_chat_id(self) -> int:
+        if type(self.chat.id) is not int:
+            raise TypeError("This message requires an integer chat ID.")
+        return self.chat.id
+
+    async def get_chat_info(self) -> ChatFullInfo:
+        """Read current chat information from Bale without changing anything."""
+        return await self._bot.get_chat(self._numeric_chat_id())
+
+    async def get_chat_members_count(self) -> int:
+        """Read the count for the whole chat, not just this message's topic."""
+        return await self._bot.get_chat_members_count(self._numeric_chat_id())
+
+    async def get_sender_member(self) -> ChatMember | None:
+        """Look up only an explicitly non-bot sender; other sender forms yield None."""
+        sender = self.sender
+        if sender is None or sender.is_bot is not False or type(sender.id) is not int:
+            return None
+        return await self._bot.get_chat_member(self._numeric_chat_id(), sender.id)
+
+    async def send_chat_action(self, action: ChatAction) -> bool:
+        """Send one explicit status indicator to this chat; topics are not supported."""
+        from .client import ChatAction
+
+        if not isinstance(action, str):
+            raise TypeError("action must be a string.")
+        if action not in get_args(ChatAction):
+            raise ValueError("Unsupported chat action.")
+        return await self._bot.send_chat_action(self._chat_id_without_topic(), action)
+
+    async def typing(self) -> bool:
+        """Show a one-shot typing indicator without scheduling any repeated sends."""
+        return await self.send_chat_action("typing")
 
     async def delete(self) -> bool:
-        return await self._bot.delete_message(self.chat.id, self.message_id)
+        return await self._bot.delete_message(self._numeric_chat_id(), self._numeric_message_id())
 
     async def pin(self) -> bool:
-        return await self._bot.pin_chat_message(self.chat.id, self.message_id)
+        return await self._bot.pin_chat_message(self._numeric_chat_id(), self._numeric_message_id())
 
     async def unpin(self) -> bool:
-        return await self._bot.unpin_chat_message(self.chat.id, self.message_id)
+        return await self._bot.unpin_chat_message(self._numeric_chat_id(), self._numeric_message_id())
 
     async def forward_to(self, chat_id: int | str) -> Message:
-        return await self._bot.forward_message(chat_id, self.chat.id, self.message_id)
+        return await self._bot.forward_message(chat_id, self._numeric_chat_id(), self._numeric_message_id())
 
     async def copy_to(self, chat_id: int | str) -> int:
-        return await self._bot.copy_message(chat_id, self.chat.id, self.message_id)
+        return await self._bot.copy_message(chat_id, self._numeric_chat_id(), self._numeric_message_id())
+
+    async def answer(self, text: str, **params: Any) -> Self:
+        """Send text to this chat/topic without quoting the incoming message by default."""
+        self._set_bound_topic_default(params)
+        return await self._send_text(text, params)
 
     async def reply(self, text: str, **params: Any) -> Self:
+        """Send text to this chat/topic, quoting the incoming message by default."""
         self._set_reply_defaults(params)
-        result = await self._bot.send_message(self.chat.id, text, **params)
-        sent = type(self)._from_optional_dict(self._bot, result)
-        if sent is None:
-            from .client import ResponseError
+        return await self._send_text(text, params)
 
+    async def _send_text(self, text: str, params: dict[str, Any]) -> Self:
+        from .client import ResponseError, _check_sent_topic
+
+        chat_id = self._numeric_chat_id()
+        _validate_wire_text(text, "text")
+        if not str.strip(text):
+            raise ValueError("text must not be empty or whitespace only.")
+        self._validate_bound_destination_params(params)
+        sent = await self._bot.send_text(chat_id, text, **params)
+        # Custom send_text implementations must return a usable typed receipt.
+        sent_message_id = getattr(sent, "message_id", None)
+        if type(sent_message_id) is not int:
+            raise ResponseError("sendMessage did not return a valid message ID.")
+        sent_chat_id = getattr(getattr(sent, "chat", None), "id", None)
+        if type(sent_chat_id) is not int or sent_chat_id != chat_id:
+            raise ResponseError("sendMessage did not return a message from the requested destination.")
+        # Check genuine adapter receipts before a subclass can reconstruct the
+        # Message with different optional metadata.
+        if issubclass(type(sent), Message):
+            _check_sent_topic("sendMessage", sent.raw, params.get("message_thread_id"))
+        if isinstance(sent, type(self)):
+            return sent
+        # Preserve the existing Self contract for Message subclasses.
+        typed_sent = type(self)._from_optional_dict(
+            self._bot, getattr(sent, "raw", None), update_id=getattr(sent, "update_id", None),
+        )
+        if typed_sent is None:
             raise ResponseError("sendMessage did not return a message.")
+        # An adapted client may return inconsistent raw and typed identities.
+        # The reconstructed subclass must not silently change the target.
+        if (type(typed_sent.chat.id) is not int or typed_sent.chat.id != chat_id
+                or type(typed_sent.message_id) is not int or typed_sent.message_id != sent_message_id):
+            raise ResponseError("sendMessage returned inconsistent message identity.")
+        _check_sent_topic("sendMessage", typed_sent.raw, params.get("message_thread_id"))
+        return typed_sent
+
+    @staticmethod
+    def _validate_bound_destination_params(params: dict[str, Any]) -> None:
+        if "chat_id" in params:
+            raise TypeError("Bound message sends cannot override chat_id.")
+        for name in ("reply_to_message_id", "message_thread_id"):
+            value = params.get(name)
+            if value is not None and type(value) is not int:
+                raise TypeError(f"{name} must be an integer or None.")
+
+    def _prepare_media_params(self, params: dict[str, Any], *, reply: bool) -> dict[str, Any]:
+        self._set_bound_topic_default(params)
+        if reply and "reply_to_message_id" not in params:
+            params["reply_to_message_id"] = self._numeric_message_id()
+        self._validate_bound_destination_params(params)
+        caption = params.get("caption")
+        if caption is not None:
+            if not isinstance(caption, str):
+                raise TypeError("caption must be a string or None.")
+            _validate_wire_text(caption, "caption")
+        markup = params.get("reply_markup")
+        if markup is not None and not isinstance(markup, (InlineKeyboard, ReplyKeyboardMarkup, ReplyKeyboardRemove, dict)):
+            raise TypeError("reply_markup must be a Batoon keyboard, dictionary or None.")
+        return params
+
+    def _media_options(
+        self, *, reply: bool, caption: str | None = None, reply_markup: _SendMarkup | None = None,
+    ) -> dict[str, Any]:
+        params: dict[str, Any] = {}
+        if caption is not None:
+            params["caption"] = caption
+        if reply_markup is not None:
+            params["reply_markup"] = reply_markup
+        return self._prepare_media_params(params, reply=reply)
+
+    @staticmethod
+    def _validate_bound_media_receipt(receipt: object, chat_id: int, expected_topic: object = None) -> None:
+        # Preserve legacy duck adapters and mocks, even when they emulate Message.
+        if not issubclass(type(receipt), Message):
+            return
+
+        from .client import ResponseError, _check_sent_topic
+
+        sent_chat_id = getattr(getattr(receipt, "chat", None), "id", None)
+        if type(sent_chat_id) is not int or sent_chat_id != chat_id:
+            raise ResponseError("Bound media send returned a message outside the requested destination.")
+        if type(getattr(receipt, "message_id", None)) is not int:
+            raise ResponseError("Bound media send returned an invalid message ID.")
+        _check_sent_topic("Bound media send", getattr(receipt, "raw", None), expected_topic)
+
+    async def _send_bound_media(
+        self, operation: Callable[..., Awaitable[Message]], chat_id: int, /,
+        *args: Any, **params: Any,
+    ) -> Message:
+        sent = await operation(chat_id, *args, **params)
+        self._validate_bound_media_receipt(sent, chat_id, params.get("message_thread_id"))
         return sent
 
+    def _validate_bound_album_receipt(self, receipt: object, chat_id: int) -> None:
+        if type(receipt) is list:
+            for sent in receipt:
+                self._validate_bound_media_receipt(sent, chat_id)
+
+    async def answer_photo(
+        self, photo: Path | str, *, caption: str | None = None, reply_markup: _SendMarkup | None = None,
+    ) -> Message:
+        """Send the photo to this chat/topic without quoting this message."""
+        return await self._send_bound_media(
+            self._bot.send_photo,
+            self._numeric_chat_id(), photo,
+            **self._media_options(reply=False, caption=caption, reply_markup=reply_markup),
+        )
+
     async def reply_photo(self, photo: Path | str, **params: Any) -> Message:
-        self._set_reply_defaults(params)
-        return await self._bot.send_photo(self.chat.id, photo, **params)
+        """Send the photo to this chat/topic, quoting the message by default."""
+        return await self._send_bound_media(
+            self._bot.send_photo,
+            self._numeric_chat_id(), photo, **self._prepare_media_params(params, reply=True),
+        )
+
+    async def answer_video(
+        self, video: Path | str, *, caption: str | None = None, reply_markup: _SendMarkup | None = None,
+    ) -> Message:
+        """Send the video to this chat/topic without quoting this message."""
+        return await self._send_bound_media(
+            self._bot.send_video,
+            self._numeric_chat_id(), video,
+            **self._media_options(reply=False, caption=caption, reply_markup=reply_markup),
+        )
 
     async def reply_video(self, video: Path | str, **params: Any) -> Message:
-        self._set_reply_defaults(params)
-        return await self._bot.send_video(self.chat.id, video, **params)
+        """Send the video to this chat/topic, quoting the message by default."""
+        return await self._send_bound_media(
+            self._bot.send_video,
+            self._numeric_chat_id(), video, **self._prepare_media_params(params, reply=True),
+        )
+
+    async def answer_document(
+        self, document: Path | str, *, caption: str | None = None, reply_markup: _SendMarkup | None = None,
+    ) -> Message:
+        """Send the document to this chat/topic without quoting this message."""
+        return await self._send_bound_media(
+            self._bot.send_document,
+            self._numeric_chat_id(), document,
+            **self._media_options(reply=False, caption=caption, reply_markup=reply_markup),
+        )
 
     async def reply_document(self, document: Path | str, **params: Any) -> Message:
-        self._set_reply_defaults(params)
-        return await self._bot.send_document(self.chat.id, document, **params)
+        """Send the document to this chat/topic, quoting the message by default."""
+        return await self._send_bound_media(
+            self._bot.send_document,
+            self._numeric_chat_id(), document, **self._prepare_media_params(params, reply=True),
+        )
+
+    async def answer_audio(
+        self, audio: Path | str, *, caption: str | None = None, reply_markup: _SendMarkup | None = None,
+    ) -> Message:
+        """Send the audio to this chat/topic without quoting this message."""
+        return await self._send_bound_media(
+            self._bot.send_audio,
+            self._numeric_chat_id(), audio,
+            **self._media_options(reply=False, caption=caption, reply_markup=reply_markup),
+        )
+
+    async def reply_audio(
+        self, audio: Path | str, *, caption: str | None = None, reply_markup: _SendMarkup | None = None,
+    ) -> Message:
+        """Send the audio to this chat/topic quoting this message."""
+        return await self._send_bound_media(
+            self._bot.send_audio,
+            self._numeric_chat_id(), audio,
+            **self._media_options(reply=True, caption=caption, reply_markup=reply_markup),
+        )
+
+    async def answer_voice(
+        self, voice: Path | str, *, caption: str | None = None, reply_markup: _SendMarkup | None = None,
+    ) -> Message:
+        """Send the voice to this chat/topic without quoting this message."""
+        return await self._send_bound_media(
+            self._bot.send_voice,
+            self._numeric_chat_id(), voice,
+            **self._media_options(reply=False, caption=caption, reply_markup=reply_markup),
+        )
+
+    async def reply_voice(
+        self, voice: Path | str, *, caption: str | None = None, reply_markup: _SendMarkup | None = None,
+    ) -> Message:
+        """Send the voice to this chat/topic quoting this message."""
+        return await self._send_bound_media(
+            self._bot.send_voice,
+            self._numeric_chat_id(), voice,
+            **self._media_options(reply=True, caption=caption, reply_markup=reply_markup),
+        )
+
+    async def answer_animation(
+        self, animation: Path | str, *, reply_markup: _SendMarkup | None = None,
+    ) -> Message:
+        """Send the animation to this chat/topic without quoting this message."""
+        return await self._send_bound_media(
+            self._bot.send_animation,
+            self._numeric_chat_id(), animation,
+            **self._media_options(reply=False, reply_markup=reply_markup),
+        )
+
+    async def reply_animation(
+        self, animation: Path | str, *, reply_markup: _SendMarkup | None = None,
+    ) -> Message:
+        """Send the animation to this chat/topic quoting this message."""
+        return await self._send_bound_media(
+            self._bot.send_animation,
+            self._numeric_chat_id(), animation,
+            **self._media_options(reply=True, reply_markup=reply_markup),
+        )
+
+    def _chat_id_without_topic(self) -> int:
+        if self.raw.get("message_thread_id") is not None:
+            raise ValueError("This send operation cannot target the message's topic.")
+        return self._numeric_chat_id()
+
+    def _numeric_message_id(self) -> int:
+        if type(self.message_id) is not int:
+            raise TypeError("This message requires an integer message ID.")
+        return self.message_id
+
+    async def answer_contact(
+        self, phone_number: str | int, first_name: str, *, last_name: str | None = None,
+        reply_markup: _SendMarkup | None = None,
+    ) -> Message:
+        """Send a contact card to this non-topic chat, not as a quoted reply."""
+        return await self._send_bound_media(
+            self._bot.send_contact,
+            self._chat_id_without_topic(), phone_number, first_name,
+            last_name=last_name, reply_markup=reply_markup,
+        )
+
+    async def reply_contact(
+        self, phone_number: str | int, first_name: str, *, last_name: str | None = None,
+        reply_markup: _SendMarkup | None = None,
+    ) -> Message:
+        """Send a contact card in reply to this non-topic message."""
+        return await self._send_bound_media(
+            self._bot.send_contact,
+            self._chat_id_without_topic(), phone_number, first_name, last_name=last_name,
+            reply_to_message_id=self._numeric_message_id(), reply_markup=reply_markup,
+        )
+
+    async def answer_location(
+        self, latitude: float, longitude: float, *, horizontal_accuracy: float | None = None,
+        reply_markup: _SendMarkup | None = None,
+    ) -> Message:
+        """Send a map point to this non-topic chat, not as a quoted reply."""
+        return await self._send_bound_media(
+            self._bot.send_location,
+            self._chat_id_without_topic(), latitude, longitude,
+            horizontal_accuracy=horizontal_accuracy, reply_markup=reply_markup,
+        )
+
+    async def reply_location(
+        self, latitude: float, longitude: float, *, horizontal_accuracy: float | None = None,
+        reply_markup: _SendMarkup | None = None,
+    ) -> Message:
+        """Send a map point in reply to this non-topic message."""
+        return await self._send_bound_media(
+            self._bot.send_location,
+            self._chat_id_without_topic(), latitude, longitude, horizontal_accuracy=horizontal_accuracy,
+            reply_to_message_id=self._numeric_message_id(), reply_markup=reply_markup,
+        )
+
+    async def answer_media_group(self, media: Sequence[AlbumPhoto | AlbumVideo]) -> list[Message]:
+        """Send an album to this non-topic chat, not as a quoted reply."""
+        chat_id = self._chat_id_without_topic()
+        sent = await self._bot.send_media_group(chat_id, media)
+        self._validate_bound_album_receipt(sent, chat_id)
+        return sent
+
+    async def reply_media_group(self, media: Sequence[AlbumPhoto | AlbumVideo]) -> list[Message]:
+        """Send an album in reply to this non-topic message."""
+        chat_id = self._chat_id_without_topic()
+        sent = await self._bot.send_media_group(chat_id, media, reply_to_message_id=self._numeric_message_id())
+        self._validate_bound_album_receipt(sent, chat_id)
+        return sent
+
+    async def answer_sticker(self, sticker: Path | str) -> Message:
+        """Send a sticker to this non-topic chat without quoting the message."""
+        return await self._send_bound_media(self._bot.send_sticker, self._chat_id_without_topic(), sticker)
 
     async def edit_text(
         self, text: str, *,
         reply_markup: InlineKeyboard | dict[str, Any] | None | _MarkupDefault = _MarkupDefault.KEEP,
         **params: Any,
     ) -> dict[str, Any] | bool:
+        _validate_wire_text(text, "text")
         self._set_edit_markup(params, reply_markup)
         return await self._edit("editMessageText", text=text, **params)
 
@@ -778,6 +1315,7 @@ class Message:
         reply_markup: InlineKeyboard | dict[str, Any] | None | _MarkupDefault = _MarkupDefault.KEEP,
         **params: Any,
     ) -> dict[str, Any] | bool:
+        _validate_wire_text(caption, "caption")
         self._set_edit_markup(params, reply_markup)
         return await self._edit("editMessageCaption", caption=caption, **params)
 
@@ -807,20 +1345,39 @@ class Message:
             return {"inline_keyboard": []}
         if isinstance(reply_markup, InlineKeyboard):
             return reply_markup.to_dict()
+        if isinstance(reply_markup, (ReplyKeyboardMarkup, ReplyKeyboardRemove)):
+            raise ValueError("Reply keyboards must be sent with a new message, not an edit.")
+        if not isinstance(reply_markup, dict):
+            raise TypeError("reply_markup must be an InlineKeyboard, dictionary or None.")
         return reply_markup
 
     async def _edit(self, method: str, **params: Any) -> dict[str, Any] | bool:
+        if params.keys() & {"chat_id", "message_id", "inline_message_id"}:
+            raise TypeError("Message edit helpers cannot override the bound message target.")
+        chat_id, message_id = self._numeric_chat_id(), self._numeric_message_id()
         markup = params.get("reply_markup")
         if isinstance(markup, dict):
             # Cache the detached JSON value sent in this request, not the caller's objects.
-            params["reply_markup"] = json.loads(json.dumps(markup, allow_nan=False))
-        result = await self._bot.call(
-            method, chat_id=self.chat.id, message_id=self.message_id, **params,
-        )
+            # Check before HTTPX encodes the whole request, which may contain private text.
+            encoded_markup = json.dumps(markup, ensure_ascii=False, allow_nan=False)
+            _validate_wire_text(encoded_markup, "reply_markup")
+            params["reply_markup"] = json.loads(encoded_markup)
+        result = await self._bot.call(method, chat_id=chat_id, message_id=message_id, **params)
         if not isinstance(result, (dict, bool)):
             from .client import ResponseError
 
             raise ResponseError(f"{method} did not return an object or boolean result.")
+        if isinstance(result, dict):
+            # Preserve bool and partial legacy results, but do not cache confirmation
+            # from a response that claims a different (or invalid) target.
+            returned_message_id = result.get("message_id", message_id)
+            returned_chat = result.get("chat", {})
+            returned_chat_id = returned_chat.get("id", chat_id) if isinstance(returned_chat, dict) else None
+            if (type(returned_message_id) is not int or returned_message_id != message_id
+                    or type(returned_chat_id) is not int or returned_chat_id != chat_id):
+                from .client import ResponseError
+
+                raise ResponseError(f"{method} returned a result that does not match the edited message.")
         if result is not False and "reply_markup" in params:
             self.raw["reply_markup"] = params["reply_markup"]
         return result
@@ -828,8 +1385,8 @@ class Message:
 
 @dataclass(frozen=True, slots=True)
 class CallbackQuery:
-    id: str
-    data: str | None
+    id: str = field(repr=False)
+    data: str | None = field(repr=False)
     raw: dict[str, Any] = field(repr=False)
     _bot: Bot = field(repr=False, compare=False)
     update_id: int | None = field(default=None, kw_only=True, compare=False, repr=False)
@@ -843,6 +1400,55 @@ class CallbackQuery:
     def message(self) -> Message | None:
         return Message._from_optional_dict(self._bot, self.raw.get("message"))
 
+    @property
+    def chat_id(self) -> int | None:
+        """Chat of the attached message, if Bale included a usable attachment."""
+        message = self.message
+        return message.chat.id if message is not None else None
+
+    @property
+    def message_id(self) -> int | None:
+        """ID of the attached message, if Bale included a usable attachment."""
+        message = self.message
+        return message.message_id if message is not None else None
+
+    def _require_attached_message(self) -> Message:
+        message = self.message
+        if message is None:
+            raise ValueError("This callback has no valid attached message.")
+        return message
+
+    @staticmethod
+    def _check_bound_edit_params(params: dict[str, Any]) -> None:
+        if params.keys() & {"chat_id", "message_id", "inline_message_id"}:
+            raise TypeError("Callback edit helpers cannot override the attached message target.")
+
+    async def edit_text(
+        self, text: str, *,
+        reply_markup: InlineKeyboard | dict[str, Any] | None | _MarkupDefault = _MarkupDefault.KEEP,
+        **params: Any,
+    ) -> dict[str, Any] | bool:
+        """Edit the attached message's text; does not answer the callback."""
+        message = self._require_attached_message()
+        self._check_bound_edit_params(params)
+        return await message.edit_text(text, reply_markup=reply_markup, **params)
+
+    async def edit_caption(
+        self, caption: str, *,
+        reply_markup: InlineKeyboard | dict[str, Any] | None | _MarkupDefault = _MarkupDefault.KEEP,
+        **params: Any,
+    ) -> dict[str, Any] | bool:
+        """Edit the attached message's caption; does not answer the callback."""
+        message = self._require_attached_message()
+        self._check_bound_edit_params(params)
+        return await message.edit_caption(caption, reply_markup=reply_markup, **params)
+
+    async def edit_reply_markup(
+        self, reply_markup: InlineKeyboard | dict[str, Any] | None,
+    ) -> dict[str, Any] | bool:
+        """Change or clear the attached message's inline keyboard."""
+        return await self._require_attached_message().edit_reply_markup(reply_markup)
+
     @classmethod
     def from_dict(
         cls, bot: Bot, data: dict[str, Any], *, update_id: int | None = None,
@@ -850,8 +1456,14 @@ class CallbackQuery:
         return cls(data["id"], data.get("data"), data, bot, update_id=update_id)
 
     async def answer(self, text: str | None = None, *, show_alert: bool = False) -> bool:
+        _validate_wire_text(self.id, "Callback ID")
+        if not str.strip(self.id):
+            raise ValueError("Callback ID must not be blank.")
+        if type(show_alert) is not bool:
+            raise TypeError("show_alert must be a boolean.")
         params: dict[str, Any] = {"callback_query_id": self.id}
         if text is not None:
+            _validate_wire_text(text, "text")
             params["text"] = text
         if show_alert:
             params["show_alert"] = True
@@ -863,6 +1475,10 @@ class CallbackQuery:
         return result
 
 
+UpdateKind = Literal["message", "edited_message", "callback_query", "pre_checkout_query", "unknown", "invalid"]
+_UPDATE_LANES = ("message", "edited_message", "callback_query", "pre_checkout_query")
+
+
 @dataclass(frozen=True, slots=True)
 class Update:
     update_id: int
@@ -871,6 +1487,29 @@ class Update:
     callback_query: CallbackQuery | None = None
     edited_message: Message | None = field(default=None, kw_only=True)
     _pre_checkout_bot: Bot | None = field(default=None, kw_only=True, repr=False, compare=False)
+
+    @property
+    def kind(self) -> UpdateKind:
+        """Describe the local event shape without routing or checking authorization."""
+        if not isinstance(self.raw, dict) or not _valid_update_id(self.update_id):
+            return "invalid"
+        if _has_mixed_update_types(self) or _raw_event_problem(self.raw) is not None:
+            return "invalid"
+        if self.message is not None:
+            return "message" if _valid_typed_message(self.message) else "invalid"
+        if self.edited_message is not None:
+            return "edited_message" if _valid_typed_message(self.edited_message) else "invalid"
+        if self.callback_query is not None:
+            callback = self.callback_query
+            return "callback_query" if (
+                isinstance(callback, CallbackQuery) and _valid_callback_fields(callback.id, callback.data)
+            ) else "invalid"
+        if self.raw.get("pre_checkout_query") is not None:
+            return "pre_checkout_query"
+        # A manually constructed Update can have raw fields without their typed event.
+        if any(self.raw.get(lane) is not None for lane in _UPDATE_LANES):
+            return "invalid"
+        return "unknown"
 
     @property
     def pre_checkout_query(self) -> PreCheckoutQuery | None:
@@ -902,9 +1541,8 @@ class Update:
 
 def _has_mixed_update_types(event: Update | dict[str, Any]) -> bool:
     """Check only known, non-null event lanes. Preserve unknown fields for inspection."""
-    lanes = ("message", "edited_message", "callback_query", "pre_checkout_query")
     raw = event.raw if isinstance(event, Update) else event
-    present = {lane for lane in lanes if raw.get(lane) is not None}
+    present = {lane for lane in _UPDATE_LANES if raw.get(lane) is not None}
     if isinstance(event, Update):
         # A caller can build a typed Update independently of its raw dictionary.
         for name, value in (("message", event.message), ("edited_message", event.edited_message),
@@ -922,12 +1560,24 @@ def _valid_callback_fields(callback_id: object, data: object) -> bool:
     return isinstance(callback_id, str) and (data is None or isinstance(data, str))
 
 
+def _valid_typed_message(event: object) -> bool:
+    return (
+        isinstance(event, Message) and isinstance(event.chat, Chat) and type(event.chat.id) is int
+        and isinstance(event.raw, dict) and type(event.message_id) is int
+        and (event.text is None or isinstance(event.text, str))
+    )
+
+
 def _raw_update_problem(item: object) -> str | None:
     """Return only static diagnostics; unknown lanes are intentionally permitted."""
     if not isinstance(item, dict) or not _valid_update_id(item.get("update_id")):
         return "an invalid update identifier"
     if _has_mixed_update_types(item):
         return "an update with multiple known event types"
+    return _raw_event_problem(item)
+
+
+def _raw_event_problem(item: dict[str, Any]) -> str | None:
     for key in ("message", "edited_message"):
         body = item.get(key)
         if body is None:
@@ -940,6 +1590,8 @@ def _raw_update_problem(item: object) -> str | None:
     if callback is not None and (
         not isinstance(callback, dict)
         or not _valid_callback_fields(callback.get("id"), callback.get("data"))
+        or not str.strip(callback["id"])
+        or any(0xD800 <= ord(char) <= 0xDFFF for char in str.__str__(callback["id"]))
     ):
         return "an invalid callback query"
     if item.get("pre_checkout_query") is not None:

@@ -7,9 +7,11 @@ from collections.abc import Iterator
 from contextlib import closing, contextmanager
 from pathlib import Path
 
+from .offset_store import _sqlite_file_path
 from .state import (
-    ConversationState, TransitionStateStore, _encode_state, _state_key, _StateData,
-    _transition_data, _validate_json,
+    ConditionalClearStateStore, ConversationState, RemovingStateStore, TransitionStateStore,
+    UpdatingStateStore, _encode_data, _encode_state, _prepare_removal, _prepare_update,
+    _remove_keys, _state_key, _StateData, _transition_data, _validate_json, _validate_state_name,
 )
 
 
@@ -23,6 +25,15 @@ _PROJECT_KEY = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 _RecordKey = tuple[str, str, str]
 
 
+def _decode_storage_text(value: bytes) -> str:
+    # The driver's default TEXT decoding error can include the column contents.
+    try:
+        return value.decode("utf-8")
+    except UnicodeDecodeError:
+        pass
+    raise ValueError("Stored conversation state is invalid.")
+
+
 def _decode_object(items: list[tuple[str, object]]) -> dict[str, object]:
     result = dict(items)
     if len(result) != len(items):
@@ -30,19 +41,16 @@ def _decode_object(items: list[tuple[str, object]]) -> dict[str, object]:
     return result
 
 
-class SQLiteStateStore(TransitionStateStore):
+class SQLiteStateStore(TransitionStateStore, UpdatingStateStore, RemovingStateStore, ConditionalClearStateStore):
     """Persist one project's conversation state in an explicit local SQLite file."""
 
     def __init__(self, path: str | Path, *, project_key: str) -> None:
-        if not isinstance(path, (str, Path)):
-            raise TypeError("path must be a local filesystem path.")
-        if not str(path).strip() or str(path) == ":memory:":
-            raise ValueError("path must identify a persistent SQLite file.")
+        location = _sqlite_file_path(path)
         if type(project_key) is not str:
             raise TypeError("project_key must be a string.")
         if _PROJECT_KEY.fullmatch(project_key) is None:
             raise ValueError("project_key must be 1–64 ASCII letters, digits, periods, hyphens or underscores.")
-        self._path = Path(path).absolute()
+        self._path = location
         self._project_key = project_key
 
     async def get(self, chat_id: int, user_id: int) -> ConversationState | None:
@@ -58,6 +66,11 @@ class SQLiteStateStore(TransitionStateStore):
     async def clear(self, chat_id: int, user_id: int) -> bool:
         return await asyncio.to_thread(self._clear, self._key(chat_id, user_id))
 
+    async def clear_if(self, chat_id: int, user_id: int, expected: str) -> bool:
+        key = self._key(chat_id, user_id)
+        _validate_state_name(expected)
+        return await asyncio.to_thread(self._clear_if, key, expected)
+
     async def transition(
         self, chat_id: int, user_id: int, expected: str | None, new_state: str, *,
         data: _StateData | None = None,
@@ -66,6 +79,20 @@ class SQLiteStateStore(TransitionStateStore):
         name, encoded = _transition_data(expected, new_state, data)
         return await asyncio.to_thread(self._transition, key, expected, name, encoded)
 
+    async def update_data(
+        self, chat_id: int, user_id: int, data: _StateData, *, expected: str | None = None,
+    ) -> ConversationState | None:
+        key = self._key(chat_id, user_id)
+        patch = _prepare_update(data, expected)
+        return await asyncio.to_thread(self._update_data, key, patch, expected)
+
+    async def remove_data(
+        self, chat_id: int, user_id: int, *keys: str, expected: str | None = None,
+    ) -> ConversationState | None:
+        key = self._key(chat_id, user_id)
+        removal = _prepare_removal(keys, expected)
+        return await asyncio.to_thread(self._remove_data, key, removal, expected)
+
     def _key(self, chat_id: int, user_id: int) -> _RecordKey:
         chat, user = _state_key(chat_id, user_id)
         return self._project_key, str(chat), str(user)
@@ -73,6 +100,7 @@ class SQLiteStateStore(TransitionStateStore):
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
         with closing(sqlite3.connect(self._path, timeout=5.0)) as db, db:
+            db.text_factory = _decode_storage_text
             db.execute("PRAGMA foreign_keys = OFF")  # Connection-local: no cascading changes.
             existing = db.execute(
                 "SELECT type, sql FROM sqlite_master WHERE name = ? COLLATE NOCASE",
@@ -113,8 +141,11 @@ class SQLiteStateStore(TransitionStateStore):
                 raise ValueError
             _validate_json(data, set())
         except (TypeError, ValueError, RecursionError):
-            raise ValueError("Stored conversation state is invalid.") from None
-        return ConversationState(state, data)
+            pass
+        else:
+            return ConversationState(state, data)
+        # JSONDecodeError.doc can retain the complete private state payload.
+        raise ValueError("Stored conversation state is invalid.")
 
     def _set(self, key: _RecordKey, state: str, encoded: str) -> None:
         with self._connect() as db:
@@ -138,10 +169,49 @@ class SQLiteStateStore(TransitionStateStore):
             self._write(db, key, state, encoded)
             return True
 
+    def _update_data(
+        self, key: _RecordKey, patch: _StateData, expected: str | None,
+    ) -> ConversationState | None:
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            current = self._read(db, key)
+            if current is None or (expected is not None and current.state != expected):
+                return None
+            merged = {**current.data, **patch}
+            self._write(db, key, current.state, _encode_data(merged))
+            return ConversationState(current.state, merged)
+
+    def _remove_data(
+        self, key: _RecordKey, removal: frozenset[str], expected: str | None,
+    ) -> ConversationState | None:
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            current = self._read(db, key)
+            if current is None or (expected is not None and current.state != expected):
+                return None
+            if _remove_keys(current.data, removal):
+                db.execute("""
+                    UPDATE batoon_conversation_state_v1 SET data = ?
+                    WHERE project_key = ? AND chat_id = ? AND user_id = ?
+                """, (_encode_data(current.data), *key))
+            return current
+
+    @staticmethod
+    def _delete(db: sqlite3.Connection, key: _RecordKey) -> bool:
+        cursor = db.execute("""
+            DELETE FROM batoon_conversation_state_v1
+            WHERE project_key = ? AND chat_id = ? AND user_id = ?
+        """, key)
+        return cursor.rowcount > 0
+
     def _clear(self, key: _RecordKey) -> bool:
         with self._connect() as db:
-            cursor = db.execute("""
-                DELETE FROM batoon_conversation_state_v1
-                WHERE project_key = ? AND chat_id = ? AND user_id = ?
-            """, key)
-            return cursor.rowcount > 0
+            return self._delete(db, key)
+
+    def _clear_if(self, key: _RecordKey, expected: str) -> bool:
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            current = self._read(db, key)
+            if current is None or current.state != expected:
+                return False
+            return self._delete(db, key)

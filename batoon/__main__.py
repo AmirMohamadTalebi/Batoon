@@ -5,8 +5,18 @@ from importlib.metadata import PackageNotFoundError, version
 import json
 import os
 from pathlib import Path
+import re
+import stat
 import sys
 from typing import NoReturn
+
+
+_STARTER_TOKEN_VARIABLE = re.compile(r"[A-Z][A-Z0-9_]{0,53}_BOT_TOKEN")
+_MINIMUM_PYTHON = (3, 11)  # Keep aligned with pyproject.toml's requires-python.
+_PUBLIC_PACKAGE_VERSION = re.compile(
+    r"(?:[0-9]+!)?[0-9]+(?:\.[0-9]+)*(?:(?:a|b|rc)[0-9]+)?(?:\.post[0-9]+)?(?:\.dev[0-9]+)?"
+)
+_LOCAL_VERSION_SUFFIX = re.compile(r"[A-Za-z0-9]+(?:[._-][A-Za-z0-9]+)*")
 
 
 _START_HANDLER = """\
@@ -114,7 +124,7 @@ _README = """\
 
 ## اجرای آزمایشی
 
-۱. ترمینال را در پوشهٔ حاوی `bot.py` باز کنید. فرمان‌های زیر برای حالت معمول‌اند: پروژه را با `init` به‌عنوان زیرپوشهٔ مستقیمِ پوشه‌ای ساخته‌اید که Batoon در `.venv` آن نصب است. لازم نیست محیط مجازی را فعال کنید. برای نصب دستی، [راهنمای فارسی نصب از مخزن](https://github.com/AmirMohamadTalebi/Batoon/blob/main/docs/quickstart.md) را ببینید.
+۱. ترمینال را در پوشهٔ حاوی `bot.py` باز کنید. فرمان‌های زیر برای حالت معمول‌اند: پروژه را با `init` به‌عنوان زیرپوشهٔ مستقیمِ پوشه‌ای ساخته‌اید که Batoon در `.venv` آن نصب است. لازم نیست محیط مجازی را فعال کنید. برای نصب دستی، از راهنمای همان بسته استفاده کنید. [راهنمای فارسی شاخهٔ main](https://github.com/AmirMohamadTalebi/Batoon/blob/main/docs/quickstart.md) ممکن است پیش‌نمایش نسخه‌ای تازه‌تر باشد. برای تشخیص نسخهٔ نصب‌شده با همان پایتونی که پروژه را ایجاد کردید، `-m batoon --version` را اجرا کنید. اگر گام یا گزینه‌ای در نسخهٔ شما نیست، ابتدا راهنمای هم‌نسخه را پیدا کنید.
 
 ۲. برای **بازوی آزمایشی** توکن بگیرید و در همان ترمینال به‌عنوان `BALE_BOT_TOKEN` وارد کنید. پایتون `.env` را خودکار نمی‌خواند. توکن را فقط در درخواست ورودی فرمان وارد کنید تا در خط فرمان یا تاریخچه ثبت نشود.
 
@@ -141,7 +151,7 @@ export BALE_BOT_TOKEN
 
 ۳. اجرای `bot.py` به بله وصل می‌شود. در گفت‌وگوی خصوصی بازوی آزمایشی، `/start` بفرستید. برای توقف، `Ctrl+C` بزنید. اگر توکن را دیگر لازم ندارید، پنجرهٔ ترمینال را ببندید.
 
-بدون توکن و اتصال، [راهنمای آزمایش آفلاین](https://github.com/AmirMohamadTalebi/Batoon/blob/main/docs/testing.md) را ببینید.
+بدون توکن و اتصال، راهنمای آزمایش آفلاینِ همان نسخه را ببینید؛ [راهنمای شاخهٔ main](https://github.com/AmirMohamadTalebi/Batoon/blob/main/docs/testing.md) ممکن است مربوط به پیش‌نمایش باشد.
 """
 
 
@@ -169,7 +179,14 @@ _OFFLINE_TEST_GUIDE = """\
 """
 
 
-def _init_project(directory: Path, *, with_test: bool = False) -> int:
+_SQLITE_GUIDE = """\
+- حالت SQLite: فایل `bot.sqlite3` کنار `bot.py`، هنگام استفاده از ذخیره‌سازی در اجرای واقعی ساخته می‌شود؛ `init` و آزمون نمونه آن را نمی‌سازند. موقعیت دریافت پیام‌ها در آن می‌ماند. وقتی از `app.state` استفاده کنید، وضعیت گفت‌وگو هم می‌ماند. فایل را به Git اضافه نکنید و برای هر بازو پوشه و پایگاه جدا نگه دارید.
+"""
+
+
+def _init_project(
+    directory: Path, *, with_test: bool = False, variable: str | None = None, with_sqlite: bool = False,
+) -> int:
     try:
         directory.mkdir()
     except FileExistsError:
@@ -178,16 +195,37 @@ def _init_project(directory: Path, *, with_test: bool = False) -> int:
     except (FileNotFoundError, NotADirectoryError):
         print("The parent must be an existing directory. No files were created.", file=sys.stderr)
         return 1
-    except OSError:
+    except (OSError, UnicodeError):
         print("Could not create the project directory. Check the path and permissions.", file=sys.stderr)
         return 1
 
     readme = _README
+    starter = _BOT_WITH_TEST_PY if with_test else _BOT_PY
+    env_call = "bt.App.from_env()"
+    if variable is not None:
+        # The CLI validated this identifier for Bash/PowerShell and Python source.
+        env_call = f"bt.App.from_env({variable!r})"
+        readme = readme.replace("BALE_BOT_TOKEN", variable)
+    if with_sqlite:
+        starter = "from pathlib import Path\n\n" + starter
+        arguments = f"{variable!r}, " if variable is not None else ""
+        env_call = f"bt.App.from_env({arguments}state_store=stores.state)"
+        starter = starter.replace(
+            "    app = bt.App.from_env()",
+            '    stores = bt.ProjectStores.sqlite(Path(__file__).with_name("bot.sqlite3"), project_key="starter")\n'
+            f"    app = {env_call}",
+            1,
+        )
+        starter = starter.replace("app.run()", "app.run(offset_store=stores.offsets)", 1)
+        live_heading = "## اجرای آزمایشی"
+        readme = readme.replace("\n" + live_heading, _SQLITE_GUIDE + "\n" + live_heading, 1)
+    elif variable is not None:
+        starter = starter.replace("bt.App.from_env()", env_call, 1)
     if with_test:
         live_heading = "## اجرای آزمایشی"
         readme = readme.replace("\n" + live_heading, _OFFLINE_TEST_GUIDE + live_heading, 1)
     files: tuple[tuple[str, str], ...] = (
-        ("bot.py", _BOT_WITH_TEST_PY if with_test else _BOT_PY),
+        ("bot.py", starter),
         (".gitignore", _GITIGNORE),
         ("README.md", readme),
     )
@@ -198,7 +236,7 @@ def _init_project(directory: Path, *, with_test: bool = False) -> int:
         for name, contents in files:
             with (directory / name).open("x", encoding="utf-8", newline="\n") as file:
                 file.write(contents)
-    except OSError:
+    except (OSError, UnicodeError):
         print("Could not write all starter files. Inspect the new directory; no files were removed.", file=sys.stderr)
         return 1
 
@@ -209,20 +247,113 @@ def _init_project(directory: Path, *, with_test: bool = False) -> int:
     return 0
 
 
+def _layout_status(path: Path, *, directory: bool = False) -> str:
+    try:
+        entry = path.lstat()
+    except FileNotFoundError:
+        return "missing"
+    except (OSError, ValueError):
+        return "unavailable"
+    # Refuse symlinks, and Windows junctions/reparse points without resolving them.
+    attributes = getattr(entry, "st_file_attributes", 0)
+    if stat.S_ISLNK(entry.st_mode) or attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+        return "not_regular"
+    if directory:
+        return "present" if stat.S_ISDIR(entry.st_mode) else "not_regular"
+    if not stat.S_ISREG(entry.st_mode):
+        return "not_regular"
+    return "present" if entry.st_size else "empty"
+
+
+def _project_check(path: Path, *, require_test: bool, as_json: bool) -> int:
+    directory = _layout_status(path, directory=True)
+    names = ("bot.py", "README.md", ".gitignore", "test_bot.py")
+    required = names if require_test else names[:-1]
+    files = {
+        name: _layout_status(path / name) if directory == "present" else "not_checked"
+        for name in names
+    }
+    # Missing optional tests are normal, but a broken test file is still actionable.
+    layout_ok = (directory == "present" and all(files[name] == "present" for name in required)
+                 and files["test_bot.py"] in {"present", "missing"})
+    if as_json:
+        print(json.dumps({
+            "schema_version": 1,
+            "directory": directory,
+            "files": files,
+            "layout_ok": layout_ok,
+            "project_code_executed": False,
+        }))
+    else:
+        print("Starter layout: " + ("ok" if layout_ok else "needs attention"))
+        print(f"Project directory: {directory}")
+        for name, status in files.items():
+            label = " (optional)" if name not in required else ""
+            print(f"{name}{label}: {status}")
+        print("File layout only. No file contents or credentials were read; no project code was executed.")
+    return 0 if layout_ok else 1
+
+
 class _CLIParser(argparse.ArgumentParser):
-    redact_errors = False
+    redact_command: str | None = None
 
     def error(self, message: str) -> NoReturn:
-        if self.redact_errors:
-            message = "Invalid doctor arguments. Use 'python -m batoon doctor --help'."
+        if self.redact_command is not None:
+            name = self.redact_command
+            message = f"Invalid {name} arguments. Use 'python -m batoon {name} --help'."
+        else:
+            message = "Invalid arguments. Use 'python -m batoon --help'."
         super().error(message)
 
 
-def _installed_batoon_version() -> str | None:
+def _package_metadata_status(package: str) -> dict[str, str | None]:
     try:
-        return version("batoon")
+        value = version(package)
     except PackageNotFoundError:
-        return None
+        return {"status": "missing", "version": None}
+    except (OSError, ValueError, TypeError, KeyError):
+        return {"status": "unreadable", "version": None}
+    if not isinstance(value, str) or len(value) > 128:
+        return {"status": "invalid", "version": None}
+    public, plus, local = value.partition("+")
+    if not _PUBLIC_PACKAGE_VERSION.fullmatch(public) or (plus and not _LOCAL_VERSION_SUFFIX.fullmatch(local)):
+        return {"status": "invalid", "version": None}
+    # Local build identifiers can contain private branch/customer names.
+    return {"status": "present", "version": public}
+
+
+def _environment_doctor(*, as_json: bool) -> int:
+    python_version = ".".join(str(part) for part in sys.version_info[:3])
+    minimum = ".".join(str(part) for part in _MINIMUM_PYTHON)
+    python_meets_minimum = sys.version_info[:2] >= _MINIMUM_PYTHON
+    in_venv = sys.prefix != sys.base_prefix
+    packages = {name: _package_metadata_status(name) for name in ("batoon", "httpx")}
+    metadata_ok = all(info["status"] == "present" for info in packages.values())
+    if as_json:
+        print(json.dumps({
+            "schema_version": 1,
+            "mode": "environment_only",
+            "python_version": python_version,
+            "python_minimum": minimum,
+            "python_meets_minimum": python_meets_minimum,
+            "virtual_environment": in_venv,
+            "packages": packages,
+            "metadata_ok": metadata_ok,
+            "token_checked": False,
+            "online_validation_performed": False,
+        }))
+    else:
+        print(f"Python: {python_version} (minimum {minimum}: {'met' if python_meets_minimum else 'not met'})")
+        print(f"Using a virtual environment: {'yes' if in_venv else 'no'}")
+        for name, info in packages.items():
+            details = info["version"] if info["status"] == "present" else str(info["status"])
+            print(f"{name} (installed metadata): {details}")
+        print("Metadata only. No token lookup, project code execution, or network access.")
+        if not python_meets_minimum:
+            print(f"Next: use Python {minimum} or newer in the environment where Batoon is installed.")
+        elif not metadata_ok:
+            print("Next: use the same Python environment where Batoon and its dependencies were installed.")
+    return 0 if python_meets_minimum and metadata_ok else 1
 
 
 def _doctor(variable: str | None, *, as_json: bool, parser: _CLIParser) -> int:
@@ -237,7 +368,7 @@ def _doctor(variable: str | None, *, as_json: bool, parser: _CLIParser) -> int:
     if not valid_lookup:
         parser.error("invalid environment variable name")
     configured = bool(token and token.strip())
-    installed = _installed_batoon_version()
+    installed = _package_metadata_status("batoon")["version"]
     python_version = ".".join(str(part) for part in sys.version_info[:3])
     in_venv = sys.prefix != sys.base_prefix
 
@@ -268,43 +399,73 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = _CLIParser(prog="python -m batoon", description="Offline Batoon project helpers.")
     parser.add_argument("--version", action="store_true", help="show the installed Batoon version")
     commands = parser.add_subparsers(dest="command")
-    init = commands.add_parser("init", help="create starter files in a fresh directory")
+    init = commands.add_parser("init", help="create starter files in a fresh directory", allow_abbrev=False)
+    init.redact_command = "init"
     init.add_argument("directory", metavar="DIRECTORY", help="new project directory; its parent must exist")
     init.add_argument("--with-test", action="store_true", help="also create an offline starter test")
+    init.add_argument("--with-sqlite", action="store_true", help="configure persistent SQLite stores")
+    init.add_argument("--env", action="append", metavar="NAME",
+                      help="token variable name only, not a token; uppercase ASCII ending in _BOT_TOKEN")
     doctor = commands.add_parser("doctor", help="check local Python and token setup without connecting",
                                  allow_abbrev=False)
-    doctor.redact_errors = True
-    doctor.add_argument("--env", action="append", metavar="NAME", help="check one token variable by name")
+    doctor.redact_command = "doctor"
+    doctor_scope = doctor.add_mutually_exclusive_group()
+    doctor_scope.add_argument("--env", action="append", metavar="NAME", help="check one token variable by name")
+    doctor_scope.add_argument("--environment-only", action="store_true",
+                              help="check Python and package metadata without reading token configuration")
     doctor.add_argument("--json", action="store_true", help="print machine-readable status only")
+    project_check = commands.add_parser("project-check", allow_abbrev=False,
+                                        help="inspect a starter's file layout without reading or running code")
+    project_check.redact_command = "project-check"
+    project_check.add_argument("directory", nargs="?", default=".", metavar="DIRECTORY",
+                               help="starter project directory (default: current directory)")
+    project_check.add_argument("--with-test", action="store_true", help="require a starter test file")
+    project_check.add_argument("--json", action="store_true", help="print machine-readable layout status only")
     arguments = list(sys.argv[1:] if argv is None else argv)
-    first_command = next((argument for argument in arguments if argument in {"init", "doctor"}), None)
-    parser.redact_errors = first_command == "doctor"
+    first_command = next((argument for argument in arguments if argument in {"init", "doctor", "project-check"}), None)
+    parser.redact_command = first_command
     args, extra = parser.parse_known_args(arguments)
     if extra:
         if args.command == "doctor":
             doctor.error("unrecognized arguments")
-        parser.error("unrecognized arguments: " + " ".join(extra))
+        parser.error("unrecognized arguments")
 
     if args.version:
         if args.command is not None:
             parser.error("--version cannot be combined with a command")
-        installed = _installed_batoon_version()
-        suffix = installed if installed is not None else "unknown (package metadata not installed)"
+        info = _package_metadata_status("batoon")
+        installed = info["version"]
+        if installed is not None:
+            suffix = installed
+        elif info["status"] == "missing":
+            suffix = "unknown (package metadata not installed)"
+        else:
+            suffix = "unknown (package metadata unavailable or invalid)"
         print(f"Batoon {suffix}")
         return 0
 
     if args.command == "init":
-        if not args.directory.strip():
-            parser.error("DIRECTORY must not be blank")
-        return _init_project(Path(args.directory), with_test=args.with_test)
+        if not args.directory.strip() or "\0" in args.directory:
+            init.error("supply a valid project directory")
+        variables = args.env or []
+        if len(variables) > 1 or (variables and not _STARTER_TOKEN_VARIABLE.fullmatch(variables[0])):
+            init.error("supply one valid environment variable name")
+        return _init_project(Path(args.directory), with_test=args.with_test,
+                             variable=variables[0] if variables else None, with_sqlite=args.with_sqlite)
     if args.command == "doctor":
+        if args.environment_only:
+            return _environment_doctor(as_json=args.json)
         variables = args.env or []
         if len(variables) > 1:
             doctor.error("only one environment name is allowed")
         chosen = variables[0] if variables else None
-        if chosen is not None and (not chosen or "=" in chosen or "\0" in chosen):
+        if chosen is not None and (not chosen.strip() or "=" in chosen or "\0" in chosen):
             doctor.error("invalid environment variable name")
         return _doctor(chosen, as_json=args.json, parser=doctor)
+    if args.command == "project-check":
+        if not args.directory.strip() or "\0" in args.directory:
+            project_check.error("supply a valid project directory")
+        return _project_check(Path(args.directory), require_test=args.with_test, as_json=args.json)
     parser.print_help()
     return 0
 

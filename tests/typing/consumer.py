@@ -9,6 +9,10 @@ import batoon as bt
 async def use_handlers(
     app: bt.App, router: bt.Router, message: bt.Message, callback: bt.CallbackQuery,
 ) -> None:
+    assert_type(app.parse_update({"update_id": 1}), bt.Update)
+    assert_type(message.choose_photo(max_width=320), bt.PhotoSize | None)
+    assert_type(message.choose_photo(), bt.PhotoSize | None)
+
     @app.command("start")
     async def start(msg: bt.Message, *, greeting: str = "سلام") -> None:
         assert_type(msg, bt.Message)
@@ -57,10 +61,14 @@ async def use_other_handlers(
     message_handlers = (
         app.on_message(message_handler),
         router.on_message(message_handler),
+        app.on_message()(message_handler),
+        router.on_message()(message_handler),
         app.on_message(bt.filters.text("جدید"))(message_handler),
         router.on_message(bt.filters.text("جدید"))(message_handler),
         app.on_edited_message(message_handler),
         router.on_edited_message(message_handler),
+        app.on_edited_message()(message_handler),
+        router.on_edited_message()(message_handler),
         app.on_edited_message(bt.filters.text("ویرایش"))(message_handler),
         router.on_edited_message(bt.filters.text("ویرایش"))(message_handler),
     )
@@ -73,6 +81,8 @@ async def use_other_handlers(
     callback_handlers = (
         app.on_callback(callback_handler),
         router.on_callback(callback_handler),
+        app.on_callback()(callback_handler),
+        router.on_callback()(callback_handler),
         app.callback("confirm")(callback_handler),
         router.callback("confirm")(callback_handler),
     )
@@ -84,7 +94,8 @@ async def use_other_handlers(
         assert_type(reason, str)
         # No automatic answer or payment action is implied by the annotation.
 
-    for on_checkout in (app.on_pre_checkout_query(checkout_handler), router.on_pre_checkout_query(checkout_handler)):
+    for on_checkout in (app.on_pre_checkout_query(checkout_handler), router.on_pre_checkout_query(checkout_handler),
+                        app.on_pre_checkout_query()(checkout_handler), router.on_pre_checkout_query()(checkout_handler)):
         await assert_type(asyncio.create_task(on_checkout(pre_checkout, reason="نمونه")), asyncio.Task[None])
 
     def awaitable_wrapper(msg: bt.Message) -> Awaitable[None]:
@@ -103,3 +114,23 @@ async def use_other_handlers(
         pass
 
     app.on_edited_message(bt.filters.text)(sync_handler)  # type: ignore[type-var]
+
+
+async def use_callable_filter(app: bt.App, router: bt.Router, message: bt.Message) -> None:
+    class CallableFilter(bt.filters.MessageFilter):
+        async def __call__(self, msg: bt.Message) -> None:
+            await msg.reply("not a fallback")
+
+    condition = CallableFilter(lambda msg: msg.text == "نمونه")
+
+    async def handle(msg: bt.Message, *, caption: str = "خبر") -> None:
+        await msg.reply(caption)
+
+    handlers = (
+        app.on_message(condition)(handle),
+        router.on_message(condition)(handle),
+        app.on_edited_message(condition)(handle),
+        router.on_edited_message(condition)(handle),
+    )
+    for selected in handlers:
+        await assert_type(asyncio.create_task(selected(message, caption="نمونه")), asyncio.Task[None])

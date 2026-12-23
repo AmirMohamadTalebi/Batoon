@@ -1,6 +1,7 @@
 """Raw single-update boundaries using local handlers and fake Bale responses only."""
+import json
 import unittest
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import httpx
 import batoon as bt
@@ -10,6 +11,66 @@ MSG = {"message_id": 2, "chat": {"id": 3}, "text": "synthetic"}
 
 
 class DirectDispatchBoundaryTests(unittest.IsolatedAsyncioTestCase):
+    async def test_parse_update_binds_valid_models_without_dispatch_and_rejects_bad_shapes(self):
+        bot = AsyncMock(spec=bt.Bot)
+        app = bt.App(bot)
+        handlers = [AsyncMock() for _ in range(4)]
+        for register, handler in zip((app.on_message, app.on_edited_message,
+                                      app.on_callback, app.on_pre_checkout_query), handlers):
+            register(handler)
+        predicate = Mock()
+        async def filtered(message):
+            self.fail("Parsing must not route a message.")
+        # A regular filter predicate is deliberately never called by parse.
+        def condition(message):
+            predicate(message)
+            return False
+        app.on_message(bt.filters.MessageFilter(condition))(filtered)
+
+        valid_cases = (
+            ({"update_id": 0, "message": MSG, "future": {"marker": 1}}, "message"),
+            ({"update_id": 1, "edited_message": MSG}, "edited_message"),
+            ({"update_id": 2, "callback_query": {"id": "q", "data": "sample"}}, "callback_query"),
+            ({"update_id": 3, "pre_checkout_query": {"id": "q", "from": {"id": 9},
+              "currency": "IRR", "total_amount": 1, "invoice_payload": "synthetic"}}, "pre_checkout_query"),
+            ({"update_id": 4, "message": None, "future": {"marker": 1}}, "unknown"),
+        )
+        parsed = []
+        for raw, kind in valid_cases:
+            event = app.parse_update(raw)
+            self.assertIsInstance(event, bt.Update)
+            self.assertIs(event.raw, raw)
+            self.assertEqual(event.update_id, raw["update_id"])
+            self.assertEqual(event.kind, kind)
+            parsed.append(event)
+
+        for raw in ([], {}, {"update_id": False}, {"update_id": -1},
+                    {"update_id": 5, "message": {}}, {"update_id": 5, "edited_message": {}},
+                    {"update_id": 5, "message": {**MSG, "text": {"PRIVATE-MARKER": 1}}},
+                    {"update_id": 5, "callback_query": {}},
+                    {"update_id": 5, "callback_query": {"id": "q", "data": []}},
+                    {"update_id": 5, "callback_query": {"id": "", "data": "sample"}},
+                    {"update_id": 5, "callback_query": {"id": " \t", "data": "sample"}},
+                    {"update_id": 5, "callback_query": {"id": "PRIVATE-MARKER\ud800", "data": "sample"}},
+                    {"update_id": 5, "pre_checkout_query": {}},
+                    {"update_id": 5, "message": MSG, "callback_query": {"id": "q"}}):
+            with self.assertRaisesRegex(ValueError, "^Cannot parse") as caught:
+                app.parse_update(raw)
+            self.assertNotIn("PRIVATE-MARKER", str(caught.exception))
+
+        predicate.assert_not_called()
+        for handler in handlers:
+            handler.assert_not_awaited()
+        self.assertFalse(bot.mock_calls)
+        self.assertIs(parsed[0].message._bot, bot)
+        self.assertEqual(parsed[0].message.update_id, 0)
+        self.assertIs(parsed[2].callback_query._bot, bot)
+        self.assertIs(parsed[3].pre_checkout_query.bot, bot)
+        # Unknown lane is a compatible no-op, not an invalid event.
+        await app.dispatch(parsed[4])
+        for handler in handlers:
+            handler.assert_not_awaited()
+
     async def test_raw_bad_ids_and_known_fields_fail_before_all_handlers_just_like_polling(self):
         app = bt.App(AsyncMock(spec=bt.Bot))
         handlers = [AsyncMock() for _ in range(4)]
@@ -23,6 +84,9 @@ class DirectDispatchBoundaryTests(unittest.IsolatedAsyncioTestCase):
             {"update_id": 1, "edited_message": {}},
             {"update_id": 1, "callback_query": {"data": "sample"}},
             {"update_id": 1, "callback_query": {"id":4}},
+            {"update_id": 1, "callback_query": {"id": "", "data": "sample"}},
+            {"update_id": 1, "callback_query": {"id": " \t", "data": "sample"}},
+            {"update_id": 1, "callback_query": {"id": "PRIVATE-MARKER\ud800", "data": "sample"}},
             {"update_id": 1, "callback_query": {"id":"q","data":{"PRIVATE-MARKER":0}}},
             {"update_id": 1, "pre_checkout_query": {}},
         ]
@@ -32,7 +96,9 @@ class DirectDispatchBoundaryTests(unittest.IsolatedAsyncioTestCase):
                     await dispatch(raw)
                 self.assertNotIn("PRIVATE-MARKER", str(ctx.exception))
             def fake(request):
-                return httpx.Response(200,json={"ok":True,"result":[raw]})
+                return httpx.Response(
+                    200, content=json.dumps({"ok": True, "result": [raw]}, ensure_ascii=True).encode("ascii"),
+                )
             async with httpx.AsyncClient(transport=httpx.MockTransport(fake)) as http:
                 with self.assertRaises(bt.ResponseError):
                     await bt.Bot("TEST",http_client=http).get_updates()
@@ -54,10 +120,13 @@ class DirectDispatchBoundaryTests(unittest.IsolatedAsyncioTestCase):
                 ("private-id", []), ("private-id", {"private-field": 1}),
                 ("private-id", 4), ("private-id", False),
                 (7, "topic:exact"), ([], "topic:any"), (None, None),
+                ("", "topic:exact"), (" \t", "topic:any"),
+                ("private-id\ud800", "topic:exact"),
             )
             for callback_id, data in cases:
                 raw = {"update_id": 17, "callback_query": {"id": callback_id, "data": data}}
                 typed = bt.Update.from_dict(app.bot, raw)
+                self.assertEqual(typed.kind, "invalid")
                 for event in (raw, typed):
                     with self.assertRaises(ValueError) as ctx:
                         await app.dispatch(event)

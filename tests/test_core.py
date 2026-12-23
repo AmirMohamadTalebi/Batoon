@@ -77,6 +77,24 @@ class PollingTests(unittest.IsolatedAsyncioTestCase):
         self.assertIs(raised.exception, error)
         self.assertIs(raised.exception.__cause__, reporter_error)
 
+    async def test_reporter_reraising_same_error_does_not_self_chain(self):
+        bot = self.bot([{"url": ""}, [{"update_id": 15}]])
+        router = AsyncMock(spec=bt.Router)
+        error = ValueError("original")
+        original_cause = KeyError("underlying")
+        error.__cause__ = original_cause
+        router.dispatch.side_effect = error
+        store = AsyncMock(spec=bt.OffsetStore)
+        store.load.return_value = 15
+        report = AsyncMock(side_effect=error)
+        with self.assertRaises(ValueError) as raised:
+            await bt.start_polling(bot, router, offset_store=store, on_error=report)
+        self.assertIs(raised.exception, error)
+        self.assertIs(raised.exception.__cause__, original_cause)
+        report.assert_awaited_once_with(15, error)
+        store.save.assert_not_awaited()
+        self.assertEqual(bot.call.await_count, 2)
+
     async def test_active_webhook_prevents_polling(self):
         bot = self.bot([{"url": "https://example.invalid/webhook"}])
         with self.assertRaisesRegex(RuntimeError, "webhook"):

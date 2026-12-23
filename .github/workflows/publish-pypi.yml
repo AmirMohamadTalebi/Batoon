@@ -3,12 +3,17 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Existing release tag for the exact main commit, e.g. v0.1.25.2
+        description: Existing release tag for the exact main commit, e.g. v1.0.0b1
         required: true
         type: string
       publish:
         description: Reserved for a future approved publisher; true currently fails closed
         required: true
+        default: false
+        type: boolean
+      retain_artifacts:
+        description: Save only the verified packages and checksums to this GitHub Actions run (7 days; not PyPI)
+        required: false
         default: false
         type: boolean
 permissions: {}
@@ -50,8 +55,9 @@ jobs:
           import os, re, subprocess, tomllib
           from pathlib import Path
           tag = os.environ["RELEASE_TAG"]
-          if not re.fullmatch(r"v(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){3}", tag):
-              raise SystemExit("Expected v followed by four canonical numeric components.")
+          component = r"(?:0|[1-9][0-9]*)"
+          if not re.fullmatch(rf"v{component}(?:\.{component}){{2}}(?:\.{component}|b[1-9][0-9]*)", tag):
+              raise SystemExit("Expected a canonical four-component version or a three-component Beta, prefixed with v.")
           def rev(ref):
               return subprocess.check_output(["git", "rev-parse", "--verify", ref], text=True).strip()
           commit = os.environ["GITHUB_SHA"]
@@ -61,37 +67,130 @@ jobs:
           if (meta["name"], meta["version"]) != ("batoon", tag[1:]):
               raise SystemExit("The tag must match Batoon's exact metadata version.")
           PY
-      - name: Build and check only the proposed two files; no registry uploads
+      - name: Rehearse exact wheel, source archive, and offline ZIP
+        id: verified
         shell: bash
         run: |
           set -euo pipefail
           pkg="${RELEASE_TAG#v}"
+          python -I .github/scripts/ci_test_gate.py "$GITHUB_SHA" "$pkg"
           work="$(mktemp -d "$RUNNER_TEMP/batoon-rehearse.XXXXXX")"
           cd "$work"
           git -C "$GITHUB_WORKSPACE" archive --format=tar "$GITHUB_SHA" > source.tar
-          mkdir src dist wheelhouse
-          tar -xf source.tar -C src
-          python -m pip install 'build>=1.2,<2' 'twine>=6,<7' 'httpx>=0.28,<1'
-          (cd src && python -m unittest discover -s tests -q)
-          python -m build --sdist --outdir "$work/dist" src
-          export SDIST="$work/dist/batoon-$pkg.tar.gz"
+          source_sha="$(sha256sum -- source.tar | cut -d ' ' -f1)"
+          mkdir src dist wheelhouse verified-sdist
           python -I - <<'PY'
           import os, runpy, tarfile
           from pathlib import Path
           helper = runpy.run_path(str(Path(os.environ["GITHUB_WORKSPACE"]) / ".github/scripts/sdist_smoke.py"))
-          p = Path(os.environ["SDIST"])
-          with tarfile.open("source.tar") as export, tarfile.open(p) as archive:
-              helper["verify_sdist"](archive, p.name.removesuffix(".tar.gz"), helper["tracked_source_digests"](export))
+          with tarfile.open("source.tar") as export:
+              helper["regular_files"](export)
+              export.extractall("src", filter="data")
           PY
-          python -m pip wheel --no-deps --wheel-dir "$work/dist" "$SDIST"
-          wheel="$work/dist/batoon-$pkg-py3-none-any.whl"
-          test -f "$wheel"
+          python -m pip install 'build>=1.2,<2' 'twine>=6,<7' 'httpx>=0.28,<1' 'packaging>=24,<27'
+          python -m unittest discover -s "$GITHUB_WORKSPACE/.github/scripts" -p 'test_release_artifact_identity.py' -q
+          (cd src && python -m unittest discover -s tests -q)
+          python -m build --sdist --outdir "$work/dist" src
+          export SDIST="$work/dist/batoon-$pkg.tar.gz"
+          export VERIFIED_SDIST="$work/verified-sdist/batoon-$pkg.tar.gz"
+          python -I - <<'PY'
+          from io import BytesIO
+          import os, runpy, tarfile, tomllib
+          from pathlib import Path
+          helper = runpy.run_path(str(Path(os.environ["GITHUB_WORKSPACE"]) / ".github/scripts/sdist_smoke.py"))
+          p = Path(os.environ["SDIST"])
+          project = tomllib.loads(Path("src/pyproject.toml").read_text(encoding="utf-8"))["project"]
+          if p.is_symlink() or not p.is_file():
+              raise SystemExit("The expected source distribution is not a regular file.")
+          data = p.read_bytes()
+          with tarfile.open("source.tar") as export, tarfile.open(fileobj=BytesIO(data), mode="r:gz") as archive:
+              helper["verify_sdist"](archive, p.name.removesuffix(".tar.gz"), helper["tracked_source_digests"](export),
+                                     expected_version=project["version"], expected_python=project["requires-python"],
+                                     expected_dependencies=project.get("dependencies", []))
+          with Path(os.environ["VERIFIED_SDIST"]).open("xb") as verified:
+              verified.write(data)
+          PY
+          python -m pip wheel --no-deps --wheel-dir "$work/dist" "$VERIFIED_SDIST"
+          export WHEEL="$work/dist/batoon-$pkg-py3-none-any.whl"
+          cmp "$SDIST" "$VERIFIED_SDIST"
           test "$(find dist -mindepth 1 -maxdepth 1 | wc -l)" -eq 2
-          python -m twine check --strict "$SDIST" "$wheel"
-          python -m pip download --only-binary=:all: --dest wheelhouse "$wheel" -r src/requirements-types.txt
-          cmp "$wheel" "wheelhouse/$(basename "$wheel")"
+          python -I - <<'PY'
+          import os, runpy, tomllib
+          from pathlib import Path
+          helper = runpy.run_path(str(Path(os.environ["GITHUB_WORKSPACE"]) / ".github/scripts/wheel_smoke.py"))
+          p = Path(os.environ["WHEEL"])
+          project = tomllib.loads(Path("src/pyproject.toml").read_text(encoding="utf-8"))["project"]
+          if p.is_symlink() or not p.is_file():
+              raise SystemExit("The expected wheel is not a regular file.")
+          helper["verify_wheel_artifact"](p.name, p.read_bytes(), project["version"], Path("src/LICENSE").read_bytes(),
+                                          project["requires-python"], source_root=Path("src"),
+                                          expected_dependencies=project.get("dependencies", []))
+          PY
+          wheel_sha="$(sha256sum -- "$WHEEL" | cut -d ' ' -f1)"
+          python -m twine check --strict "$SDIST" "$WHEEL"
+          python -m pip download --only-binary=:all: --dest wheelhouse "$WHEEL" -r src/requirements-types.txt
+          cmp "$WHEEL" "wheelhouse/$(basename "$WHEEL")"
           python "$GITHUB_WORKSPACE/.github/scripts/wheel_smoke.py" --type-smoke --wheelhouse "$work/wheelhouse"
-          { echo "Rehearsal only. No artifacts uploaded. Commit: $GITHUB_SHA"; echo; echo '~~~'; sha256sum dist/*; echo '~~~'; } >> "$GITHUB_STEP_SUMMARY"
+          # Independently resolve the locked universal runtime files, not a possibly newer typing wheelhouse.
+          offline="$work/batoon-$pkg-offline.zip"
+          zip_receipt="$work/offline-smoke.log"
+          python "$GITHUB_WORKSPACE/.github/scripts/offline_bundle_smoke.py" "$WHEEL" --keep-zip "$offline" | tee "$zip_receipt"
+          zip_sha="$(sed -nE 's/^Retained verified offline ZIP SHA-256: ([0-9a-f]{64})$/\1/p' "$zip_receipt")"
+          if ! [[ "$zip_sha" =~ ^[0-9a-f]{64}$ ]]; then
+            echo 'The offline smoke must report exactly one retained ZIP digest.' >&2; exit 1
+          fi
+          # Copy only the exact verified files to an isolated handoff directory.
+          # The upload step receives four literal paths, not a wildcard or checkout.
+          cmp "$SDIST" "$VERIFIED_SDIST"
+          test "$(sha256sum -- "$WHEEL" | cut -d ' ' -f1)" = "$wheel_sha"
+          test "$(sha256sum -- source.tar | cut -d ' ' -f1)" = "$source_sha"
+          handoff="$(mktemp -d "$RUNNER_TEMP/batoon-verified.XXXXXX")"
+          for file in "$VERIFIED_SDIST" "$WHEEL" "$offline"; do
+            test -f "$file" && test ! -L "$file" || exit 1
+            name="$(basename -- "$file")"
+            cp -- "$file" "$handoff/$name"
+            cmp -- "$file" "$handoff/$name"
+          done
+          sdist_name="batoon-$pkg.tar.gz"
+          wheel_name="batoon-$pkg-py3-none-any.whl"
+          zip_name="batoon-$pkg-offline.zip"
+          (
+            cd "$handoff"
+            {
+              sha256sum -- "$sdist_name" "$wheel_name"
+              # Verify the handoff against the smoke receipt, not a newly blessed ZIP digest.
+              printf '%s  %s\n' "$zip_sha" "$zip_name"
+            } > SHA256SUMS
+            sha256sum --check --strict SHA256SUMS
+          )
+          {
+            printf 'sdist=%s\n' "$handoff/$sdist_name"
+            printf 'wheel=%s\n' "$handoff/$wheel_name"
+            printf 'offline=%s\n' "$handoff/$zip_name"
+            printf 'checksums=%s\n' "$handoff/SHA256SUMS"
+          } >> "$GITHUB_OUTPUT"
+          {
+            echo "Rehearsal only. No PyPI publication. Commit: $GITHUB_SHA"
+            echo
+            printf 'Tracked source export SHA-256 (not retained here): %s\n' "$source_sha"
+            echo
+            echo '~~~'
+            cat "$handoff/SHA256SUMS"
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Retain verified files in GitHub Actions only (opt-in)
+        if: ${{ inputs.retain_artifacts && !inputs.publish }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # official v6.0.0
+        with:
+          name: batoon-rehearsal-${{ github.sha }}-${{ github.run_attempt }}
+          path: |
+            ${{ steps.verified.outputs.sdist }}
+            ${{ steps.verified.outputs.wheel }}
+            ${{ steps.verified.outputs.offline }}
+            ${{ steps.verified.outputs.checksums }}
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
   # Reserved job: permanently false until owner approves enabling a real publisher and
   # configures GitHub environment protection plus the matching PyPI pending publisher.
   # Even if this guard were removed, it has neither OIDC permission nor upload code.

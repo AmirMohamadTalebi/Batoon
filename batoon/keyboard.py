@@ -1,11 +1,12 @@
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import ClassVar, Literal, Self
 from urllib.parse import urlsplit
 
 
 ButtonStyle = Literal["primary", "success", "danger"]
 _ButtonPayload = dict[str, str | dict[str, str]]
+_CALLBACK_DATA_MAX_BYTES = 64
 
 
 def _check_web_app_url(value: str) -> None:
@@ -28,7 +29,7 @@ def _check_web_app_url(value: str) -> None:
 def _check_callback_data(data: str) -> None:
     if not isinstance(data, str):
         raise TypeError("Inline callback data must be a string.")
-    if not 1 <= str.__len__(data) <= 64:
+    if not 1 <= str.__len__(data) <= _CALLBACK_DATA_MAX_BYTES:
         raise ValueError("Inline callback data must contain 1 to 64 UTF-8 bytes.")
     try:
         byte_size = len(str.encode(data, "utf-8"))
@@ -36,8 +37,48 @@ def _check_callback_data(data: str) -> None:
         byte_size = None
     if byte_size is None:
         raise ValueError("Inline callback data must contain valid UTF-8 text.")
-    if byte_size > 64:
+    if byte_size > _CALLBACK_DATA_MAX_BYTES:
         raise ValueError("Inline callback data must contain 1 to 64 UTF-8 bytes.")
+
+
+def _check_callback_namespace(namespace: str) -> None:
+    if type(namespace) is not str:
+        raise TypeError("Callback namespace must be a string.")
+    if len(namespace) > _CALLBACK_DATA_MAX_BYTES - 2:
+        raise ValueError("Callback namespace must fit within 62 UTF-8 bytes.")
+    if not namespace.strip() or ":" in namespace:
+        raise ValueError("Callback namespace must be nonblank and cannot contain ':'.")
+    try:
+        _check_callback_data(f"{namespace}:x")
+    except ValueError:
+        raise ValueError("Callback namespace must be valid UTF-8 text within 62 bytes.") from None
+
+
+def callback_value(data: object, *, namespace: str) -> str | None:
+    """Extract the unchanged value of a valid grouped callback, without trusting or dispatching it."""
+    _check_callback_namespace(namespace)
+    if not isinstance(data, str):
+        return None
+    try:
+        _check_callback_data(data)
+    except ValueError:
+        return None
+    prefix, separator, value = str.partition(data, ":")
+    if separator and prefix == namespace and value:
+        return value
+    return None
+
+
+def _check_button_text(value: object, label: str) -> None:
+    if not isinstance(value, str):
+        raise TypeError(f"{label} must be a string.")
+    try:
+        str.encode(value, "utf-8")
+    except UnicodeEncodeError:
+        pass
+    else:
+        return
+    raise ValueError(f"{label} must be valid UTF-8 text.")
 
 
 def _check_copy_text(value: str) -> None:
@@ -56,15 +97,18 @@ def _check_copy_text(value: str) -> None:
 
 @dataclass(frozen=True, slots=True)
 class InlineButton:
-    text: str
-    callback_data: str | None = None
-    url: str | None = None
-    copy_value: str | None = None
-    web_app_url: str | None = None
+    """An inline button. Its label and action payload are omitted from repr()."""
+
+    text: str = field(repr=False)
+    callback_data: str | None = field(default=None, repr=False)
+    url: str | None = field(default=None, repr=False)
+    copy_value: str | None = field(default=None, repr=False)
+    web_app_url: str | None = field(default=None, repr=False)
     is_disabled: bool = False
     style: ButtonStyle | None = None
 
     def __post_init__(self) -> None:
+        _check_button_text(self.text, "Inline button text")
         actions = (self.callback_data, self.url, self.copy_value, self.web_app_url)
         if sum(action is not None for action in actions) + self.is_disabled != 1:
             raise ValueError("An inline button needs exactly one action.")
@@ -72,6 +116,10 @@ class InlineButton:
             raise ValueError("Button style must be primary, success, or danger.")
         if self.callback_data is not None:
             _check_callback_data(self.callback_data)
+        if self.url is not None:
+            _check_button_text(self.url, "Inline link URL")
+            if not str.strip(self.url):
+                raise ValueError("Inline link URL cannot be blank.")
         if self.copy_value is not None:
             _check_copy_text(self.copy_value)
         if self.web_app_url is not None:
@@ -84,7 +132,32 @@ class InlineButton:
         return cls(text, callback_data=data, style=style)
 
     @classmethod
+    def callback_group(
+        cls, text: str, namespace: str, value: str | int, *, style: ButtonStyle | None = None,
+    ) -> Self:
+        """Build a button with literal namespace:value data; no route is registered."""
+        _check_callback_namespace(namespace)
+        if type(value) is int:
+            # Even a 64-digit decimal cannot require this many bits. Avoid converting giant IDs.
+            if value.bit_length() > _CALLBACK_DATA_MAX_BYTES * 4:
+                raise ValueError("Inline callback data must contain 1 to 64 UTF-8 bytes.")
+            suffix = str(value)
+        elif isinstance(value, str):
+            if str.__len__(value) > _CALLBACK_DATA_MAX_BYTES:
+                raise ValueError("Inline callback data must contain 1 to 64 UTF-8 bytes.")
+            suffix = str.__str__(value)
+        else:
+            raise TypeError("Grouped callback value must be a string or integer.")
+        if not suffix:
+            raise ValueError("Grouped callback value cannot be empty.")
+        if len(namespace) + 1 + len(suffix) > _CALLBACK_DATA_MAX_BYTES:
+            raise ValueError("Inline callback data must contain 1 to 64 UTF-8 bytes.")
+        return cls.callback(text, f"{namespace}:{suffix}", style=style)
+
+    @classmethod
     def link(cls, text: str, url: str, *, style: ButtonStyle | None = None) -> Self:
+        if url is None:
+            raise TypeError("Inline link URL must be a string.")
         return cls(text, url=url, style=style)
 
     @classmethod
@@ -142,6 +215,42 @@ class InlineKeyboard:
             raise TypeError("An inline keyboard accepts only InlineRow objects.")
         self._rows = list(rows)
 
+    @classmethod
+    def paginate(
+        cls, items: Sequence[InlineButton], *, namespace: str, page: int = 1,
+        page_size: int = 8, columns: int = 2,
+    ) -> Self:
+        """Build one 1-based page and adjacent-page callbacks, without sending or storing anything."""
+        if type(namespace) is not str:
+            raise TypeError("Pagination namespace must be a string.")
+        if not namespace.strip() or ":" in namespace:
+            raise ValueError("Pagination namespace must be nonblank and cannot contain ':'.")
+        if any(type(value) is not int for value in (page, page_size, columns)):
+            raise TypeError("Page, page_size, and columns must be integers.")
+        if page < 1 or page_size < 1:
+            raise ValueError("Page and page_size must be positive.")
+        if not 1 <= columns <= InlineRow.MAX_BUTTONS:
+            raise ValueError(f"Columns must be between 1 and {InlineRow.MAX_BUTTONS}.")
+        if not isinstance(items, Sequence) or isinstance(items, (str, bytes, bytearray)):
+            raise TypeError("Pagination items must be a sequence of InlineButton objects.")
+
+        pages = max(1, (len(items) + page_size - 1) // page_size)
+        if page > pages:
+            raise ValueError("Page is outside the available range.")
+        # Validate the longest possible page callback, even when this page has no arrows.
+        _check_callback_data(f"{namespace}:{pages}")
+        start = (page - 1) * page_size
+        visible = tuple(items[start:start + page_size])
+        rows = [InlineRow(*visible[index:index + columns]) for index in range(0, len(visible), columns)]
+        navigation = []
+        if page > 1:
+            navigation.append(InlineButton.callback("‹", f"{namespace}:{page - 1}"))
+        if page < pages:
+            navigation.append(InlineButton.callback("›", f"{namespace}:{page + 1}"))
+        if navigation:
+            rows.append(InlineRow(*navigation))
+        return cls(*rows)
+
     def row(self, *buttons: InlineButton) -> Self:
         self._rows.append(InlineRow(*buttons))
         return self
@@ -154,20 +263,19 @@ _ReplyButtonPayload = dict[str, str | bool | dict[str, str]]
 
 
 def _check_reply_button_text(text: str) -> None:
-    if not isinstance(text, str):
-        raise TypeError("Reply keyboard button text must be a string.")
-    if not text.strip():
+    _check_button_text(text, "Reply keyboard button text")
+    if not str.strip(text):
         raise ValueError("Reply keyboard button text cannot be empty.")
 
 
 @dataclass(frozen=True, slots=True)
 class KeyboardButton:
-    """A text or special-action button in a Bale reply keyboard."""
+    """A Bale reply button. Its label and web app URL are omitted from repr()."""
 
-    text: str
+    text: str = field(repr=False)
     request_contact: bool = False
     request_location: bool = False
-    web_app_url: str | None = None
+    web_app_url: str | None = field(default=None, repr=False)
     style: ButtonStyle | None = None
 
     def __post_init__(self) -> None:
@@ -220,6 +328,20 @@ class ReplyKeyboardMarkup:
             if isinstance(row, (str, bytes, bytearray)) or not isinstance(row, Sequence):
                 raise TypeError("A reply keyboard row must be a sequence of buttons.")
             self.row(*row)
+
+    @classmethod
+    def from_buttons(cls, buttons: Sequence[_ReplyButton], *, columns: int = 2) -> Self:
+        """Group a nonempty flat sequence into rows, preserving input order."""
+        if type(columns) is not int:
+            raise TypeError("Reply keyboard columns must be an integer.")
+        if columns <= 0:
+            raise ValueError("Reply keyboard columns must be positive.")
+        if not isinstance(buttons, Sequence) or isinstance(buttons, (str, bytes, bytearray)):
+            raise TypeError("Reply keyboard buttons must be a sequence of buttons.")
+        flat = tuple(buttons)
+        if not flat:
+            raise ValueError("A reply keyboard needs at least one button.")
+        return cls(*(flat[index:index + columns] for index in range(0, len(flat), columns)))
 
     def row(self, *buttons: _ReplyButton) -> Self:
         if not buttons:

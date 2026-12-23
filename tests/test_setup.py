@@ -89,7 +89,10 @@ class BotFromEnvTests(unittest.IsolatedAsyncioTestCase):
         class CustomBot(bt.Bot):
             pass
 
-        with patch.dict(os.environ, {"BALE_BOT_TOKEN": "SYNTHETIC"}, clear=True):
+        env = {"BALE_BOT_TOKEN": "SYNTHETIC"}
+        if os.name == "nt":
+            env["SystemRoot"] = os.environ["SystemRoot"]  # Required by Windows TLS initialization.
+        with patch.dict(os.environ, env, clear=True):
             bot = CustomBot.from_env()
             self.assertIsInstance(bot, CustomBot)
             async with bot:
@@ -166,7 +169,10 @@ class RunPollingTests(unittest.TestCase):
         ])
 
     def test_invalid_timeout_leaves_owned_client_open_and_performs_no_api_request(self):
-        with patch.dict(os.environ, {}, clear=True):
+        env = {}
+        if os.name == "nt":
+            env["SystemRoot"] = os.environ["SystemRoot"]  # Required by Windows TLS initialization.
+        with patch.dict(os.environ, env, clear=True):
             bot = bt.Bot("SYNTHETIC")
         self.addCleanup(lambda: asyncio.run(bot.aclose()))
         bot.call = AsyncMock()

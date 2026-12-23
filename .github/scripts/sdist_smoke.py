@@ -1,18 +1,29 @@
 """Build and smoke-test an sdist made only from the tracked HEAD export."""
+import argparse
+from collections import Counter
+from email import message_from_bytes
 import hashlib
+from io import BytesIO
 import os
 from pathlib import Path, PurePosixPath
+import re
 import shutil
 import subprocess
 import sys
 import tarfile
 import tempfile
+import tomllib
+import unicodedata
 
 
 REPO = Path(__file__).resolve().parents[2]
+_VERSION_FIELD = re.compile(r"[0-9]+(?:\.[0-9]+)*(?:(?:a|b|rc)[0-9]+)?(?:\.post[0-9]+)?(?:\.dev[0-9]+)?")
+_WINDOWS_RESERVED = {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"} | {
+    f"{prefix}{digit}" for prefix in ("COM", "LPT") for digit in "123456789¹²³"
+}
 SOURCE_ROOT_FILES = {
-    "MANIFEST.in", "README.md", "mkdocs.yml", "pyproject.toml",
-    "requirements-docs.txt", "requirements-types.txt",
+    "LICENSE", "MANIFEST.in", "README.md", "pyproject.toml",
+    "requirements-types.txt",
 }
 BACKEND_FILES = {
     "PKG-INFO", "setup.cfg", "batoon.egg-info/PKG-INFO", "batoon.egg-info/SOURCES.txt",
@@ -24,13 +35,23 @@ BACKEND_FILES = {
 def regular_files(archive):
     files = {}
     seen = set()
+    nodes = {}
     for member in archive.getmembers():
         name = member.name.rstrip("/") if member.isdir() else member.name
-        if ("\\" in name or ":" in name
-                or any(part in {"", ".", ".."} for part in name.split("/"))):
+        parts = name.split("/")
+        if any(part in {"", ".", ".."} or part.endswith((".", " "))
+               or part.partition(".")[0].rstrip(" ").upper() in _WINDOWS_RESERVED
+               or any(char in '<>:"\\|?*' or ord(char) < 32 or ord(char) == 127 for char in part)
+               for part in parts):
             raise ValueError("Source archive contains an unsafe path.")
         if name in seen or not (member.isfile() or member.isdir()):
             raise ValueError("Source archive contains duplicate or nonregular entries.")
+        for index in range(1, len(parts) + 1):
+            prefix = "/".join(parts[:index])
+            key = unicodedata.normalize("NFC", prefix).casefold()
+            node = (prefix, member.isdir() or index < len(parts))
+            if nodes.setdefault(key, node) != node:
+                raise ValueError("Source archive paths collide on a supported filesystem.")
         seen.add(name)
         if member.isfile():
             files[name] = member
@@ -40,7 +61,7 @@ def regular_files(archive):
 def tracked_source_digests(archive):
     sources = {}
     for name, member in regular_files(archive).items():
-        if name in SOURCE_ROOT_FILES or PurePosixPath(name).parts[0] in {"batoon", "docs", "tests"}:
+        if name in SOURCE_ROOT_FILES or PurePosixPath(name).parts[0] in {"batoon", "tests"}:
             sources[name] = member_digest(archive, member)
     return sources
 
@@ -53,15 +74,49 @@ def member_digest(archive, member):
         return hashlib.file_digest(stream, "sha256").digest()
 
 
-def verify_sdist(archive, root, tracked):
+def _check_sdist_metadata(archive, member, expected_version, expected_python, expected_dependencies):
+    if member.size > 2 * 1024 * 1024:
+        raise ValueError("The sdist metadata is unexpectedly large.")
+    stream = archive.extractfile(member)
+    if stream is None:
+        raise ValueError("The sdist metadata could not be read.")
+    with stream:
+        metadata = message_from_bytes(stream.read())
+    if (metadata.get_all("License-Expression") != ["LicenseRef-Batoon-Use-1.0"]
+            or metadata.get_all("License-File") != ["LICENSE"]):
+        raise ValueError("The sdist must declare the exact Batoon license expression and file.")
+    if (metadata.defects or (expected_version is not None and (
+            metadata.get_all("Name") != ["batoon"] or metadata.get_all("Version") != [expected_version]))
+            or (expected_python is not None and metadata.get_all("Requires-Python") != [expected_python])):
+        raise ValueError("The sdist metadata identity does not match the tracked release.")
+    if expected_dependencies is not None:
+        # Import only for dependency verification; archive inventory can be read
+        # before the rehearsal installs its maintainer tooling.
+        from packaging.requirements import InvalidRequirement, Requirement
+
+        try:
+            declared = Counter(Requirement(value) for value in expected_dependencies)
+            actual = Counter(Requirement(value) for value in metadata.get_all("Requires-Dist", []))
+        except (InvalidRequirement, TypeError):
+            raise ValueError("The sdist has invalid dependency metadata.") from None
+        dynamic = {value.strip().casefold() for value in metadata.get_all("Dynamic", [])}
+        if actual != declared or "requires-dist" in dynamic:
+            raise ValueError("The sdist direct dependencies do not match the tracked project metadata.")
+
+
+def verify_sdist(archive, root, tracked, *, expected_version=None, expected_python=None,
+                 expected_dependencies=None):
+    if expected_version is not None and (not _VERSION_FIELD.fullmatch(expected_version)
+                                         or root != f"batoon-{expected_version}"):
+        raise ValueError("The sdist root must match the exact expected Batoon version.")
     members = regular_files(archive)
     expected = tracked.keys()
     required = SOURCE_ROOT_FILES | {
-        "batoon/__main__.py", "batoon/py.typed", "docs/stylesheets/batoon.css",
+        "batoon/__main__.py", "batoon/py.typed", "tests/guide_fixture.py", "tests/fixtures/guide_examples.json",
         "tests/test_cli.py", "tests/typing/consumer.py",
     }
     if not required <= expected:
-        raise ValueError("Tracked sources are missing required package, docs or typing fixtures.")
+        raise ValueError("Tracked sources are missing required package or test fixtures.")
     prefix = root + "/"
     if any(not name.startswith(prefix) for name in members):
         raise ValueError("The sdist must contain one named source root.")
@@ -80,12 +135,51 @@ def verify_sdist(archive, root, tracked):
             raise ValueError("The sdist contains a forbidden hidden, credential or database file.")
         if member_digest(archive, relative[name]) != tracked[name]:
             raise ValueError("The sdist changed tracked source file contents.")
+    _check_sdist_metadata(archive, relative["PKG-INFO"], expected_version, expected_python, expected_dependencies)
+    generated = relative.get("batoon.egg-info/PKG-INFO")
+    if generated is not None:
+        _check_sdist_metadata(archive, generated, expected_version, expected_python, expected_dependencies)
     return len(expected)
 
 
-def smoke(scratch):
+def retain_artifacts(parent, artifacts):
+    """Keep a new private set only if all three files still match known digests."""
+    payloads = {}
+    digests = {}
+    for path, digest in artifacts:
+        if path.is_symlink() or not path.is_file() or path.name in payloads:
+            raise ValueError("Retained inputs must be unique regular source and package files.")
+        data = path.read_bytes()
+        if hashlib.sha256(data).hexdigest() != digest:
+            raise ValueError("A verified source or package file changed before retention.")
+        payloads[path.name] = data
+        digests[path.name] = digest
+    manifest = "".join(f"{value}  {name}\n" for name, value in sorted(digests.items())).encode("ascii")
+    destination = Path(tempfile.mkdtemp(prefix="batoon-verified-", dir=parent))
+    try:
+        for name, data in (*payloads.items(), ("SHA256SUMS", manifest)):
+            path = destination / name
+            with path.open("xb") as stream:
+                stream.write(data)
+            if path.read_bytes() != data:
+                raise ValueError("A retained file did not match the exact verified bytes.")
+    except BaseException as error:
+        try:
+            shutil.rmtree(destination)
+        except OSError:
+            error.add_note("Could not remove the incomplete local retention directory.")
+        raise
+    return destination
+
+
+def _digest(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def smoke(scratch, keep_artifacts=None):
     env = {name: value for name, value in os.environ.items()
-           if name.upper() not in {"BALE_BOT_TOKEN", "PYTHONPATH", "PYTHONHOME"}}
+           if name.upper() not in {"PYTHONPATH", "PYTHONHOME"} and not name.upper().endswith("_BOT_TOKEN")}
 
     def run(*args):
         subprocess.run([sys.executable, "-I", "-m", *args], cwd=scratch, env=env,
@@ -95,44 +189,80 @@ def smoke(scratch):
     with export.open("wb") as stream:
         subprocess.run(["git", "archive", "--format=tar", "HEAD"], cwd=REPO, stdout=stream,
                        check=True, timeout=60)
+    export_digest = _digest(export) if keep_artifacts is not None else None
     checkout = scratch / "checkout"
     with tarfile.open(export) as archive:
         tracked = tracked_source_digests(archive)
         archive.extractall(checkout, filter="data")
+    wheel_smoke_source = (checkout / ".github" / "scripts" / "wheel_smoke.py").read_bytes()
+    project_metadata = tomllib.loads((checkout / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+    expected_version = project_metadata["version"]
+    if project_metadata["name"] != "batoon" or not _VERSION_FIELD.fullmatch(expected_version):
+        raise ValueError("Expected Batoon's canonical public package name and version.")
 
     release = scratch / "source archive"
     run("build", "--sdist", "--outdir", str(release), str(checkout))
-    sdists = list(release.glob("batoon-*.tar.gz"))
-    if len(sdists) != 1:
-        raise ValueError("Expected exactly one Batoon source distribution.")
-    sdist = sdists[0]
-    with sdist.open("rb") as package:
-        sdist_digest = hashlib.file_digest(package, "sha256").hexdigest()
+    root = f"batoon-{expected_version}"
+    candidate = release / f"{root}.tar.gz"
+    if set(release.iterdir()) != {candidate} or candidate.is_symlink() or not candidate.is_file():
+        raise ValueError("Expected only the exact regular Batoon source distribution for this version.")
+    sdist_data = candidate.read_bytes()
+    sdist_digest = hashlib.sha256(sdist_data).hexdigest()
     print(f"Source distribution SHA-256: {sdist_digest}", flush=True)
     extracted = scratch / "extracted"
-    root = sdist.name.removesuffix(".tar.gz")
-    with tarfile.open(sdist) as archive:
-        count = verify_sdist(archive, root, tracked)
+    with tarfile.open(fileobj=BytesIO(sdist_data), mode="r:gz") as archive:
+        count = verify_sdist(archive, root, tracked, expected_version=expected_version,
+                             expected_python=project_metadata["requires-python"],
+                             expected_dependencies=project_metadata.get("dependencies", []))
         archive.extractall(extracted, filter="data")
     print(f"Verified tracked source distribution: {count} files plus backend metadata.", flush=True)
 
     source = extracted / root
+    verified = scratch / "verified source archive"
+    verified.mkdir()
+    sdist = verified / candidate.name
+    sdist.write_bytes(sdist_data)
+    del sdist_data
     wheelhouse = scratch / "wheelhouse"
     run("pip", "wheel", "--disable-pip-version-check", "--wheel-dir", str(wheelhouse), str(sdist),
         "--requirement", str(source / "requirements-types.txt"))
 
+    if keep_artifacts is not None:
+        wheel = wheelhouse / f"batoon-{expected_version}-py3-none-any.whl"
+        if wheel.is_symlink() or not wheel.is_file():
+            raise ValueError("Missing the exact regular Batoon wheel to smoke and retain.")
+        wheel_digest = _digest(wheel)
+
     # The helper is CI-only, not in the sdist. Put it beside the unpacked sdist
     # fixtures *after* the wheel build, so its strict consumer comes from that sdist.
+    # Take the helper itself from the frozen export, not the mutable worktree.
     helper = source / ".github" / "scripts" / "wheel_smoke.py"
     helper.parent.mkdir(parents=True)
-    shutil.copyfile(REPO / ".github" / "scripts" / "wheel_smoke.py", helper)
+    helper.write_bytes(wheel_smoke_source)
     subprocess.run([sys.executable, "-I", str(helper), "--type-smoke", "--wheelhouse", str(wheelhouse)],
                    cwd=scratch, env=env, check=True, timeout=240)
+    if keep_artifacts is not None:
+        assert export_digest is not None
+        retained = retain_artifacts(keep_artifacts, (
+            (export, export_digest), (sdist, sdist_digest), (wheel, wheel_digest),
+        ))
+        print(f"Retained verified source export, sdist and installed wheel: {retained}", flush=True)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--keep-artifacts", type=Path,
+                        help="after passing smoke, keep exact files in a new subdirectory of this private directory")
+    options = parser.parse_args(argv)
+    keep = options.keep_artifacts
+    if keep is not None and (keep.is_symlink() or not keep.is_dir()):
+        parser.error("--keep-artifacts needs an existing regular directory, not a symlink")
+    try:
+        with tempfile.TemporaryDirectory(prefix="Batoon sdist smoke ") as directory:
+            smoke(Path(directory), keep)
+    except (OSError, ValueError, tarfile.TarError, subprocess.SubprocessError) as error:
+        raise SystemExit(f"Batoon sdist smoke failed: {error}") from None
 
 
 if __name__ == "__main__":
-    try:
-        with tempfile.TemporaryDirectory(prefix="Batoon sdist smoke ") as directory:
-            smoke(Path(directory))
-    except (OSError, ValueError, tarfile.TarError, subprocess.SubprocessError) as error:
-        raise SystemExit(f"Batoon sdist smoke failed: {error}") from None
+    main()

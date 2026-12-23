@@ -4,12 +4,13 @@ import json
 import math
 from dataclasses import dataclass, field
 from threading import Lock
-from typing import Protocol, TypeAlias
+from typing import Protocol, TypeAlias, TypeVar, overload
 
 _JSONValue: TypeAlias = (
     str | int | float | bool | None | list["_JSONValue"] | dict[str, "_JSONValue"]
 )
 _StateData: TypeAlias = dict[str, _JSONValue]
+_DefaultT = TypeVar("_DefaultT")
 
 
 @dataclass(frozen=True, slots=True)
@@ -42,6 +43,46 @@ class TransitionStateStore(ABC):
         """Replace name and data iff the current name matches; None expects no record."""
 
 
+class UpdatingStateStore(ABC):
+    """Opt in to atomic data updates without changing the existing store protocols."""
+
+    @abstractmethod
+    async def update_data(
+        self, chat_id: int, user_id: int, data: _StateData, *, expected: str | None = None,
+    ) -> ConversationState | None:
+        """Shallow-merge into an existing record, optionally matching its state name."""
+
+
+class RemovingStateStore(ABC):
+    """Opt in to atomic removal of selected data keys on an existing state."""
+
+    @abstractmethod
+    async def remove_data(
+        self, chat_id: int, user_id: int, *keys: str, expected: str | None = None,
+    ) -> ConversationState | None:
+        """Remove named top-level keys, optionally matching the current state name."""
+
+
+class ConditionalClearStateStore(ABC):
+    """Opt in to deleting a conversation only when its current state name matches."""
+
+    @abstractmethod
+    async def clear_if(self, chat_id: int, user_id: int, expected: str) -> bool:
+        """Return True only when the matching state was removed atomically."""
+
+
+def _bool_state_result(result: object, operation: str) -> bool:
+    if type(result) is not bool:
+        raise TypeError(f"State store {operation}() must return a boolean.")
+    return result
+
+
+def _optional_state_result(result: object, operation: str) -> ConversationState | None:
+    if result is None or isinstance(result, ConversationState):
+        return result
+    raise TypeError(f"State store {operation}() must return a ConversationState or None.")
+
+
 @dataclass(frozen=True, slots=True)
 class BoundState:
     """Explicit state operations for one captured conversation key."""
@@ -49,20 +90,67 @@ class BoundState:
     _key: tuple[int, int] = field(repr=False)
 
     async def get(self) -> ConversationState | None:
-        return await self._store.get(*self._key)
+        return _optional_state_result(await self._store.get(*self._key), "get")
+
+    async def is_stage(self, name: str) -> bool:
+        """Check a stage in one snapshot; this does not reserve or change it."""
+        _validate_state_name(name)
+        current = await self.get()
+        return current is not None and current.state == name
+
+    @overload
+    async def data_value(self, key: str) -> _JSONValue: ...
+
+    @overload
+    async def data_value(self, key: str, *, default: _DefaultT) -> _JSONValue | _DefaultT: ...
+
+    async def data_value(self, key: str, *, default: _DefaultT | None = None) -> _JSONValue | _DefaultT:
+        """Read one top-level value; use default only if the key or record is absent."""
+        if type(key) is not str:
+            raise TypeError("State data keys must be strings.")
+        _validate_utf8(key)
+        current = await self.get()
+        return default if current is None else current.data.get(key, default)
 
     async def set(self, state: str, *, data: _StateData | None = None) -> None:
         await self._store.set(*self._key, state, data=data)
 
     async def clear(self) -> bool:
-        return await self._store.clear(*self._key)
+        return _bool_state_result(await self._store.clear(*self._key), "clear")
+
+    async def clear_if(self, expected: str) -> bool:
+        """Clear only if this conversation is still at the specified stage."""
+        if not isinstance(self._store, ConditionalClearStateStore):
+            raise NotImplementedError("This state store does not support atomic conditional clearing.")
+        _validate_state_name(expected)
+        return _bool_state_result(await self._store.clear_if(*self._key, expected), "clear_if")
 
     async def transition(
         self, expected: str | None, new_state: str, *, data: _StateData | None = None,
     ) -> bool:
         if not isinstance(self._store, TransitionStateStore):
             raise NotImplementedError("This state store does not support atomic transitions.")
-        return await self._store.transition(*self._key, expected, new_state, data=data)
+        return _bool_state_result(
+            await self._store.transition(*self._key, expected, new_state, data=data), "transition",
+        )
+
+    async def update_data(
+        self, data: _StateData, *, expected: str | None = None,
+    ) -> ConversationState | None:
+        """Shallow-merge data without replacing the state name or creating a record."""
+        if not isinstance(self._store, UpdatingStateStore):
+            raise NotImplementedError("This state store does not support atomic data updates.")
+        return _optional_state_result(
+            await self._store.update_data(*self._key, data, expected=expected), "update_data",
+        )
+
+    async def remove_data(self, *keys: str, expected: str | None = None) -> ConversationState | None:
+        """Remove selected data keys without replacing the state name or creating a record."""
+        if not isinstance(self._store, RemovingStateStore):
+            raise NotImplementedError("This state store does not support atomic data removal.")
+        return _optional_state_result(
+            await self._store.remove_data(*self._key, *keys, expected=expected), "remove_data",
+        )
 
 
 def _state_key(chat_id: int, user_id: int) -> tuple[int, int]:
@@ -75,7 +163,11 @@ def _validate_utf8(value: str) -> None:
     try:
         value.encode("utf-8")
     except UnicodeEncodeError:
-        raise ValueError("State strings must be valid UTF-8.") from None
+        pass
+    else:
+        return
+    # Do not keep an encoding exception containing the original private value.
+    raise ValueError("State strings must be valid UTF-8.")
 
 
 def _validate_json(value: object, ancestors: set[int]) -> None:
@@ -118,13 +210,15 @@ def _validate_state_name(state: str) -> None:
 
 def _encode_state(state: str, data: _StateData | None) -> tuple[str, str]:
     _validate_state_name(state)
-    if data is None:
-        data = {}
+    return state, _encode_data({} if data is None else data)
+
+
+def _encode_data(data: _StateData) -> str:
     if type(data) is not dict:
         raise TypeError("State data must be a JSON object.")
     try:
         _validate_json(data, set())
-        return state, json.dumps(data, allow_nan=False)
+        return json.dumps(data, allow_nan=False)
     except RecursionError:
         raise ValueError("State data is nested too deeply.") from None
 
@@ -138,7 +232,35 @@ def _transition_data(expected: str | None, new_state: str, data: _StateData | No
     return record
 
 
-class MemoryStateStore(TransitionStateStore):
+def _prepare_update(data: _StateData, expected: str | None) -> _StateData:
+    if expected is not None:
+        _validate_state_name(expected)
+    # Detach nested caller-owned values before acquiring a lock or starting a worker.
+    snapshot: _StateData = json.loads(_encode_data(data))
+    return snapshot
+
+
+def _prepare_removal(keys: tuple[str, ...], expected: str | None) -> frozenset[str]:
+    if expected is not None:
+        _validate_state_name(expected)
+    if not keys:
+        raise ValueError("Provide at least one state data key to remove.")
+    for key in keys:
+        if type(key) is not str:
+            raise TypeError("State data keys must be strings.")
+        _validate_utf8(key)
+    return frozenset(keys)
+
+
+def _remove_keys(data: _StateData, keys: frozenset[str]) -> bool:
+    """Remove keys from a detached snapshot; report whether any key was present."""
+    before = len(data)
+    for key in keys:
+        data.pop(key, None)
+    return len(data) != before
+
+
+class MemoryStateStore(TransitionStateStore, UpdatingStateStore, RemovingStateStore, ConditionalClearStateStore):
     """In-process state. Operations do not suspend; the last completed set wins."""
 
     def __init__(self) -> None:
@@ -167,6 +289,16 @@ class MemoryStateStore(TransitionStateStore):
         with self._lock:
             return self._states.pop(key, None) is not None
 
+    async def clear_if(self, chat_id: int, user_id: int, expected: str) -> bool:
+        key = _state_key(chat_id, user_id)
+        _validate_state_name(expected)
+        with self._lock:
+            current = self._states.get(key)
+            if current is None or current[0] != expected:
+                return False
+            del self._states[key]
+            return True
+
     async def transition(
         self, chat_id: int, user_id: int, expected: str | None, new_state: str, *,
         data: _StateData | None = None,
@@ -179,3 +311,33 @@ class MemoryStateStore(TransitionStateStore):
                 return False
             self._states[key] = record
             return True
+
+    async def update_data(
+        self, chat_id: int, user_id: int, data: _StateData, *, expected: str | None = None,
+    ) -> ConversationState | None:
+        key = _state_key(chat_id, user_id)
+        patch = _prepare_update(data, expected)
+        with self._lock:
+            current = self._states.get(key)
+            if current is None or (expected is not None and current[0] != expected):
+                return None
+            name, encoded = current
+            merged: _StateData = json.loads(encoded)
+            merged.update(patch)
+            self._states[key] = (name, _encode_data(merged))
+            return ConversationState(name, merged)
+
+    async def remove_data(
+        self, chat_id: int, user_id: int, *keys: str, expected: str | None = None,
+    ) -> ConversationState | None:
+        key = _state_key(chat_id, user_id)
+        removal = _prepare_removal(keys, expected)
+        with self._lock:
+            current = self._states.get(key)
+            if current is None or (expected is not None and current[0] != expected):
+                return None
+            name, encoded = current
+            data: _StateData = json.loads(encoded)
+            if _remove_keys(data, removal):
+                self._states[key] = (name, _encode_data(data))
+            return ConversationState(name, data)

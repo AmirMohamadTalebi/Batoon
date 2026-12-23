@@ -1,9 +1,11 @@
 """Typed items accepted by Bale's sendMediaGroup (photos and videos only)."""
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
+import os
 from pathlib import Path
-from typing import Any, BinaryIO
+import stat
+from typing import Any, BinaryIO, TypeVar
 
 
 @dataclass(frozen=True, slots=True)
@@ -22,6 +24,40 @@ class AlbumVideo:
     thumbnail: Path | None = None
 
 
+_T = TypeVar("_T")
+
+
+def _wire_text(value: str, label: str) -> None:
+    if any(0xD800 <= ord(char) <= 0xDFFF for char in value):
+        raise ValueError(f"{label} must contain valid Unicode text.")
+
+
+def _local_io(operation: Callable[[], _T], label: str) -> _T:
+    # Path errors can contain private directory names. Preserve meaningful error
+    # types, but use an item/field label and do not retain the original exception.
+    error: Exception
+    try:
+        return operation()
+    except (FileNotFoundError, NotADirectoryError):
+        error = FileNotFoundError(f"{label} file was not found.")
+    except IsADirectoryError:
+        error = IsADirectoryError(f"{label} must be a regular file, not a directory.")
+    except PermissionError:
+        error = PermissionError(f"{label} file cannot be accessed.")
+    except OSError:
+        error = OSError(f"{label} file could not be inspected or opened.")
+    except ValueError:
+        error = ValueError(f"{label} requires a valid local path.")
+    raise error
+
+
+def _require_regular_file(mode: int, label: str) -> None:
+    if stat.S_ISDIR(mode):
+        raise IsADirectoryError(f"{label} must be a regular file, not a directory.")
+    if not stat.S_ISREG(mode):
+        raise ValueError(f"{label} must be a regular file.")
+
+
 @contextmanager
 def _prepare_album(
     media: Sequence[AlbumPhoto | AlbumVideo],
@@ -31,47 +67,61 @@ def _prepare_album(
     if not media:
         raise ValueError("Add at least one photo or video to the album.")
     entries: list[dict[str, Any]] = []
-    paths: dict[str, Path] = {}
+    paths: dict[str, tuple[Path, str]] = {}
 
-    def source(value: str | Path, field: str) -> str:
+    def source(value: str | Path, field: str, label: str) -> str:
         if isinstance(value, Path):
-            paths[field] = value
+            _wire_text(value.name, f"{label} filename")
+            paths[field] = (value, label)
             return "attach://" + field
         if not isinstance(value, str):
-            raise TypeError("Use a file_id, URL or pathlib.Path for album media.")
-        if not value.strip() or value.startswith("attach://"):
-            raise ValueError("Use a non-empty file_id or URL; for uploads pass a pathlib.Path.")
+            raise TypeError(f"{label} must be a file ID, URL or pathlib.Path.")
+        if not value.strip() or value.lstrip().casefold().startswith("attach://"):
+            raise ValueError(f"{label} must be a nonblank file ID or URL; use a pathlib.Path for uploads.")
+        _wire_text(value, label)
         return value
 
     for index, item in enumerate(media):
+        label = f"Album item {index + 1}"
         if not isinstance(item, (AlbumPhoto, AlbumVideo)):
-            raise TypeError("Bale albums accept only AlbumPhoto and AlbumVideo.")
+            raise TypeError(f"{label} must be AlbumPhoto or AlbumVideo.")
         entry: dict[str, Any] = {
             "type": "photo" if isinstance(item, AlbumPhoto) else "video",
-            "media": source(item.media, f"media_{index}"),
+            "media": source(item.media, f"media_{index}", f"{label} media"),
         }
         if item.caption is not None:
             if not isinstance(item.caption, str):
-                raise TypeError("caption must be a string.")
+                raise TypeError(f"{label} caption must be a string.")
             if len(item.caption) > 1024:
-                raise ValueError("Album captions cannot exceed 1024 characters.")
+                raise ValueError(f"{label} caption cannot exceed 1024 characters.")
+            _wire_text(item.caption, f"{label} caption")
             entry["caption"] = item.caption
         if isinstance(item, AlbumVideo):
             for key in ("width", "height", "duration"):
                 value = getattr(item, key)
                 if value is not None:
                     if type(value) is not int:
-                        raise TypeError(f"{key} must be an integer.")
+                        raise TypeError(f"{label} {key} must be an integer.")
+                    if value < 0:
+                        raise ValueError(f"{label} {key} must be non-negative.")
                     entry[key] = value
             if item.thumbnail is not None:
                 if not isinstance(item.thumbnail, Path) or not isinstance(item.media, Path):
-                    raise ValueError("A video thumbnail requires a local video and a local JPEG Path.")
-                entry["thumbnail"] = source(item.thumbnail, f"thumb_{index}")
+                    raise ValueError(f"{label} thumbnail requires a local video and a local JPEG Path.")
+                entry["thumbnail"] = source(item.thumbnail, f"thumb_{index}", f"{label} thumbnail")
         entries.append(entry)
 
+    checked: dict[str, tuple[Path, str]] = {}
+    for name, (path, label) in paths.items():
+        anchored = _local_io(path.absolute, label)
+        _require_regular_file(_local_io(anchored.stat, label).st_mode, label)
+        checked[name] = (anchored, label)
+
     with ExitStack() as stack:
-        files: dict[str, tuple[str, BinaryIO]] = {
-            name: (path.name, stack.enter_context(path.open("rb")))
-            for name, path in paths.items()
-        }
+        files: dict[str, tuple[str, BinaryIO]] = {}
+        for name, (path, label) in checked.items():
+            stream = stack.enter_context(_local_io(lambda: path.open("rb"), label))
+            # Recheck what was actually opened, not just what the path named.
+            _require_regular_file(_local_io(lambda: os.fstat(stream.fileno()), label).st_mode, label)
+            files[name] = (path.name, stream)
         yield entries, files

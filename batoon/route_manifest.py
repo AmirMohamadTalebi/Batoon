@@ -28,6 +28,49 @@ class CallbackLane:
 
 
 @dataclass(frozen=True, slots=True)
+class RouteSummary:
+    """Counts-only Router snapshot, suitable for diagnostics without disclosing route keys."""
+
+    included_routers: int
+    command_keys: int
+    command_aliases: int
+    message_filters: int
+    edited_message_filters: int
+    callback_keys: int
+    callback_groups: int
+    message_fallback: bool
+    edited_message_fallback: bool
+    callback_fallback: bool
+    pre_checkout_handler: bool
+
+    @property
+    def route_count(self) -> int:
+        """Count effective registration slots, not unique handlers or included routers."""
+        return sum((
+            self.command_keys, self.message_filters, self.edited_message_filters, self.callback_keys,
+            self.callback_groups, self.message_fallback, self.edited_message_fallback,
+            self.callback_fallback, self.pre_checkout_handler,
+        ))
+
+    def to_dict(self) -> dict[str, int | bool]:
+        """Return a new, JSON-serializable dictionary containing only counts and flags."""
+        return {
+            "included_routers": self.included_routers,
+            "command_keys": self.command_keys,
+            "command_aliases": self.command_aliases,
+            "message_filters": self.message_filters,
+            "edited_message_filters": self.edited_message_filters,
+            "callback_keys": self.callback_keys,
+            "callback_groups": self.callback_groups,
+            "message_fallback": self.message_fallback,
+            "edited_message_fallback": self.edited_message_fallback,
+            "callback_fallback": self.callback_fallback,
+            "pre_checkout_handler": self.pre_checkout_handler,
+            "route_count": self.route_count,
+        }
+
+
+@dataclass(frozen=True, slots=True)
 class RouteManifest:
     """A detached snapshot of supported routes in a configured Router."""
     commands: tuple[CommandRoute, ...]
