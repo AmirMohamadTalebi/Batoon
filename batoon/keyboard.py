@@ -235,8 +235,9 @@ class InlineKeyboard:
     def paginate(
         cls, items: Sequence[InlineButton], *, namespace: str, page: int = 1,
         page_size: int = 8, columns: int = 2,
+        previous_text: str = "‹", next_text: str = "›",
     ) -> Self:
-        """Build one 1-based page and adjacent-page callbacks, without sending or storing anything."""
+        """Build one 1-based page with optionally customized navigation labels, without I/O."""
         if type(namespace) is not str:
             raise TypeError("Pagination namespace must be a string.")
         if not namespace.strip() or ":" in namespace:
@@ -253,6 +254,11 @@ class InlineKeyboard:
         pages = max(1, (len(items) + page_size - 1) // page_size)
         if page > pages:
             raise ValueError("Page is outside the available range.")
+        # Validate navigation configuration even when this page has no arrows.
+        for label, value in (("previous_text", previous_text), ("next_text", next_text)):
+            _check_button_text(value, label)
+            if not str.strip(value):
+                raise ValueError(f"{label} must not be blank.")
         # Validate the longest possible page callback, even when this page has no arrows.
         _check_callback_data(f"{namespace}:{pages}")
         start = (page - 1) * page_size
@@ -260,9 +266,9 @@ class InlineKeyboard:
         rows = [InlineRow(*visible[index:index + columns]) for index in range(0, len(visible), columns)]
         navigation = []
         if page > 1:
-            navigation.append(InlineButton.callback("‹", f"{namespace}:{page - 1}"))
+            navigation.append(InlineButton.callback(previous_text, f"{namespace}:{page - 1}"))
         if page < pages:
-            navigation.append(InlineButton.callback("›", f"{namespace}:{page + 1}"))
+            navigation.append(InlineButton.callback(next_text, f"{namespace}:{page + 1}"))
         if navigation:
             rows.append(InlineRow(*navigation))
         return cls(*rows)

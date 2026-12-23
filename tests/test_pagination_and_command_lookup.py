@@ -52,6 +52,21 @@ class InlinePaginationTests(unittest.TestCase):
             with self.assertRaises(TypeError):
                 bt.InlineKeyboard.paginate(items, namespace="p")
 
+    def test_custom_navigation_labels_preserve_page_data_and_validate_configuration(self):
+        middle = bt.InlineKeyboard.paginate(
+            self.items, namespace="pages", page=2, page_size=3,
+            previous_text="قبلی", next_text="بعدی",
+        )
+        self.assertEqual(middle.to_dict()["inline_keyboard"][-1], [
+            {"text": "قبلی", "callback_data": "pages:1"},
+            {"text": "بعدی", "callback_data": "pages:3"},
+        ])
+        for label in ("previous_text", "next_text"):
+            for value, error in ((None, TypeError), (True, TypeError),
+                                 (" ", ValueError), ("", ValueError), ("\ud800", ValueError)):
+                with self.subTest(label=label, error=error), self.assertRaises(error):
+                    bt.InlineKeyboard.paginate([], namespace="p", **{label: value})
+
     def test_namespace_reuses_utf8_limit_for_later_pages(self):
         boundary = "ش" * 31
         markup = bt.InlineKeyboard.paginate(self.items[:9], namespace=boundary, page_size=1)
