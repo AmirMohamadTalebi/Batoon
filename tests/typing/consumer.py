@@ -14,6 +14,8 @@ async def use_handlers(
     assert_type(message.choose_photo(max_width=320), bt.PhotoSize | None)
     assert_type(message.choose_photo(), bt.PhotoSize | None)
     assert_type(message.text_or_caption, str | None)
+    assert_type(message.chat_id, int | None)
+    assert_type(callback.chat_id, int | None)
     assert_type(message.sender_id, int | None)
     assert_type(message.sender_chat_id, int | None)
     assert_type(bt.filters.chat_threads((42, 7), (43, 8)), bt.filters.MessageFilter)

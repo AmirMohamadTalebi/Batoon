@@ -12,6 +12,21 @@ class OriginAndAttachmentFilterTests(unittest.IsolatedAsyncioTestCase):
     def message(self, **raw):
         return bt.Message(7, bt.Chat(-30, "group"), raw.get("text"), raw, self.bot)
 
+    def test_chat_id_reads_only_typed_destination_not_origin_or_raw_mismatch(self):
+        for value, expected in ((-30, -30), (0, 0), (True, None), ("-30", None), (None, None)):
+            with self.subTest(value=value):
+                msg = bt.Message(7, bt.Chat(value), None, {
+                    "chat": {"id": -31}, "sender_chat": {"id": -40},
+                    "forward_from_chat": {"id": -50},
+                }, self.bot)
+                self.assertEqual(msg.chat_id, expected)
+        callback = bt.CallbackQuery("synthetic", "p:1", {
+            "message": {"message_id": 7, "chat": {"id": -30}},
+            "from": {"id": 8},
+        }, self.bot)
+        self.assertEqual(callback.chat_id, -30)
+        self.assertFalse(self.bot.mock_calls)
+
     def test_sender_id_properties_do_not_fall_back_to_other_identities(self):
         for fields, user_id, chat_id in (
             ({"from": {"id": 8}}, 8, None),

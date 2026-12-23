@@ -626,6 +626,12 @@ class Message:
         return Chat.from_dict(data) if data is not None else None
 
     @property
+    def chat_id(self) -> int | None:
+        """Destination chat ID, never a sender chat or forwarded origin."""
+        chat = self.chat
+        return _wire_int(chat.id) if isinstance(chat, Chat) else None
+
+    @property
     def sender_id(self) -> int | None:
         """Current user sender ID, if present; never substitute a chat or forwarded ID."""
         sender = self.sender
@@ -1461,7 +1467,7 @@ class CallbackQuery:
     def chat_id(self) -> int | None:
         """Chat of the attached message, if Bale included a usable attachment."""
         message = self.message
-        return message.chat.id if message is not None else None
+        return message.chat_id if message is not None else None
 
     @property
     def message_id(self) -> int | None:
