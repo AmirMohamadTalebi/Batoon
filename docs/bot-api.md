@@ -1,6 +1,6 @@
 # مرجع امضای متدهای Bot
 
-امضاها از کد **Batoon 0.25.0** آمده‌اند. از ۶۵ متدِ [دامنهٔ بررسی در مرجع رسمی بله](api-coverage.md)، **۶۱ متد روی `Bot`** هستند، سه ویرایش روی `Message` و پاسخ به callback روی `CallbackQuery`. شش سازنده و کمک‌تابعِ پایان صفحه در آن شمارش نیامده‌اند. وجود رابط اختصاصی به‌معنی پشتیبانی از همهٔ گزینه‌های بله یا تأیید کارکرد در محیط واقعی نیست.
+این صفحه **۶۵ نام درخواست بلهٔ دارای رابط نام‌دار در کد Batoon** را فهرست می‌کند؛ ۶۱ رابط روی `Bot` و ۴ رابط روی `Message` یا `CallbackQuery` است. این تعداد مربوط به این فهرست و کد کتابخانه است، نه شمار کل متدهای سرویس بله. ردیف‌های «—» سازنده یا کمک‌تابع پایتون‌اند و متد مستقلی در بله نیستند. [آزمون قرارداد امضاها](https://github.com/AmirMohamadTalebi/Batoon/blob/main/tests/test_bot_api_docs.py) برای مقایسهٔ ایستای نام، پارامتر، مقدار پیش‌فرض و annotation خروجی با کد نوشته شده است؛ این مقایسه نه پوشش همهٔ گزینه‌های بله است و نه شاهد اجرای زنده. [راهنمای پوشش](api-coverage.md)
 
 `bot` یعنی یک شیء `bt.Bot` و `bt` نام کوتاه `batoon` است. همهٔ ردیف‌ها به‌جز ساخت `bt.Bot(...)` و `bt.Bot.from_env(...)` ناهمگام‌اند و در تابع `async` با `await` اجرا می‌شوند. `*` یعنی پارامترهای بعد از آن باید با نام فرستاده شوند؛ `**params` یعنی پارامترهای کلیدی اضافه، نه پشتیبانی تضمینی از هر گزینه. `Any` یعنی نوع خروجی آن متد تضمین نشده است؛ برای رابط‌های با خروجی خام، آن را بدون بررسی رشته یا دیکشنری فرض نکنید. `Self` یعنی نمونه‌ای از همان کلاس.
 
@@ -8,7 +8,7 @@
 
 ## دریافت رویداد و وب‌هوک
 
-[راهنمای polling، دریافت دستی و وب‌هوک](updates.md).
+[راهنمای polling، دریافت دستی و وب‌هوک](updates.md). در فراخوانی تکی `get_updates()`، `limit` در بازهٔ ۱ تا ۱۰۰ و `timeout` عدد صحیح نامنفی است. `offset` می‌تواند رویدادهای قبلی صف را تأیید کند؛ آن را برای آزمایش کنار poller فعال همان بازو استفاده نکنید. `set_webhook("")` غیرفعال‌سازی صریح است؛ نشانی پر باید HTTPS معتبر روی درگاه مجاز باشد. در `get_webhook_info()` پاسخ ناسازگار، وضعیت غیرفعال حساب نمی‌شود.
 
 | نام در API بله | امضای پایتون | نوع خروجی |
 | --- | --- | --- |
@@ -21,7 +21,7 @@
 
 [پیام و مسیریابی](routing.md) · [ویرایش و پاسخ callback](callbacks.md) · [درخواست اختیاری نظر](client.md#ask-review).
 
-در [ارسال متن بله](https://docs.bale.ai/#sendmessage)، `reply_to_message_id`، `message_thread_id` و `reply_markup` گزینه‌های مستندند و از `**params` به درخواست می‌رسند. `parse_mode` در جدول این متد ذکر نشده است. طبق [راهنمای پاسخ callback بله](https://docs.bale.ai/#answercallbackquery)، کلاینت‌های قدیمی ممکن است اعلان را نشان ندهند؛ پذیرفتن درخواست به‌معنی نمایش اعلان نیست.
+در [ارسال متن بله](https://docs.bale.ai/#sendmessage)، `reply_to_message_id`، `message_thread_id` و `reply_markup` گزینه‌های مستندند. `**params` در `send_message()` به معنی تضمین پشتیبانی از گزینه‌ای مثل `parse_mode` نیست. `send_message()` نتیجه را به شکل دیکشنری می‌دهد؛ `send_text()` متن، مقصد و نوع شناسه‌های پاسخ یا تاپیک را پیش از درخواست بررسی می‌کند و مدل `Message` می‌دهد. `message.answer()` و `message.reply()` برای پیام تاپیک‌دار اجازه نمی‌دهند با `message_thread_id=None` تاپیک حذف و مقصد ناخواسته عمومی شود. طبق [راهنمای پاسخ callback بله](https://docs.bale.ai/#answercallbackquery)، پذیرش درخواست به‌معنی نمایش اعلان در همهٔ کلاینت‌ها نیست.
 
 | نام در API بله | امضای پایتون | نوع خروجی |
 | --- | --- | --- |
@@ -38,7 +38,7 @@
 
 ## رسانه، کارت تماس و موقعیت
 
-[ارسال رسانه و دانلود](media.md) · [کارت تماس و موقعیت](client.md#send-contact-location).
+[ارسال رسانه و دانلود](media.md) · [کارت تماس و موقعیت](client.md#send-contact-location). در متدهای ارسال رسانه، فایل محلی را با `Path` بدهید؛ رشته به‌عنوان شناسهٔ فایل یا نشانی به سرویس می‌رود. `attach://...` ورودی کاربر نیست؛ کتابخانه رشتهٔ پیوست را موقع ارسال فایل محلی می‌سازد. `send_media_group()` همهٔ آیتم‌ها و مسیرهای فایل محلی را پیش از درخواست بررسی می‌کند، ولی قالب و پذیرش سمت سرویس را تضمین نمی‌کند. `get_file()` فقط فراداده را می‌گیرد؛ `download_file()` محتوای فایل را هم می‌گیرد.
 
 | نام در API بله | امضای پایتون | نوع خروجی |
 | --- | --- | --- |
@@ -65,6 +65,7 @@
 | `getChatMember` | <code>bot.get_chat_member(chat_id: int &#124; str, user_id: int)</code> | <code>ChatMember</code> |
 | `pinChatMessage` | <code>bot.pin_chat_message(chat_id: int &#124; str, message_id: int)</code> | <code>bool</code> |
 | `unpinChatMessage` | <code>bot.unpin_chat_message(chat_id: int &#124; str, message_id: int)</code> | <code>bool</code> |
+| — | <code>bot.unpin_latest_chat_message(chat_id: int &#124; str)</code> | <code>bool</code> |
 | `unpinAllChatMessages` | <code>bot.unpin_all_chat_messages(chat_id: int &#124; str)</code> | <code>bool</code> |
 | `setChatTitle` | <code>bot.set_chat_title(chat_id: int &#124; str, title: str)</code> | <code>Any</code> |
 | `setChatDescription` | <code>bot.set_chat_description(chat_id: int &#124; str, description: str)</code> | <code>Any</code> |
@@ -77,6 +78,8 @@
 | `promoteChatMember` | <code>bot.promote_chat_member(chat_id: int &#124; str, user_id: int, *, can_change_info: bool &#124; None = None, can_post_messages: bool &#124; None = None, can_edit_messages: bool &#124; None = None, can_delete_messages: bool &#124; None = None, can_manage_video_chats: bool &#124; None = None, can_invite_users: bool &#124; None = None, can_restrict_members: bool &#124; None = None)</code> | <code>bool</code> |
 | `leaveChat` | <code>bot.leave_chat(chat_id: int &#124; str)</code> | <code>bool</code> |
 
+`unpin_latest_chat_message()` متد جداگانه‌ای در API بله نیست: همان [`unpinChatMessage`](https://docs.bale.ai/#unpinchatmessage) را بدون `message_id` می‌فرستد. بله فقط سنجاق یک پیام را برمی‌دارد و پیام را بر اساس **زمان اصلی ارسال پیام** انتخاب می‌کند، نه زمان سنجاق‌شدن. برای یک پیامِ معلوم، شناسهٔ آن را به `unpin_chat_message()` بدهید؛ `unpin_all_chat_messages()` همهٔ سنجاق‌ها را برمی‌دارد.
+
 ## پروفایل بازو، منوی فرمان و تاپیک
 
 [تنظیمات، فرمان‌ها و تاپیک‌ها](client.md).
@@ -87,7 +90,7 @@
 | `createForumTopic` | <code>bot.create_forum_topic(chat_id: int &#124; str, name: str)</code> | <code>ForumTopic</code> |
 | `editForumTopic` | <code>bot.edit_forum_topic(chat_id: int &#124; str, message_thread_id: int, name: str)</code> | <code>bool</code> |
 | `deleteForumTopic` | <code>bot.delete_forum_topic(chat_id: int &#124; str, message_thread_id: int)</code> | <code>bool</code> |
-| `setMyCommands` | <code>bot.set_my_commands(commands: Sequence[BotCommand])</code> | <code>bool</code> |
+| `setMyCommands` | <code>bot.set_my_commands(commands: Sequence[BotCommand &#124; Mapping[str, str]])</code> | <code>bool</code> |
 | `getMyCommands` | <code>bot.get_my_commands()</code> | <code>list[BotCommand]</code> |
 | `deleteMyCommands` | <code>bot.delete_my_commands()</code> | <code>bool</code> |
 | `setMySettings` | <code>bot.set_my_settings(*, can_join_groups: bool &#124; None = None, has_topics_enabled: bool &#124; None = None, allows_users_to_create_topics: bool &#124; None = None)</code> | <code>bool</code> |
@@ -124,7 +127,9 @@
 
 ## سازنده و کمک‌تابع‌ها
 
-[ساخت کلاینت](client.md) · [فراخوانی خام](client.md#raw-api-call) · [دانلود فایل](media.md). `download_file` و `send_text` کمک‌تابع‌های کتابخانه‌اند، نه نام‌های فراخواندنی جدا در API بله. `send_text` از همان `sendMessage` استفاده می‌کند.
+[ساخت کلاینت](client.md) · [فراخوانی خام](client.md#raw-api-call) · [دانلود فایل](media.md). `download_file`، `get_me_user` و `send_text` کمک‌تابع‌های کتابخانه‌اند، نه نام‌های جدا در API بله. `get_me_user` از همان `getMe` برای گرفتن مدل کاربر و `send_text` از همان `sendMessage` برای گرفتن مدل پیام استفاده می‌کنند.
+
+**چه وقت `call()`؟** اگر رابط اختصاصی هست، معمولاً اول آن را انتخاب کنید. اگر لازم است درخواست JSON مستندِ دیگری بسازید، `bot.call("getChatMembersCount", chat_id=42)` نام بله را می‌گیرد و مقدار خام `result` را برمی‌گرداند، نه مسیر پایتون یا مدل اختصاصی. خطاهای عمومی پاسخ همچنان برقرارند، ولی همهٔ بررسی‌های اختصاصی و سیاست عدم تغییر مسیر هر رابط را در آن فرض نکنید. فایل محلی، فرمان روتر و تصمیم دسترسی را نمی‌توان با این راه جایگزین کرد.
 
 | نام در API بله | امضای پایتون | نوع خروجی |
 | --- | --- | --- |
@@ -132,5 +137,6 @@
 | — | <code>bt.Bot.from_env(variable: str = 'BALE_BOT_TOKEN', *, http_client: httpx.AsyncClient &#124; None = None)</code> | <code>Self</code> |
 | — | <code>bot.aclose()</code> | <code>None</code> |
 | — | <code>bot.call(method: str, **params: Any)</code> | <code>Any</code> |
+| — | <code>bot.get_me_user()</code> | <code>User</code> |
 | — | <code>bot.send_text(chat_id: int &#124; str, text: str, **params: Any)</code> | <code>Message</code> |
 | — | <code>bot.download_file(file_id: str, destination: Path &#124; str, *, max_size: int &#124; None = None)</code> | <code>Path</code> |
