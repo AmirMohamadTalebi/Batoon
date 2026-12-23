@@ -51,6 +51,20 @@ installed. This ZIP does not contain Python, pip, or a Bale token. Check the
 ZIP's SHA-256 against the value supplied through a trusted channel before
 extracting it. SHA256SUMS checks the extracted files; it is not a signature.
 
+Before extracting: open a terminal in the folder containing the downloaded
+ZIP. Use the actual filename if it differs from the example below.
+
+Windows PowerShell (ZIP hash):
+(Get-FileHash -Algorithm SHA256 -LiteralPath '.\batoon-{version}-offline.zip').Hash
+
+Linux Bash (ZIP hash):
+sha256sum -- 'batoon-{version}-offline.zip'
+
+Compare all 64 hexadecimal digits (case does not matter) with the trusted
+SHA-256 for this exact version and file. Stop if the hash differs, is missing,
+or the command fails. Do not treat the ZIP's own SHA256SUMS as independent
+proof of its origin.
+
 Extract into a fresh folder, open a new terminal there, and create a new,
 empty .venv. Commands below use Python 3.12 as an example; select your
 preinstalled 3.11 or 3.13 explicitly if needed. If python3.12 is not named
@@ -78,13 +92,33 @@ No network is needed to install or run doctor. A real bot needs a Bale token
 and network access when you choose to run it. LICENSE applies to Batoon;
 dependency wheels retain their own licenses.
 
+Optional: create and test a first bot while still offline. From the same
+extracted folder, choose a new project directory (offline-bot must not yet
+exist), then run its synthetic starter test. No token, Internet or different
+Python environment is needed.
+Enter each line separately; stop if a command fails.
+
+Windows PowerShell:
+& '.\.venv\Scripts\python.exe' -m batoon init offline-bot --with-test
+Set-Location offline-bot
+& '..\.venv\Scripts\python.exe' -m unittest -v test_bot
+
+Linux Bash:
+./.venv/bin/python -m batoon init offline-bot --with-test
+cd offline-bot
+../.venv/bin/python -m unittest -v test_bot
+
+OK means the synthetic /start exercise passed, not that Bale was contacted.
+See the generated bot.py and README.md to continue learning offline.
+
 راهنمای فارسی نصب آفلاین
 -----------------------
 این بسته برای ویندوز و لینوکس با معماری x86-64 و CPython نسخهٔ 3.11، 3.12 یا 3.13 تهیه می‌شود. نصب بودن پایتون همراه venv و pip از قبل لازم است؛ خود پایتون و توکن بله در ZIP نیستند.
-۱. پیش از استخراج، SHA-256 خود ZIP را با مقدار دریافتی از منبع مورداعتماد مقایسه کنید. SHA256SUMS فقط برای بررسی فایل‌های استخراج‌شده است و امضای دیجیتال نیست.
+۱. پیش از استخراج، SHA-256 خود ZIP را با مقدار دریافتی از منبع مورداعتماد مقایسه کنید. SHA256SUMS فقط برای بررسی فایل‌های استخراج‌شده است و امضای دیجیتال نیست. ترمینال را در پوشهٔ خود ZIP باز کنید و فرمان Get-FileHash (ویندوز) یا sha256sum (لینوکس) در بخش Before extracting بالا را با نام واقعی فایل اجرا کنید. هر ۶۴ رقم هگزادسیمال را با هش مورداعتماد همان فایل مقایسه کنید؛ حروف بزرگ و کوچک تفاوتی ندارند. اگر هش ندارید، یکسان نیست یا فرمان خطا داد، ادامه ندهید.
 ۲. ZIP را در پوشه‌ای تازه استخراج کنید و ترمینال جدیدی در همان پوشه باز کنید. دستورهای بخش Windows PowerShell یا Linux Bash در بالا را به‌ترتیب وارد کنید. نمونه از پایتون 3.12 استفاده می‌کند؛ اگر 3.11 یا 3.13 دارید، همان نسخه را صریحاً انتخاب کنید. اگر در لینوکس python3.12 وجود ندارد اول نسخهٔ python3 را بررسی کنید.
 ۳. دستور اول یک محیط مجازی تازه به نام .venv می‌سازد. خط تنظیم PIP_CONFIG_FILE را نیز اجرا کنید تا تنظیمات نصب قبلی وارد این نصب نشوند. دستور طولانی pip همهٔ وابستگی‌ها را از wheelhouse با بررسی هش نصب می‌کند؛ نیازی به فعال‌سازی محیط یا اینترنت نیست.
-۴. دستور --version نسخهٔ نصب‌شده را نشان می‌دهد. doctor --environment-only نسخهٔ پایتون و فرادادهٔ نصب را بدون خواندن توکن بررسی می‌کند؛ کد خروج صفر یعنی همین بررسی محلی موفق بوده، نه اینکه ارتباط با بله بررسی شده است. پس از پایان کار ترمینال را ببندید. برای اجرای واقعی بازو، توکن بله و دسترسی شبکه لازم خواهد بود.
+۴. دستور --version نسخهٔ نصب‌شده را نشان می‌دهد. doctor --environment-only نسخهٔ پایتون و فرادادهٔ نصب را بدون خواندن توکن بررسی می‌کند؛ کد خروج صفر یعنی همین بررسی محلی موفق بوده، نه اینکه ارتباط با بله بررسی شده است. برای اجرای واقعی بازو، توکن بله و دسترسی شبکه لازم خواهد بود.
+۵. برای ساخت و آزمون اولین بازو بدون توکن یا اینترنت، دستورهای بخش Optional بالا را از همان پوشهٔ استخراج‌شده اجرا کنید. نام offline-bot نباید قبلاً وجود داشته باشد. دستورها را جداگانه وارد کنید و اگر خطایی دیدید ادامه ندهید. نتیجهٔ OK یعنی تمرین ساختگی /start موفق بوده، نه اینکه اتصال به بله بررسی شده است. سپس فایل‌های bot.py و README.md همان پروژه را بخوانید؛ اجرای واقعی بازو برای این تمرین لازم نیست. پس از پایان کار ترمینال را ببندید.
 فایل LICENSE مجوز Batoon است و هر بستهٔ وابسته مجوز مستقل خودش را دارد.
 """
 

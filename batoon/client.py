@@ -1309,12 +1309,21 @@ class Bot:
         if not isinstance(result, list) or len(result) != len(entries):
             raise ResponseError("sendMediaGroup returned an unexpected message list.")
         messages = []
+        response_chat_id = chat_id if type(chat_id) is int else None
+        message_ids: set[int] = set()
         for data in result:
             message = Message._from_optional_dict(self, data)
             if message is None:
                 raise ResponseError("sendMediaGroup returned an invalid message.")
-            if type(chat_id) is int and message.chat.id != chat_id:
+            # A username cannot be compared directly to a numeric chat ID, but
+            # every receipt from this single send must still describe one chat.
+            if response_chat_id is None:
+                response_chat_id = message.chat.id
+            if message.chat.id != response_chat_id:
                 raise ResponseError("sendMediaGroup did not return messages from the requested destination.")
+            if message.message_id in message_ids:
+                raise ResponseError("sendMediaGroup returned duplicate message IDs.")
+            message_ids.add(message.message_id)
             messages.append(message)
         return messages
 

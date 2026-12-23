@@ -120,7 +120,21 @@ class SQLiteWebhookReceiptStore:
     def _write(self, *, create: bool) -> Iterator[sqlite3.Connection]:
         # A terminal transition must never recreate a deleted database or table.
         mode = "rwc" if create else "rw"
-        with closing(sqlite3.connect(self._path.as_uri() + "?mode=" + mode, uri=True)) as db, db:
+        try:
+            connection = sqlite3.connect(self._path.as_uri() + "?mode=" + mode, uri=True)
+        except sqlite3.OperationalError as error:
+            if not create and getattr(error, "sqlite_errorcode", None) == sqlite3.SQLITE_CANTOPEN:
+                try:
+                    self._path.stat()
+                except FileNotFoundError:
+                    # Preserve the SQLite error type and code, but explain the
+                    # missing receipt ledger without suggesting a fresh claim.
+                    error.add_note("Webhook receipt database no longer exists; the handler outcome is not established by this error.")
+                except OSError:
+                    # Inaccessible paths do not establish that the ledger is gone.
+                    pass
+            raise
+        with closing(connection) as db, db:
             db.execute("PRAGMA foreign_keys = OFF")
             db.execute("BEGIN IMMEDIATE")
             if not self._table(db, create=create):
@@ -169,6 +183,10 @@ class SQLiteWebhookReceiptStore:
                     self._path.stat()
                 except FileNotFoundError:
                     return None
+                except OSError:
+                    # If the diagnostic probe also fails, it must not replace
+                    # the original SQLite error or establish an empty ledger.
+                    pass
             raise
 
     @contextmanager

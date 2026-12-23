@@ -250,7 +250,7 @@ def verify_doctor(python, scratch, env, expected_version):
     print("Verified installed doctor without Bale credentials or network requests.", flush=True)
 
 
-def smoke(scratch, wheelhouse, with_windows_source_smoke, with_type_smoke, with_offline_bundle_smoke):
+def smoke(scratch, wheelhouse, with_installed_full_suite, with_type_smoke, with_offline_bundle_smoke):
     env = clean_environment()
     project_metadata = tomllib.loads((REPO / "pyproject.toml").read_text(encoding="utf-8"))["project"]
     expected_version = project_metadata["version"]
@@ -323,7 +323,7 @@ def smoke(scratch, wheelhouse, with_windows_source_smoke, with_type_smoke, with_
     if not re.search(r"\bRan [1-9]\d* tests?\b", report):
         raise ValueError("The generated unittest command did not run any tests.")
 
-    if not with_windows_source_smoke:
+    if not with_installed_full_suite:
         print("Running the documented offline echo exercise against the verified installed wheel.", flush=True)
         echoed = run("-m", "unittest", "discover", "-s", str(REPO / "tests"),
                      "-p", "test_docs_examples.py", "-k",
@@ -357,10 +357,10 @@ def smoke(scratch, wheelhouse, with_windows_source_smoke, with_type_smoke, with_
             bundle_command += ["--wheelhouse", str(local_wheelhouse)]
         subprocess.run(bundle_command, cwd=scratch, env=env, check=True, timeout=420)
 
-    if with_windows_source_smoke:
+    if with_installed_full_suite:
         # A single discovery includes every library module and preserves intentional skips.
         # Run from scratch with the same isolated interpreter as the verified wheel probe.
-        print("Running the full Windows library suite against the verified wheel.", flush=True)
+        print("Running the full library suite against the verified installed wheel.", flush=True)
         run("-m", "unittest", "discover", "-s", str(REPO / "tests"), "-v", timeout=240)
 
 
@@ -368,9 +368,9 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--wheelhouse", type=Path,
                         help="use local wheels instead of building and downloading dependencies")
-    parser.add_argument("--windows-full-suite", "--windows-source-smoke",
-                        dest="windows_source_smoke", action="store_true",
-                        help="run the full library suite against this wheel (Windows gate)")
+    parser.add_argument("--installed-full-suite", "--windows-full-suite", "--windows-source-smoke",
+                        dest="installed_full_suite", action="store_true",
+                        help="run the full library suite against the verified installed wheel")
     parser.add_argument("--type-smoke", action="store_true",
                         help="check the installed wheel's consumer typing using the pinned mypy")
     parser.add_argument("--offline-bundle-smoke", action="store_true",
@@ -379,7 +379,7 @@ def main(argv=None):
     wheelhouse = args.wheelhouse.resolve() if args.wheelhouse is not None else None
     try:
         with tempfile.TemporaryDirectory(prefix="Batoon wheel smoke ") as directory:
-            smoke(Path(directory), wheelhouse, args.windows_source_smoke, args.type_smoke, args.offline_bundle_smoke)
+            smoke(Path(directory), wheelhouse, args.installed_full_suite, args.type_smoke, args.offline_bundle_smoke)
     except (OSError, ValueError, BadZipFile, subprocess.SubprocessError) as error:
         print(f"Batoon wheel smoke failed: {error}", file=sys.stderr)
         return 1

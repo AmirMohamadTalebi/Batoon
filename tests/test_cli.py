@@ -312,6 +312,9 @@ class CLITests(unittest.TestCase):
         self.assertIn("Bash", guide)
         self.assertIn("-m batoon --version", guide)
         self.assertIn("پیش‌نمایش نسخه‌ای تازه‌تر", guide)
+        self.assertIn("https://mintra.ir/quickstart/", guide)
+        self.assertIn("https://mintra.ir/testing/", guide)
+        self.assertNotIn("github.com/AmirMohamadTalebi/Batoon/blob/main/docs/", guide)
         self.assertIn(r"& '..\.venv\Scripts\python.exe' 'bot.py'", guide.splitlines())
         self.assertIn("'../.venv/bin/python' 'bot.py'", guide.splitlines())
         self.assertNotRegex(guide, r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
@@ -590,6 +593,31 @@ class CLITests(unittest.TestCase):
         self.assertEqual(app.run_kwargs, {"offset_store": stores.offsets})
         self.assertEqual(app.command_name, "start")
         self.assertFalse((project / "bot.sqlite3").exists())
+
+    def test_generated_guide_offers_layout_check_and_neutral_next_steps(self):
+        for with_test in (False, True):
+            with self.subTest(with_test=with_test):
+                project = self.root / ("tested guide" if with_test else "guide")
+                flags = ("--with-test",) if with_test else ()
+                self.assertEqual(self.call_local("init", str(project), *flags)[0], 0)
+                guide = (project / "README.md").read_text(encoding="utf-8")
+                suffix = " --with-test" if with_test else ""
+                self.assertIn(r"& '..\.venv\Scripts\python.exe' -m batoon project-check" + suffix + "\u0060", guide)
+                self.assertIn("'../.venv/bin/python' -m batoon project-check" + suffix + "\u0060", guide)
+                code, out, err = self.call_local("project-check", str(project), *flags)
+                self.assertEqual((code, err), (0, ""))
+                self.assertIn("Layout status does not validate bot code.", out)
+
+                (project / "README.md").unlink()
+                code, out, err = self.call_local("project-check", str(project), *flags)
+                self.assertEqual((code, err), (1, ""))
+                self.assertIn("restore missing, empty or unavailable files", out)
+                self.assertIn("new directory rather than replacing", out)
+
+        code, out, err = self.call_local("project-check", str(self.root / "unknown private project"))
+        self.assertEqual((code, err), (1, ""))
+        self.assertIn("select the actual starter directory", out)
+        self.assertNotIn("unknown private project", out)
 
     def test_project_check_reports_layout_without_opening_source_or_env(self):
         project = self.root / "synthetic-private-path"

@@ -3,17 +3,18 @@ from collections.abc import Awaitable, Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from enum import Enum
 from functools import partial
-from inspect import CO_VARARGS
+from inspect import CO_ASYNC_GENERATOR, CO_VARARGS
 from types import FunctionType, MethodType
 from typing import Any, Literal, Protocol, TypedDict, TypeVar, overload
 
 from . import filters as _filters
-from .client import APIError, Bot, NetworkError, ResponseError, _validated_update_batch, _webhook_info
+from .client import (APIError, Bot, NetworkError, ResponseError, _add_cleanup_note,
+                     _validated_update_batch, _webhook_info)
 from .filters import MessageFilter, _command_target_parts, _is_bare_username, _is_local_command_token
 from .keyboard import _check_callback_data
 from .models import (BotCommand, CallbackQuery, Chat, Message, PreCheckoutQuery, Update, _has_mixed_update_types,
-                     _raw_event_problem, _raw_update_problem, _valid_callback_fields, _valid_typed_message, _valid_update_id)
-from .offset_store import AdvancingOffsetStore, SQLiteOffsetStore, _check_next_offset
+                     _raw_event_problem, _raw_update_problem, _valid_typed_callback, _valid_typed_message, _valid_update_id)
+from .offset_store import AdvancingOffsetStore, SQLiteOffsetStore, _check_next_offset, _check_sqlite_offset
 from .route_manifest import CallbackLane, CommandRoute, MessageLane, RouteManifest, RouteSummary
 
 MessageHandler = Callable[[Message], Awaitable[None]]
@@ -97,6 +98,8 @@ def _require_handler_arity(handler: object, decorator: str, arguments: tuple[str
     if type(function) is not FunctionType:
         return
     code = function.__code__
+    if code.co_flags & CO_ASYNC_GENERATOR:
+        raise TypeError(f"{decorator} handler must be awaitable, not an async generator. Use return instead of yield.")
     defaults = function.__defaults__
     required = code.co_argcount - (tuple.__len__(defaults) if defaults is not None else 0)
     keyword_defaults = function.__kwdefaults__
@@ -162,6 +165,23 @@ def _polling_writer(store: OffsetStore) -> Callable[[int], Awaitable[None]]:
     return persist
 
 
+_PollingStoreMethods = tuple[Callable[[], Awaitable[int | None]], Callable[[int], Awaitable[None]]]
+
+
+class _PollingStoreOptions(TypedDict, total=False):
+    store_methods: _PollingStoreMethods
+
+
+def _polling_store_options(store: OffsetStore | None) -> _PollingStoreOptions:
+    if store is None:
+        return {}
+    load = getattr(store, "load", None)
+    if not callable(load):
+        raise TypeError("Polling offset store must provide a callable load() method.")
+    # Bind the selected writer once before entering the managed client.
+    return {"store_methods": (load, _polling_writer(store))}
+
+
 def _polling_username(identity: object) -> str | None:
     if not isinstance(identity, dict):
         raise ResponseError("Polling requires getMe to return a bot identity object.")
@@ -219,6 +239,14 @@ class Router:
         self._callbacks_by_data: dict[str, CallbackHandler] = {}
         self._callback_groups: dict[str, CallbackGroupHandler] = {}
         self._router_sources = {object()}
+
+    @staticmethod
+    def compose(*sections: "Router") -> "Router":
+        """Return a fresh ordered router; conflicts never modify the input sections."""
+        combined = Router()
+        for section in sections:
+            combined.include_router(section)
+        return combined
 
     def include_conflicts(
         self, other: "Router", *, include_command_names: bool = False,
@@ -627,7 +655,7 @@ class Router:
             for event in messages:
                 if event is not None:
                     _require_message_shape(event, operation="dispatch")
-            if callback is not None and not _valid_callback_fields(callback.id, callback.data):
+            if callback is not None and not _valid_typed_callback(callback):
                 raise ValueError("Cannot dispatch an invalid callback query.")
             # Keep raw-only omitted optional edits a no-op, but reject malformed
             # raw bodies when a concrete typed lane would reach a handler.
@@ -702,6 +730,19 @@ def _polling_retry_delay(
     return (1 << failures) if 500 <= error.status_code < 600 else None
 
 
+def _validate_polling_router(router: Router) -> None:
+    # A bad router should fail before requesting webhook status or receiving
+    # updates. Keep custom dispatch adapters compatible with direct polling.
+    if ((isinstance(router, type) and issubclass(router, Router))
+            or not callable(getattr(router, "dispatch", None))):
+        raise TypeError("Polling requires a Router instance with dispatch(). Use Router(), not Router.")
+
+
+def _validate_polling_error_handler(on_error: PollingErrorHandler | None) -> None:
+    if on_error is not None and not callable(on_error):
+        raise TypeError("Polling on_error must be callable. Pass the handler itself, not its result.")
+
+
 async def start_polling(
     bot: Bot, router: Router, *, offset_store: OffsetStore | None = None,
     timeout: int = 20, on_error: PollingErrorHandler | None = None, max_rate_limit_wait: int | None = None,
@@ -709,8 +750,14 @@ async def start_polling(
     """Poll without managing the caller's HTTP client."""
     _validate_polling_timeout(timeout)
     rate_limit = _rate_limit_options(max_rate_limit_wait)
+    _validate_polling_router(router)
+    _validate_polling_error_handler(on_error)
+    store_options = _polling_store_options(offset_store)
     with bot._polling_lease():
-        await _poll_loop(bot, router, offset_store=offset_store, timeout=timeout, on_error=on_error, **rate_limit)
+        await _poll_loop(
+            bot, router, offset_store=offset_store, timeout=timeout, on_error=on_error,
+            **rate_limit, **store_options,
+        )
 
 
 async def _managed_polling(
@@ -720,22 +767,35 @@ async def _managed_polling(
     # A rejected start must not enter/exit the active caller's bot context.
     _validate_polling_timeout(timeout)
     rate_limit = _rate_limit_options(max_rate_limit_wait)
+    _validate_polling_router(router)
+    _validate_polling_error_handler(on_error)
+    store_options = _polling_store_options(offset_store)
     with bot._polling_lease():
         async with bot:
-            await _poll_loop(bot, router, offset_store=offset_store, timeout=timeout, on_error=on_error, **rate_limit)
+            await _poll_loop(
+                bot, router, offset_store=offset_store, timeout=timeout, on_error=on_error,
+                **rate_limit, **store_options,
+            )
 
 
 async def _poll_loop(
     bot: Bot, router: Router, *, offset_store: OffsetStore | None = None,
     timeout: int = 20, on_error: PollingErrorHandler | None = None, max_rate_limit_wait: int | None = None,
+    store_methods: _PollingStoreMethods | None = None,
 ) -> None:
-    # A coincidentally named advance() in a legacy store is not an opt-in.
-    persist = _polling_writer(offset_store) if offset_store is not None else None
+    methods = store_methods if store_methods is not None else _polling_store_options(offset_store).get("store_methods")
+    load, persist = methods if methods is not None else (None, None)
+    # Only Batoon's own bound SQLite methods have this known cursor limit.
+    # Custom storage adapters (including overriding subclasses) retain their
+    # established persistence contract.
+    sqlite_writer = type(persist) is MethodType and (
+        persist.__func__ is SQLiteOffsetStore.advance or persist.__func__ is SQLiteOffsetStore.save
+    )
     if _webhook_info(await bot.call("getWebhookInfo")).is_active:
         raise RuntimeError("Disable the active webhook before starting polling.")
 
     username = _polling_username(await bot.get_me())
-    offset = await offset_store.load() if offset_store is not None else None
+    offset = await load() if load is not None else None
     if offset is not None:
         offset = _check_next_offset(offset)
     failures = 0
@@ -755,7 +815,14 @@ async def _poll_loop(
             continue
 
         failures = 0
-        for update in sorted(_validated_update_batch(updates), key=lambda item: item["update_id"]):
+        batch = sorted(_validated_update_batch(updates), key=lambda item: item["update_id"])
+        if sqlite_writer and batch:
+            highest = batch[-1]["update_id"]
+            if offset is None or highest >= offset:
+                # Reject an impossible checkpoint before any handler in the
+                # batch may perform a side effect that a restart would repeat.
+                _check_sqlite_offset(highest + 1)
+        for update in batch:
             update_id = update["update_id"]
             if offset is not None and update_id < offset:
                 continue
@@ -767,7 +834,14 @@ async def _poll_loop(
                         await on_error(update_id, error)
                     except Exception as report_error:
                         if report_error is not error:
-                            raise error from report_error
+                            # A reporting failure must not replace an existing
+                            # handler cause, implicit context, or deliberate
+                            # suppression of that context. Preserve the existing
+                            # reporter chaining for an otherwise unchained error.
+                            if (error.__cause__ is None and error.__context__ is None
+                                    and not error.__suppress_context__):
+                                raise error from report_error
+                            _add_cleanup_note(error, "The polling on_error handler also failed.")
                 raise
             offset = update_id + 1
             if persist is not None:

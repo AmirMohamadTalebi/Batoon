@@ -626,6 +626,18 @@ class Message:
         return Chat.from_dict(data) if data is not None else None
 
     @property
+    def sender_id(self) -> int | None:
+        """Current user sender ID, if present; never substitute a chat or forwarded ID."""
+        sender = self.sender
+        return _wire_int(sender.id) if sender is not None else None
+
+    @property
+    def sender_chat_id(self) -> int | None:
+        """Current sender chat ID, not the destination or original forwarded chat."""
+        sender_chat = self.sender_chat
+        return _wire_int(sender_chat.id) if sender_chat is not None else None
+
+    @property
     def forward_from(self) -> User | None:
         data = _entity_data(self.raw.get("forward_from"))
         return User.from_dict(data) if data is not None else None
@@ -765,6 +777,14 @@ class Message:
         return _wire_string(self.raw.get("caption"))
 
     @property
+    def text_or_caption(self) -> str | None:
+        """Read text first, otherwise the caption; preserve explicit empty text.
+
+        This convenience does not change entity coordinates or command routing.
+        """
+        return self.text if isinstance(self.text, str) else self.caption
+
+    @property
     def entities(self) -> tuple[MessageEntity, ...]:
         """Typed entities belonging to message.text (not the caption)."""
         return _message_entities(self.raw.get("entities"))
@@ -898,8 +918,19 @@ class Message:
 
     async def download_media(
         self, destination: Path | str, *, max_size: int | None = None,
+        kind: _MediaKind | None = None,
     ) -> Path:
-        """Download the message's sole usable attachment; never guess across types."""
+        """Download the selected media type, or the sole attachment when omitted."""
+        if kind is not None:
+            if type(kind) is not str:
+                raise TypeError("kind must be a media type string or None.")
+            if kind not in get_args(_MediaKind):
+                raise ValueError("kind must be a supported media type.")
+            for candidate, file_id in self._media_candidates():
+                if candidate == kind:
+                    return await self._bot.download_file(file_id, destination, max_size=max_size)
+            raise ValueError("This message has no downloadable media of the requested type.")
+
         candidates = tuple(self._media_candidates())
         if not candidates:
             raise ValueError("This message has no downloadable media.")
@@ -973,6 +1004,17 @@ class Message:
     async def get_chat_members_count(self) -> int:
         """Read the count for the whole chat, not just this message's topic."""
         return await self._bot.get_chat_members_count(self._numeric_chat_id())
+
+    async def get_chat_administrators(self) -> list[ChatMember]:
+        """Read administrators of this whole chat, not just this message's topic."""
+        return await self._bot.get_chat_administrators(self._numeric_chat_id())
+
+    async def get_chat_member(self, user_id: int) -> ChatMember:
+        """Read a specified user's membership in this chat, using its current numeric ID."""
+        chat_id = self._numeric_chat_id()
+        if type(user_id) is not int:
+            raise TypeError("user_id must be an integer.")
+        return await self._bot.get_chat_member(chat_id, user_id)
 
     async def get_sender_member(self) -> ChatMember | None:
         """Look up only an explicitly non-bot sender; other sender forms yield None."""
@@ -1115,8 +1157,17 @@ class Message:
 
     def _validate_bound_album_receipt(self, receipt: object, chat_id: int) -> None:
         if type(receipt) is list:
+            from .client import ResponseError
+
+            message_ids: set[int] = set()
             for sent in receipt:
                 self._validate_bound_media_receipt(sent, chat_id)
+                # Only compare validated, genuine Message identities. Do not
+                # inspect or reinterpret opaque adapter receipts.
+                if issubclass(type(sent), Message):
+                    if sent.message_id in message_ids:
+                        raise ResponseError("Bound album send returned duplicate message IDs.")
+                    message_ids.add(sent.message_id)
 
     async def answer_photo(
         self, photo: Path | str, *, caption: str | None = None, reply_markup: _SendMarkup | None = None,
@@ -1397,6 +1448,12 @@ class CallbackQuery:
         return User.from_dict(data) if data is not None else None
 
     @property
+    def sender_id(self) -> int | None:
+        """ID of the user who clicked, never the attached message author."""
+        sender = self.sender
+        return _wire_int(sender.id) if sender is not None else None
+
+    @property
     def message(self) -> Message | None:
         return Message._from_optional_dict(self._bot, self.raw.get("message"))
 
@@ -1501,9 +1558,7 @@ class Update:
             return "edited_message" if _valid_typed_message(self.edited_message) else "invalid"
         if self.callback_query is not None:
             callback = self.callback_query
-            return "callback_query" if (
-                isinstance(callback, CallbackQuery) and _valid_callback_fields(callback.id, callback.data)
-            ) else "invalid"
+            return "callback_query" if _valid_typed_callback(callback) else "invalid"
         if self.raw.get("pre_checkout_query") is not None:
             return "pre_checkout_query"
         # A manually constructed Update can have raw fields without their typed event.
@@ -1558,6 +1613,13 @@ def _valid_update_id(value: object) -> bool:
 
 def _valid_callback_fields(callback_id: object, data: object) -> bool:
     return isinstance(callback_id, str) and (data is None or isinstance(data, str))
+
+
+def _valid_typed_callback(event: object) -> bool:
+    return (
+        isinstance(event, CallbackQuery) and isinstance(event.raw, dict)
+        and _valid_callback_fields(event.id, event.data)
+    )
 
 
 def _valid_typed_message(event: object) -> bool:

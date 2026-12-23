@@ -82,6 +82,32 @@ class CallbackHandlerArityTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(grouped.await_args.args[1], "42")
         fallback.assert_awaited_once()
 
+    async def test_async_generator_functions_and_bound_methods_cannot_replace_routes(self):
+        app = bt.App(self.bot)
+        exact, grouped, fallback = AsyncMock(), AsyncMock(), AsyncMock()
+        app.callback("button")(exact)
+        app.callback_group("item")(grouped)
+        app.on_callback(fallback)
+
+        async def stream(callback, value=None):
+            yield value
+
+        class Streams:
+            async def handle(self, callback, value=None):
+                yield value
+
+        before = app.describe_routes()
+        for register in (app.callback("button"), app.callback_group("item"), app.on_callback):
+            for invalid in (stream, Streams().handle):
+                with self.assertRaisesRegex(TypeError, "not an async generator"):
+                    register(invalid)
+        self.assertEqual(app.describe_routes(), before)
+        for index, data in enumerate(("button", "item:42", "other"), 1):
+            await app.dispatch(self.event(data, index))
+        exact.assert_awaited_once()
+        grouped.assert_awaited_once()
+        fallback.assert_awaited_once()
+
     async def test_custom_awaitable_filter_subclass_can_be_a_callback_adapter(self):
         app = bt.App(self.bot)
         seen = AsyncMock()

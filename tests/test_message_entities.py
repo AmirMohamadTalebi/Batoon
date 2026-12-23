@@ -25,6 +25,25 @@ class MessageEntityTests(unittest.IsolatedAsyncioTestCase):
         self.assertIs(msg.caption_entities[0], capraw[0])
         self.assertEqual(msg.text, text)
 
+    def test_text_or_caption_preserves_text_precedence_and_no_routing_override(self):
+        for fields, expected in (
+            ({"text": "سلام"}, "سلام"),
+            ({"caption": "عکس"}, "عکس"),
+            ({"text": "متن", "caption": "عکس"}, "متن"),
+            ({"text": "", "caption": "عکس"}, ""),
+            ({"caption": ""}, ""),
+            ({"text": 42, "caption": "عکس"}, "عکس"),
+            ({"caption": ["عکس"]}, None),
+            ({}, None),
+        ):
+            with self.subTest(fields=fields):
+                self.assertEqual(self.message(**fields).text_or_caption, expected)
+        caption_only = self.message(caption="/start data")
+        self.assertEqual(caption_only.text_or_caption, "/start data")
+        self.assertIsNone(caption_only.text)
+        self.assertEqual(caption_only.command_args, "")
+        self.assertFalse(self.bot.mock_calls)
+
     def test_utf16_boundaries_include_pairs_and_combining_marks_exactly(self):
         text = "A😀بِZ"  # units: A=0, 😀=1..3, ب=3, ِ=4, Z=5, end=6.
         for start, length, expected in ((0, 1, "A"), (1, 2, "😀"), (3, 2, "بِ"), (4, 1, "ِ"),

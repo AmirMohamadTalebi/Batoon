@@ -12,6 +12,23 @@ class OriginAndAttachmentFilterTests(unittest.IsolatedAsyncioTestCase):
     def message(self, **raw):
         return bt.Message(7, bt.Chat(-30, "group"), raw.get("text"), raw, self.bot)
 
+    def test_sender_id_properties_do_not_fall_back_to_other_identities(self):
+        for fields, user_id, chat_id in (
+            ({"from": {"id": 8}}, 8, None),
+            ({"from": {"id": 8}, "sender_chat": None}, 8, None),
+            ({"from": {"id": 8}, "sender_chat": {"id": -40}}, None, -40),
+            ({"from": {"id": 8}, "sender_chat": {"id": True}}, None, None),
+            ({"from": {"id": True}}, None, None),
+            ({"from": {"id": 0}}, 0, None),
+            ({"forward_from": {"id": 8}, "forward_from_chat": {"id": -50}}, None, None),
+            ({}, None, None),
+        ):
+            with self.subTest(fields=fields):
+                msg = self.message(**fields)
+                self.assertEqual(msg.sender_id, user_id)
+                self.assertEqual(msg.sender_chat_id, chat_id)
+        self.assertFalse(self.bot.mock_calls)
+
     def test_current_destination_sender_chat_and_forwarded_source_are_separate(self):
         f = bt.filters
         msg = self.message(sender_chat={"id": -40}, **{
@@ -27,6 +44,41 @@ class OriginAndAttachmentFilterTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(f.forwarded_from(chat_id=-40, message_id=17).matches(msg))
         self.assertFalse(f.forwarded_from(chat_id=-50, message_id=18).matches(msg))
         self.assertFalse(f.forwarded_from(user_id=8).matches(msg))
+
+    def test_sender_chat_allowlist_does_not_match_destination_forwarded_or_user_ids(self):
+        f = bt.filters
+        allowed = f.sender_chat_ids(-40, -41, -40)
+        for sender in (-40, -41, -42, True, "-40"):
+            with self.subTest(sender=sender):
+                msg = self.message(sender_chat={"id": sender}, forward_from_chat={"id": -40})
+                self.assertEqual(allowed.matches(msg), type(sender) is int and sender in (-40, -41))
+        self.assertFalse(allowed.matches(self.message(forward_from_chat={"id": -40})))
+        self.assertFalse(allowed.matches(self.message(**{"from": {"id": -40}})))
+        self.assertFalse(f.sender_chat_ids(-30).matches(self.message(sender_chat={"id": -40})))
+        self.assertFalse(f.sender_chat_ids().matches(self.message(sender_chat={"id": -40})))
+        for bad in (True, "-40", -40.0):
+            with self.assertRaises(TypeError):
+                f.sender_chat_ids(-41, bad)
+        self.assertFalse(self.bot.mock_calls)
+
+    def test_chat_threads_matches_exact_pairs_not_cross_product(self):
+        f = bt.filters
+        allowed = f.chat_threads((-30, 7), (-31, 8), (-30, 7))
+        for chat, thread, expected in (
+            (-30, 7, True), (-31, 8, True),
+            (-30, 8, False), (-31, 7, False),
+            (-30, None, False), (-30, True, False),
+            (-30, "7", False), (-32, 7, False),
+        ):
+            with self.subTest(chat=chat, thread=thread):
+                msg = bt.Message(7, bt.Chat(chat, "group"), None,
+                                 {"message_thread_id": thread}, self.bot)
+                self.assertEqual(allowed.matches(msg), expected)
+        self.assertFalse(f.chat_threads().matches(self.message(message_thread_id=7)))
+        for bad_pair in ((-30,), (-30, 7, 8), [-30, 7], (True, 7), (-30, True), (-30, "7")):
+            with self.subTest(bad_pair=bad_pair), self.assertRaises(TypeError):
+                f.chat_threads(bad_pair)
+        self.assertFalse(self.bot.mock_calls)
 
     def test_partial_and_malformed_forward_or_sender_data_is_never_guessed(self):
         f = bt.filters

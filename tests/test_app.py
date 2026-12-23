@@ -1,7 +1,9 @@
 import asyncio
 import json
 import os
+import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 import httpx
@@ -18,7 +20,11 @@ def message(update_id, text):
 
 class AppRoutingTests(unittest.IsolatedAsyncioTestCase):
     async def test_app_rejects_token_or_router_before_creating_components(self):
-        for invalid in ("synthetic-private-token", b"synthetic-private-token", None, bt.Router()):
+        class CustomBot(bt.Bot):
+            pass
+
+        for invalid in ("synthetic-private-token", b"synthetic-private-token", None, bt.Router(),
+                        bt.Bot, CustomBot, bt.Router):
             with self.subTest(kind=type(invalid).__name__), patch.object(httpx.AsyncClient, "__init__", \
                     side_effect=AssertionError("must not create a client")):
                 with self.assertRaisesRegex(TypeError, "App expects a Bot instance") as caught:
@@ -28,9 +34,16 @@ class AppRoutingTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_app_rejects_unconstructed_components_before_reading_token(self):
         bot = AsyncMock(spec=bt.Bot)
+        class CustomRouter(bt.Router):
+            pass
+
         cases = (
             ({"router": bt.Router}, "Router instance"),
             ({"router": "synthetic-private-router"}, "Router instance"),
+            ({"router": CustomRouter}, "Router instance"),
+            ({"router": {"synthetic-private-router": True}}, "Router instance"),
+            ({"router": object()}, "Router instance"),
+            ({"router": False}, "Router instance"),
             ({"state_store": bt.SQLiteStateStore}, "store instance"),
             ({"state_store": bt.MemoryStateStore}, "store instance"),
             ({"state_store": "synthetic-private-store"}, "store instance"),
@@ -42,7 +55,7 @@ class AppRoutingTests(unittest.IsolatedAsyncioTestCase):
                         make()
                     self.assertNotIn("synthetic-private", str(caught.exception))
             factory.assert_not_called()
-        router = bt.Router()
+        router = CustomRouter()
         class CustomStore:
             async def get(self, chat_id, user_id):
                 return None
@@ -54,6 +67,10 @@ class AppRoutingTests(unittest.IsolatedAsyncioTestCase):
         app = bt.App(bot, router=router, state_store=store)
         self.assertIs(app.router, router)
         self.assertIs(app.state, store)
+        mock_router = AsyncMock(spec=bt.Router)
+        with patch.object(bt.Bot, "from_env", return_value=bot):
+            self.assertIs(bt.App.from_env(router=router).router, router)
+            self.assertIs(bt.App.from_env(router=mock_router).router, mock_router)
         # A user-defined structural store with static async methods can still
         # supply its class object; reject only unconstructed known stores.
         class StaticStore:
@@ -86,6 +103,21 @@ class AppRoutingTests(unittest.IsolatedAsyncioTestCase):
         await app.dispatch({"update_id": 2, "callback_query": {"id": "test", "data": "yes"}})
         command.assert_awaited_once()
         callback.assert_awaited_once()
+
+    def test_project_store_bundle_guides_to_state_before_bot_setup(self):
+        bot = AsyncMock(spec=bt.Bot)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "state.db"
+            stores = bt.ProjectStores.sqlite(path, project_key="fixture")
+            with patch.object(bt.Bot, "from_env", side_effect=AssertionError("must not read token")) as factory:
+                for make in (lambda: bt.App(bot, state_store=stores),
+                             lambda: bt.App.from_env(state_store=stores)):
+                    with self.assertRaisesRegex(TypeError, r"state_store expects stores\.state"):
+                        make()
+                factory.assert_not_called()
+            self.assertIs(bt.App(bot, state_store=stores.state).state, stores.state)
+            self.assertFalse(path.exists())
+            self.assertEqual(bot.mock_calls, [])
 
     async def test_empty_parentheses_register_only_when_applied_and_preserve_filtered_precedence(self):
         bot = AsyncMock(spec=bt.Bot)
@@ -229,7 +261,8 @@ class AppRoutingTests(unittest.IsolatedAsyncioTestCase):
         store, on_error = AsyncMock(spec=bt.OffsetStore), AsyncMock()
         with patch("batoon.router._poll_loop", new_callable=AsyncMock) as start:
             await app.start(timeout=35, offset_store=store, on_error=on_error)
-        start.assert_awaited_once_with(app.bot, app.router, timeout=35, offset_store=store, on_error=on_error)
+        start.assert_awaited_once_with(app.bot, app.router, timeout=35, offset_store=store, on_error=on_error,
+                                      store_methods=(store.load, store.save))
         self.assertTrue(app.bot._http.is_closed)
 
     async def test_missing_environment_token_fails_before_network(self):

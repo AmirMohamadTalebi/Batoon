@@ -108,7 +108,8 @@ class RunPollingTests(unittest.TestCase):
         on_error = AsyncMock()
         with patch("batoon.router._poll_loop", new_callable=AsyncMock) as start:
             bt.run_polling(bot, router, timeout=45, offset_store=store, on_error=on_error)
-        start.assert_awaited_once_with(bot, router, timeout=45, offset_store=store, on_error=on_error)
+        start.assert_awaited_once_with(bot, router, timeout=45, offset_store=store, on_error=on_error,
+                                      store_methods=(store.load, store.save))
         bot.__aenter__.assert_awaited_once()
         bot.__aexit__.assert_awaited_once()
 

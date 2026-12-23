@@ -108,6 +108,55 @@ class ReadyFilterTests(unittest.TestCase):
             with self.assertRaises(TypeError):
                 build("x", source=None)
 
+    def test_regex_fullmatch_is_explicit_and_backward_compatible(self):
+        for build in (bt.filters.Regex, bt.filters.regex):
+            pattern = r"سفارش \d+"
+            search = build(pattern)
+            exact = build(pattern, fullmatch=True)
+            selected = self.message(text="سفارش ۴۲")
+            containing = self.message(text="وضعیت سفارش ۴۲!")
+            self.assertTrue(search.matches(containing))
+            self.assertTrue(exact.matches(selected))
+            self.assertFalse(exact.matches(containing))
+            self.assertFalse(exact.matches(self.message(text="سفارش ۴۲\n")))
+            caption = build(pattern, fullmatch=True, source="caption", max_length=10)
+            self.assertTrue(caption.matches(self.message(caption="سفارش ۴۲")))
+            self.assertFalse(caption.matches(self.message(text="سفارش ۴۲")))
+            self.assertFalse(caption.matches(self.message(caption="سفارش ۴۲۳۴۵")))
+            for invalid in (None, 1, "true"):
+                with self.assertRaisesRegex(TypeError, "fullmatch"):
+                    build(pattern, fullmatch=invalid)
+
+    def test_text_or_caption_literal_filter_preserves_independent_fields(self):
+        either = bt.filters.text_or_caption
+        self.assertIsInstance(either, bt.filters.MessageFilter)
+        self.assertTrue(either.matches(self.message(text="")))
+        self.assertTrue(either.matches(self.message(caption="")))
+        self.assertFalse(either.matches(self.message(caption=42)))
+        self.assertTrue(either("HELP", ignore_case=True).matches(self.message(text="other", caption="help")))
+        self.assertTrue(either(contains="order", starts_with="new").matches(
+            self.message(text="new order", caption="other")))
+        self.assertFalse(either(contains="order", starts_with="new").matches(
+            self.message(text="new", caption="order")))
+        self.assertTrue((either & ~bt.filters.is_command).matches(self.message(caption="/start")))
+        with self.assertRaises(TypeError):
+            either(contains=False)
+        with self.assertRaises(TypeError):
+            either(ignore_case=1)
+        self.assertFalse(self.bot.mock_calls)
+
+    def test_regex_text_or_caption_checks_each_field_independently(self):
+        for build in (bt.filters.Regex, bt.filters.regex):
+            either = build(r"سفارش \d+", source="text_or_caption", fullmatch=True, max_length=10)
+            self.assertTrue(either.matches(self.message(text="سفارش ۴۲")))
+            self.assertTrue(either.matches(self.message(caption="سفارش ۴۲")))
+            self.assertTrue(either.matches(self.message(text="متن دیگر", caption="سفارش ۴۲")))
+            self.assertTrue(either.matches(self.message(text="سفارش ۴۲", caption=42)))
+            self.assertTrue(either.matches(self.message(text=42, caption="سفارش ۴۲")))
+            self.assertFalse(either.matches(self.message(text="سفارش", caption="۴۲")))
+            self.assertFalse(either.matches(self.message(text="سفارش ۴۲۳۴۵")))
+            self.assertFalse(either.matches(self.message()))
+
 
 class ButtonPrivacyTests(unittest.TestCase):
     def test_inline_repr_and_nested_row_hide_all_label_and_action_strings(self):

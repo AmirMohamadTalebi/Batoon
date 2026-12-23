@@ -3,8 +3,9 @@ import asyncio
 import sqlite3
 import tempfile
 import unittest
-from contextlib import closing
+from contextlib import closing, contextmanager
 from pathlib import Path
+from unittest.mock import patch
 
 import batoon as bt
 
@@ -63,3 +64,41 @@ class KeyedOffsetTests(unittest.IsolatedAsyncioTestCase):
             old = bt.SQLiteOffsetStore(p)
             await old.advance(2)
             self.assertEqual(await old.load(), 2)
+
+    async def test_writes_reserve_schema_before_validation_for_both_offset_scopes(self):
+        for key, table in ((None, "batoon_polling_offset"),
+                           ("bot", "batoon_polling_offsets_v1")):
+            with self.subTest(project_key=key), tempfile.TemporaryDirectory() as folder:
+                path = Path(folder) / "offsets.db"
+                store = bt.SQLiteOffsetStore(path, project_key=key)
+                await store.save(3)
+                with closing(sqlite3.connect(path)) as db, db:
+                    db.execute("CREATE TABLE unrelated (value TEXT)")
+                    db.execute("INSERT INTO unrelated VALUES ('keep')")
+
+                real_connect = store._connect
+                attempts = []
+
+                @contextmanager
+                def try_schema_change(*args, **kwargs):
+                    with real_connect(*args, **kwargs) as checked:
+                        # Deterministic injection after validation, before either
+                        # write path proceeds; no timing-sensitive threads.
+                        with closing(sqlite3.connect(path, timeout=0)) as other, other:
+                            with self.assertRaisesRegex(sqlite3.OperationalError, "locked"):
+                                other.execute(f"""
+                                    CREATE TRIGGER unexpected AFTER UPDATE ON {table}
+                                    BEGIN DELETE FROM unrelated; END
+                                """)
+                        attempts.append(True)
+                        yield checked
+
+                with patch.object(store, "_connect", side_effect=try_schema_change):
+                    await store.save(4)
+                    await store.advance(7)
+                    await store.advance(2)
+                self.assertEqual(len(attempts), 3)
+                self.assertEqual(await store.load(), 7)
+                with closing(sqlite3.connect(path)) as db:
+                    self.assertEqual(db.execute("SELECT value FROM unrelated").fetchall(),
+                                     [("keep",)])

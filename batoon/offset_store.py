@@ -94,8 +94,13 @@ class SQLiteOffsetStore(AdvancingOffsetStore):
         await asyncio.to_thread(self._advance, _check_sqlite_offset(next_offset))
 
     @contextmanager
-    def _connect(self) -> Iterator[sqlite3.Connection]:
+    def _connect(self, *, write: bool = False) -> Iterator[sqlite3.Connection]:
         with closing(sqlite3.connect(self._path)) as db, db:
+            # Keep schema/trigger validation and the mutation under the same
+            # writer reservation so another connection cannot alter the schema
+            # after it was checked.
+            if write:
+                db.execute("BEGIN IMMEDIATE")
             if self._project_key is not None:
                 db.execute(_KEYED_SCHEMA.replace("CREATE TABLE", "CREATE TABLE IF NOT EXISTS", 1))
                 self._validate_keyed_schema(db, self._schema_entry(db, _KEYED_TABLE))
@@ -154,6 +159,10 @@ class SQLiteOffsetStore(AdvancingOffsetStore):
                     self._path.stat()
                 except FileNotFoundError:
                     return OffsetCheckpoint("missing_database", self._project_key)
+                except OSError:
+                    # The follow-up probe could not confirm absence. Preserve
+                    # the original SQLite error and its diagnostic code.
+                    pass
             raise
         with closing(handle) as db:
             db.execute("BEGIN")  # Keep the schema check and cursor read in one snapshot.
@@ -204,13 +213,12 @@ class SQLiteOffsetStore(AdvancingOffsetStore):
             return self._read(db)
 
     def _save(self, offset: int) -> None:
-        with self._connect() as db:
+        with self._connect(write=True) as db:
             self._write(db, offset)
 
     def _advance(self, offset: int) -> None:
-        with self._connect() as db:
-            # Reserve the writer before reading. Never coerce or overwrite a corrupt cursor.
-            db.execute("BEGIN IMMEDIATE")
+        with self._connect(write=True) as db:
+            # Never coerce or overwrite a corrupt cursor.
             current = self._read(db)
             if current is None or offset > current:
                 self._write(db, offset)

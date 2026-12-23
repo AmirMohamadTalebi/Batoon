@@ -107,6 +107,36 @@ class UpdateStateDataTests(unittest.IsolatedAsyncioTestCase):
         for mock in (store.get, store.set, store.clear):
             mock.assert_not_awaited()
 
+    async def test_bound_custom_store_gets_detached_patch_before_suspending(self):
+        entered = asyncio.Event()
+        resume = asyncio.Event()
+
+        class Custom(bt.UpdatingStateStore):
+            get, set, clear = (AsyncMock() for _ in range(3))
+
+            async def update_data(self, chat_id, user_id, data, *, expected=None):
+                entered.set()
+                await resume.wait()
+                return bt.ConversationState(expected, data)
+
+        store = Custom()
+        invalid_bound = bt.BoundState(store, (False, 3))
+        with self.assertRaises(TypeError):
+            await invalid_bound.update_data({"x": 1})
+        self.assertFalse(entered.is_set())
+        bound = bt.BoundState(store, (8, 3))
+        patch = {"options": ["original"]}
+        pending = asyncio.create_task(bound.update_data(patch, expected="waiting"))
+        try:
+            await asyncio.wait_for(entered.wait(), timeout=3)
+            patch["options"].append("for another update")
+        finally:
+            resume.set()
+            result = await pending
+        self.assertEqual(result, bt.ConversationState("waiting", {"options": ["original"]}))
+        result.data["options"].append("edit result")
+        self.assertEqual(patch, {"options": ["original", "for another update"]})
+
     async def test_sqlite_updates_only_selected_project_chat_and_user(self):
         for store, chat, user in (
             (self.sqlite("A"), 4, 5), (self.sqlite("a"), 4, 5),

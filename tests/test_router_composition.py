@@ -27,6 +27,45 @@ class RouterCompositionTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.bot = AsyncMock(spec=bt.Bot)
 
+    async def test_compose_keeps_section_order_and_independent_snapshots(self):
+        first, second = bt.Router(), bt.Router()
+        earlier, later, original, replacement = (AsyncMock() for _ in range(4))
+        first.on_message(bt.filters.text("both"))(earlier)
+        second.on_message(bt.filters.text("both") | bt.filters.text("second"))(later)
+        second.command("support", aliases="contact")(original)
+
+        composed = bt.Router.compose(first, second)
+        self.assertIsNot(composed, first)
+        self.assertIsNot(composed, second)
+        self.assertEqual(composed.route_summary().included_routers, 2)
+        second.command("support", aliases="contact")(replacement)
+        await composed.dispatch(self.bot, message(1, "both"))
+        await composed.dispatch(self.bot, message(2, "second"))
+        await composed.dispatch(self.bot, message(3, "/contact"))
+        earlier.assert_awaited_once()
+        later.assert_awaited_once()
+        original.assert_awaited_once()
+        replacement.assert_not_awaited()
+
+    def test_compose_conflicts_do_not_mutate_sections(self):
+        first, second, shared = bt.Router(), bt.Router(), bt.Router()
+        first.command("help", aliases="guide")(AsyncMock())
+        second.command("GUIDE")(AsyncMock())
+        first.include_router(shared)
+        snapshots = (first.describe_routes(), second.describe_routes())
+        with self.assertRaisesRegex(ValueError, "Duplicate command or alias: 'guide'"):
+            bt.Router.compose(first, second)
+        with self.assertRaisesRegex(ValueError, "only once"):
+            bt.Router.compose(first, shared)
+        with self.assertRaisesRegex(TypeError, "expects a Router"):
+            bt.Router.compose(first, object())
+        self.assertEqual((first.describe_routes(), second.describe_routes()), snapshots)
+        self.assertEqual(bt.Router.compose().route_summary(), bt.Router().route_summary())
+        result = bt.Router.compose(first)
+        self.assertEqual(result.route_summary().included_routers, 2)
+        with self.assertRaisesRegex(ValueError, "only once"):
+            result.include_router(shared)
+
     async def test_composed_alias_with_empty_explicit_target_does_not_run_command(self):
         sent = []
 

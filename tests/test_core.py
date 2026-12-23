@@ -77,6 +77,32 @@ class PollingTests(unittest.IsolatedAsyncioTestCase):
         self.assertIs(raised.exception, error)
         self.assertIs(raised.exception.__cause__, reporter_error)
 
+    async def test_reporter_failure_preserves_existing_handler_causal_chain(self):
+        for chain in ("explicit", "implicit", "suppressed"):
+            with self.subTest(chain=chain):
+                bot = self.bot([{"url": ""}, [{"update_id": 16}]])
+                router = AsyncMock(spec=bt.Router)
+                root_error = KeyError("handler root cause")
+                error = ValueError("handler failure")
+                error.__context__ = root_error
+                if chain in ("explicit", "suppressed"):
+                    error.__cause__ = root_error if chain == "explicit" else None
+                original_cause = error.__cause__
+                original_suppression = error.__suppress_context__
+                router.dispatch.side_effect = error
+                report = AsyncMock(side_effect=RuntimeError("synthetic-private-report"))
+                store = AsyncMock(spec=bt.OffsetStore)
+                store.load.return_value = 16
+                with self.assertRaises(ValueError) as raised:
+                    await bt.start_polling(bot, router, offset_store=store, on_error=report)
+                self.assertIs(raised.exception, error)
+                self.assertIs(error.__cause__, original_cause)
+                self.assertIs(error.__context__, root_error)
+                self.assertIs(error.__suppress_context__, original_suppression)
+                self.assertEqual(error.__notes__, ["The polling on_error handler also failed."])
+                report.assert_awaited_once_with(16, error)
+                store.save.assert_not_awaited()
+
     async def test_reporter_reraising_same_error_does_not_self_chain(self):
         bot = self.bot([{"url": ""}, [{"update_id": 15}]])
         router = AsyncMock(spec=bt.Router)
@@ -529,6 +555,29 @@ class KeyboardTests(unittest.TestCase):
             bt.InlineButton.copy_text("کپی", None)
         direct_callback = bt.InlineButton("راهنما", callback_data="help", copy_value=None)
         self.assertEqual(direct_callback.to_dict(), {"text": "راهنما", "callback_data": "help"})
+
+    def test_disabled_inline_flag_cannot_bypass_exactly_one_action(self):
+        for flag in (-1, 0, 1, 0.0, 1.0, None, "synthetic-private-flag"):
+            for actions in ({}, {"callback_data": "x"},
+                            {"callback_data": "x", "url": "https://example.invalid"}):
+                with self.subTest(flag=type(flag), actions=len(actions)):
+                    with self.assertRaisesRegex(TypeError, "is_disabled must be a boolean") as caught:
+                        bt.InlineButton("نمونه", is_disabled=flag, **actions)
+                    self.assertNotIn("synthetic-private-flag", str(caught.exception))
+
+        self.assertEqual(bt.InlineButton("نمونه", is_disabled=True).to_dict(),
+                         {"text": "نمونه", "disabled": {}})
+        self.assertEqual(bt.InlineButton.disabled("نمونه").to_dict(),
+                         {"text": "نمونه", "disabled": {}})
+        self.assertEqual(bt.InlineButton("نمونه", callback_data="x", is_disabled=False).to_dict(),
+                         {"text": "نمونه", "callback_data": "x"})
+        for flag, actions in (
+            (True, {"callback_data": "x"}),
+            (False, {"callback_data": "x", "url": "https://example.invalid"}),
+            (False, {}),
+        ):
+            with self.assertRaisesRegex(ValueError, "exactly one action"):
+                bt.InlineButton("نمونه", is_disabled=flag, **actions)
 
     def test_rejects_invalid_button_actions_and_http_miniapp(self):
         with self.assertRaises(ValueError):

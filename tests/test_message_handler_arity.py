@@ -62,6 +62,32 @@ class MessageHandlerArityTests(unittest.IsolatedAsyncioTestCase):
         for existing in (normal, edited, filtered, filtered_edit):
             existing.assert_awaited_once()
 
+    async def test_async_generator_handler_rejected_without_changing_message_routes(self):
+        app = bt.App(self.bot)
+        command, normal, edited = AsyncMock(), AsyncMock(), AsyncMock()
+        app.command("help")(command)
+        app.on_message(normal)
+        app.on_edited_message(edited)
+
+        async def stream(message):
+            yield message
+
+        before = app.describe_routes()
+        for register in (
+            app.command("help"), app.on_message, app.on_edited_message,
+            app.on_message(bt.filters.text("x")), app.on_edited_message(bt.filters.text("x")),
+            app.on_pre_checkout_query,
+        ):
+            with self.assertRaisesRegex(TypeError, "not an async generator"):
+                register(stream)
+        self.assertEqual(app.describe_routes(), before)
+        await app.dispatch(self.event("/help"))
+        await app.dispatch(self.event("x", index=2))
+        await app.dispatch(self.event("x", index=3, edited=True))
+        command.assert_awaited_once()
+        normal.assert_awaited_once()
+        edited.assert_awaited_once()
+
     async def test_bound_and_class_methods_with_defaults_and_opaque_wrappers_still_dispatch(self):
         app, child = bt.App(self.bot), bt.Router()
         seen = AsyncMock()

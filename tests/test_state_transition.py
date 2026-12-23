@@ -111,6 +111,49 @@ class TransitionTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(await self.sqlite().get(-7, 20))
         self.assertFalse(bot.mock_calls)
 
+    async def test_bound_replacement_writes_snapshot_nested_values_before_custom_store_wait(self):
+        class Legacy:
+            get, clear = AsyncMock(), AsyncMock()
+
+            def __init__(self):
+                self.entered, self.resume = asyncio.Event(), asyncio.Event()
+                self.calls = []
+
+            async def set(self, chat_id, user_id, state, *, data=None):
+                self.entered.set()
+                await self.resume.wait()
+                self.calls.append((chat_id, user_id, state, data))
+
+        class OptIn(Legacy, bt.TransitionStateStore):
+            async def transition(self, chat_id, user_id, expected, new_state, *, data=None):
+                self.entered.set()
+                await self.resume.wait()
+                self.calls.append((chat_id, user_id, expected, new_state, data))
+                return True
+
+        for store, operation, args, expected_call in (
+            (Legacy(), "set", ("waiting",), (4, 7, "waiting")),
+            (OptIn(), "transition", (None, "waiting"), (4, 7, None, "waiting")),
+        ):
+            with self.subTest(operation=operation):
+                bound = bt.BoundState(store, (4, 7))
+                write = getattr(bound, operation)
+                data = {"answers": ["original"]}
+                pending = asyncio.create_task(write(*args, data=data))
+                try:
+                    await asyncio.wait_for(store.entered.wait(), timeout=3)
+                    data["answers"].append("for another form")
+                finally:
+                    store.resume.set()
+                    result = await pending
+                self.assertIs(result, True if operation == "transition" else None)
+                self.assertEqual(store.calls, [(*expected_call, {"answers": ["original"]})])
+                store.calls[0][-1]["answers"].append("backend edit")
+                self.assertEqual(data, {"answers": ["original", "for another form"]})
+                await write(*args)
+                await write(*args, data={})
+                self.assertEqual(store.calls[-2:], [(*expected_call, None), (*expected_call, {})])
+
     async def test_sqlite_corrupt_payload_never_replaced_on_compare(self):
         await self.disk.set(4, 5, "old")
         with closing(sqlite3.connect(self.path)) as db, db:

@@ -72,6 +72,54 @@ class OffsetValidationTests(unittest.IsolatedAsyncioTestCase):
                         await operation(max_offset + 1)
                     self.assertEqual(await store.load(), max_offset)
 
+    async def test_polling_preflights_entire_sqlite_batch_before_dispatch(self):
+        class InheritedStore(bt.SQLiteOffsetStore):
+            pass
+
+        maximum = (1 << 63) - 1
+        for cls, key in ((bt.SQLiteOffsetStore, None), (InheritedStore, "synthetic")):
+            with self.subTest(key=key), tempfile.TemporaryDirectory() as directory:
+                store = cls(Path(directory) / "cursor.db", project_key=key)
+                await store.save(6)
+                bot = AsyncMock(spec=bt.Bot)
+                bot.get_me.return_value = {}
+                bot.call.side_effect = [{"url": ""}, [{"update_id": maximum}, {"update_id": 6}]]
+                router, hook = AsyncMock(spec=bt.Router), AsyncMock()
+                with self.assertRaisesRegex(ValueError, "SQLite integer range"):
+                    await bt.start_polling(bot, router, offset_store=store, on_error=hook)
+                router.dispatch.assert_not_awaited()
+                hook.assert_not_awaited()
+                self.assertEqual(await store.load(), 6)
+
+                stop = RuntimeError("end synthetic polling")
+                bot.call.side_effect = [{"url": ""}, [{"update_id": maximum - 1}], stop]
+                with self.assertRaisesRegex(RuntimeError, "end synthetic polling"):
+                    await bt.start_polling(bot, router, offset_store=store)
+                self.assertEqual(router.dispatch.await_count, 1)
+                self.assertEqual(await store.load(), maximum)
+                self.assertEqual(bot.call.await_args_list[-1].kwargs["offset"], maximum)
+
+    async def test_polling_does_not_impose_sqlite_limits_on_custom_writer(self):
+        class CustomStore(bt.SQLiteOffsetStore):
+            async def advance(self, next_offset):
+                saved.append(next_offset)
+
+        maximum = (1 << 63) - 1
+        with tempfile.TemporaryDirectory() as directory:
+            saved = []
+            store = CustomStore(Path(directory) / "cursor.db")
+            bot = AsyncMock(spec=bt.Bot)
+            bot.get_me.return_value = {}
+            bot.call.side_effect = [
+                {"url": ""}, [{"update_id": maximum}], RuntimeError("end synthetic polling"),
+            ]
+            router = AsyncMock(spec=bt.Router)
+            with self.assertRaisesRegex(RuntimeError, "end synthetic polling"):
+                await bt.start_polling(bot, router, offset_store=store)
+            router.dispatch.assert_awaited_once()
+            self.assertEqual(saved, [maximum + 1])
+            self.assertEqual(bot.call.await_args_list[-1].kwargs["offset"], maximum + 1)
+
     async def test_corrupt_persisted_row_is_not_rewritten_or_sent(self):
         for value, kind in ((-1, ValueError), (3.75, TypeError), ("DO_NOT_ECHO", TypeError),
                             (b"DO_NOT_ECHO", TypeError), (None, TypeError)):

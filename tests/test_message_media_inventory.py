@@ -143,6 +143,29 @@ class MessageMediaInventoryTests(unittest.IsolatedAsyncioTestCase):
             await message.download_photo("unused.jpg", max_height=119)
         self.assertFalse(self.bot.mock_calls)
 
+    async def test_download_media_selects_explicit_available_kind_without_guessing(self):
+        message = self.message(
+            photo=[attachment("small", width=10, height=10), attachment("large", width=30, height=30)],
+            document=attachment("document-id"),
+        )
+        self.assertEqual(message.media_types, ("photo", "document"))
+        destination = Path("selected.bin")
+        self.bot.download_file.return_value = destination
+        for kind, file_id in (("photo", "large"), ("document", "document-id")):
+            with self.subTest(kind=kind):
+                result = await message.download_media(destination, kind=kind, max_size=32)
+                self.assertEqual(result, destination)
+                self.bot.download_file.assert_awaited_once_with(file_id, destination, max_size=32)
+                self.bot.reset_mock()
+
+    async def test_download_media_invalid_or_unavailable_kind_does_not_download(self):
+        message = self.message(document=attachment("document-id"))
+        for kind, error in ((True, TypeError), (["photo"], TypeError), ("Photo", ValueError),
+                            ("", ValueError), ("video", ValueError)):
+            with self.subTest(kind=kind), self.assertRaises(error):
+                await message.download_media("unused.bin", kind=kind)
+        self.assertFalse(self.bot.mock_calls)
+
     async def test_shared_id_still_means_separate_types_and_no_implicit_download(self):
         message = self.message(document=attachment(), animation=attachment(width=2, height=3, duration=4))
         self.assertEqual(message.media_types, ("document", "animation"))

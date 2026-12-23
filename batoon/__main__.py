@@ -124,7 +124,7 @@ _README = """\
 
 ## اجرای آزمایشی
 
-۱. ترمینال را در پوشهٔ حاوی `bot.py` باز کنید. فرمان‌های زیر برای حالت معمول‌اند: پروژه را با `init` به‌عنوان زیرپوشهٔ مستقیمِ پوشه‌ای ساخته‌اید که Batoon در `.venv` آن نصب است. لازم نیست محیط مجازی را فعال کنید. برای نصب دستی، از راهنمای همان بسته استفاده کنید. [راهنمای فارسی شاخهٔ main](https://github.com/AmirMohamadTalebi/Batoon/blob/main/docs/quickstart.md) ممکن است پیش‌نمایش نسخه‌ای تازه‌تر باشد. برای تشخیص نسخهٔ نصب‌شده با همان پایتونی که پروژه را ایجاد کردید، `-m batoon --version` را اجرا کنید. اگر گام یا گزینه‌ای در نسخهٔ شما نیست، ابتدا راهنمای هم‌نسخه را پیدا کنید.
+۱. ترمینال را در پوشهٔ حاوی `bot.py` باز کنید. فرمان‌های زیر برای حالت معمول‌اند: پروژه را با `init` به‌عنوان زیرپوشهٔ مستقیمِ پوشه‌ای ساخته‌اید که Batoon در `.venv` آن نصب است. لازم نیست محیط مجازی را فعال کنید. برای نصب دستی، از راهنمای همان بسته استفاده کنید. [راهنمای فارسی آنلاین](https://mintra.ir/quickstart/) ممکن است پیش‌نمایش نسخه‌ای تازه‌تر باشد. برای تشخیص نسخهٔ نصب‌شده با همان پایتونی که پروژه را ایجاد کردید، `-m batoon --version` را اجرا کنید. اگر گام یا گزینه‌ای در نسخهٔ شما نیست، ابتدا راهنمای هم‌نسخه را پیدا کنید.
 
 ۲. برای **بازوی آزمایشی** توکن بگیرید و در همان ترمینال به‌عنوان `BALE_BOT_TOKEN` وارد کنید. پایتون `.env` را خودکار نمی‌خواند. توکن را فقط در درخواست ورودی فرمان وارد کنید تا در خط فرمان یا تاریخچه ثبت نشود.
 
@@ -151,7 +151,7 @@ export BALE_BOT_TOKEN
 
 ۳. اجرای `bot.py` به بله وصل می‌شود. در گفت‌وگوی خصوصی بازوی آزمایشی، `/start` بفرستید. برای توقف، `Ctrl+C` بزنید. اگر توکن را دیگر لازم ندارید، پنجرهٔ ترمینال را ببندید.
 
-بدون توکن و اتصال، راهنمای آزمایش آفلاینِ همان نسخه را ببینید؛ [راهنمای شاخهٔ main](https://github.com/AmirMohamadTalebi/Batoon/blob/main/docs/testing.md) ممکن است مربوط به پیش‌نمایش باشد.
+بدون توکن و اتصال، راهنمای آزمایش آفلاینِ همان نسخه را ببینید؛ [راهنمای آنلاین](https://mintra.ir/testing/) ممکن است مربوط به پیش‌نمایش باشد.
 """
 
 
@@ -178,6 +178,17 @@ _OFFLINE_TEST_GUIDE = """\
 
 """
 
+
+_PROJECT_CHECK_GUIDE = """\
+## بررسی پوشهٔ پروژه بدون توکن
+
+اگر پروژه را جابه‌جا کرده‌اید یا یکی از فایل‌ها را پیدا نمی‌کنید، این بررسی را از پوشهٔ پروژه انجام دهید؛ کد بازو اجرا نمی‌شود و محتویات فایل‌ها خوانده نمی‌شود.
+
+- ویندوز، PowerShell: `& '..\\.venv\\Scripts\\python.exe' -m batoon project-check{options}`
+- لینوکس و macOS، Bash: `'../.venv/bin/python' -m batoon project-check{options}`
+
+اگر محیط مجازی جای دیگری است، مسیر پایتون را مثل فرمان‌های بالا اصلاح کنید. نتیجهٔ سالم فقط چیدمان فایل‌ها را تأیید می‌کند، نه صحت کد یا توکن.
+"""
 
 _SQLITE_GUIDE = """\
 - حالت SQLite: فایل `bot.sqlite3` کنار `bot.py`، هنگام استفاده از ذخیره‌سازی در اجرای واقعی ساخته می‌شود؛ `init` و آزمون نمونه آن را نمی‌سازند. موقعیت دریافت پیام‌ها در آن می‌ماند. وقتی از `app.state` استفاده کنید، وضعیت گفت‌وگو هم می‌ماند. فایل را به Git اضافه نکنید و برای هر بازو پوشه و پایگاه جدا نگه دارید.
@@ -224,6 +235,7 @@ def _init_project(
     if with_test:
         live_heading = "## اجرای آزمایشی"
         readme = readme.replace("\n" + live_heading, _OFFLINE_TEST_GUIDE + live_heading, 1)
+    readme += "\n" + _PROJECT_CHECK_GUIDE.format(options=" --with-test" if with_test else "")
     files: tuple[tuple[str, str], ...] = (
         ("bot.py", starter),
         (".gitignore", _GITIGNORE),
@@ -291,6 +303,13 @@ def _project_check(path: Path, *, require_test: bool, as_json: bool) -> int:
             label = " (optional)" if name not in required else ""
             print(f"{name}{label}: {status}")
         print("File layout only. No file contents or credentials were read; no project code was executed.")
+        if directory != "present":
+            print("Next: open or select the actual starter directory and check its path and permissions.")
+        elif not layout_ok:
+            print("Next: restore missing, empty or unavailable files from your backup; check file types and permissions.")
+            print("If you need a new starter, use init with a new directory rather than replacing your existing project.")
+        else:
+            print("Next: follow README.md for offline testing or setup. Layout status does not validate bot code.")
     return 0 if layout_ok else 1
 
 

@@ -132,6 +132,33 @@ class AtomicOffsetTests(unittest.IsolatedAsyncioTestCase):
                         store.load.assert_not_awaited()
                         handler.assert_not_awaited()
 
+    async def test_invalid_store_methods_fail_before_polling_client_lifecycle(self):
+        class Legacy:
+            def __init__(self):
+                self.load = AsyncMock(return_value=None)
+                self.save = AsyncMock()
+
+        class Atomic(Legacy, bt.AdvancingOffsetStore):
+            async def advance(self, next_offset):
+                raise AssertionError("Unexpected call")
+
+        bot = AsyncMock(spec=bt.Bot)
+        app = bt.App(bot)
+        for cls, method in ((Legacy, "load"), (Legacy, "save"), (Atomic, "advance")):
+            store = cls()
+            setattr(store, method, None)
+            for entry in (
+                app.start,
+                lambda **kwargs: bt.start_polling(bot, app.router, **kwargs),
+                lambda **kwargs: asyncio.to_thread(bt.run_polling, bot, app.router, **kwargs),
+            ):
+                with self.subTest(method=method):
+                    with self.assertRaisesRegex(TypeError, rf"callable {method}\(\)"):
+                        await entry(offset_store=store)
+            if method != "load":
+                store.load.assert_not_awaited()
+        self.assertEqual(bot.mock_calls, [])
+
     async def test_polling_respects_legacy_sqlite_save_overrides_until_advance_is_overridden(self):
         class Legacy(bt.SQLiteOffsetStore):
             async def save(self, offset):

@@ -20,6 +20,60 @@ def method(request):
 
 
 class PollingLifecycleTests(unittest.IsolatedAsyncioTestCase):
+    async def test_invalid_polling_error_reporter_fails_before_client_or_store_use(self):
+        bot = AsyncMock(spec=bt.Bot)
+        store = AsyncMock(spec=bt.OffsetStore)
+        app = bt.App(bot)
+        for label, start in (
+            ("start_polling", lambda **options: bt.start_polling(bot, app.router, **options)),
+            ("app.start", app.start),
+            ("run_polling", lambda **options: asyncio.to_thread(bt.run_polling, bot, app.router, **options)),
+            ("app.run", lambda **options: asyncio.to_thread(app.run, **options)),
+        ):
+            for reporter in (False, "synthetic-private-reporter", {}):
+                with self.subTest(entrypoint=label, kind=type(reporter).__name__):
+                    with self.assertRaisesRegex(TypeError, "on_error must be callable") as caught:
+                        await start(offset_store=store, on_error=reporter)
+                    self.assertNotIn("synthetic-private-reporter", str(caught.exception))
+        self.assertEqual(bot.mock_calls, [])
+        self.assertEqual(store.mock_calls, [])
+
+    async def test_invalid_direct_polling_router_fails_before_network_or_lease(self):
+        class CustomRouter(bt.Router):
+            pass
+
+        class BrokenAdapter:
+            dispatch = None
+
+        bot = AsyncMock(spec=bt.Bot)
+        store = AsyncMock(spec=bt.OffsetStore)
+        for router in (bt.Router, CustomRouter, None, "synthetic-private-router", {},
+                       False, BrokenAdapter()):
+            for entrypoint in (bt.start_polling, lambda *args, **kwargs: asyncio.to_thread(
+                bt.run_polling, *args, **kwargs,
+            )):
+                with self.subTest(kind=type(router).__name__):
+                    with self.assertRaisesRegex(TypeError, "Router instance") as caught:
+                        await entrypoint(bot, router, offset_store=store)
+                    self.assertNotIn("synthetic-private-router", str(caught.exception))
+        self.assertEqual(bot.mock_calls, [])
+        self.assertEqual(store.mock_calls, [])
+
+    async def test_direct_polling_keeps_custom_dispatch_adapter(self):
+        class Adapter:
+            def __init__(self):
+                self.dispatch = AsyncMock()
+
+        bot = AsyncMock(spec=bt.Bot)
+        router = Adapter()
+        with patch("batoon.router._poll_loop", new_callable=AsyncMock) as loop:
+            await bt.start_polling(bot, router)
+            await asyncio.to_thread(bt.run_polling, bot, router)
+        self.assertEqual(loop.await_count, 2)
+        for invocation in loop.await_args_list:
+            self.assertIs(invocation.args[1], router)
+        router.dispatch.assert_not_awaited()
+
     async def test_managed_polling_preserves_api_error_when_owned_close_fails(self):
         calls = []
         def fake(request):

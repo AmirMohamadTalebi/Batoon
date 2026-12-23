@@ -55,6 +55,64 @@ class BoundStateTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(await state.clear())
         store.clear.assert_awaited_once_with(-12345, 23456)
 
+    async def test_bind_saved_ids_without_message_or_store_access(self):
+        store = AsyncMock(spec=bt.MemoryStateStore)
+        app = bt.App(self.bot, state_store=store)
+        bound = app.state_for_ids(-12345, 23456)
+        self.assertIsInstance(bound, bt.BoundState)
+        self.assertEqual(repr(bound), "BoundState()")
+        self.assertEqual(store.mock_calls, [])
+        snapshot = bt.ConversationState("waiting", {"priority": 2})
+        store.get.return_value = snapshot
+        self.assertIs(await bound.get(), snapshot)
+        store.get.assert_awaited_once_with(-12345, 23456)
+        await bound.set("done", data={"priority": 3})
+        store.set.assert_awaited_once_with(-12345, 23456, "done", data={"priority": 3})
+
+    async def test_saved_ids_follow_same_state_key_as_messages(self):
+        app = bt.App(self.bot)
+        await app.state_for_ids(-12345, 23456).set("saved", data={"value": 7})
+        self.assertTrue(await app.state_for(inbound(self.bot)).is_stage("saved"))
+        self.assertIsNone(await app.state_for_ids(-12345, 999).get())
+
+    async def test_saved_ids_reject_nonintegers_before_storage(self):
+        store = AsyncMock(spec=bt.MemoryStateStore)
+        app = bt.App(self.bot, state_store=store)
+        for chat_id, user_id in ((True, 1), (1, False), ("1", 2), (1, "2"), (1.0, 2), (1, None)):
+            with self.subTest(chat_type=type(chat_id), user_type=type(user_id)):
+                with self.assertRaisesRegex(TypeError, "must be integers"):
+                    app.state_for_ids(chat_id, user_id)
+        self.assertEqual(store.mock_calls, [])
+
+    async def test_app_bound_replacement_writes_validate_names_before_custom_store(self):
+        store = AsyncMock(spec=bt.MemoryStateStore)
+        app = bt.App(self.bot, state_store=store)
+        state = app.state_for_ids(-12345, 23456)
+        for invalid in (False, None, "", "  ", "\ud800"):
+            with self.subTest(operation="set", invalid=type(invalid)), self.assertRaises((TypeError, ValueError)):
+                await state.set(invalid)
+        for expected, destination in ((False, "next"), (" ", "next"), ("\ud800", "next"),
+                                      (None, False), (None, ""), (None, "\ud800"), ("same", "same")):
+            with self.assertRaises((TypeError, ValueError)):
+                await state.transition(expected, destination)
+        self.assertEqual(store.mock_calls, [])
+
+        # BoundState is also exported directly; a caller must not be able to
+        # pass a bool key that aliases an ordinary integer in a Python store.
+        for key in ((False, 7), (4, True), ("4", 7)):
+            direct = bt.BoundState(store, key)
+            with self.assertRaises(TypeError):
+                await direct.set("waiting")
+            with self.assertRaises(TypeError):
+                await direct.transition(None, "waiting")
+            with self.assertRaises(TypeError):
+                await direct.get()
+            with self.assertRaises(TypeError):
+                await direct.clear()
+            with self.assertRaises(TypeError):
+                await direct.clear_if("waiting")
+        self.assertEqual(store.mock_calls, [])
+
     async def test_read_receipt_requires_snapshot_or_none_from_custom_store(self):
         store = AsyncMock(spec=bt.MemoryStateStore)
         state = bt.App(self.bot, state_store=store).state_for(inbound(self.bot))

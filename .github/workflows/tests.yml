@@ -51,7 +51,7 @@ jobs:
           python -m pip install 'packaging>=24,<27'
           python -m unittest discover -s .github/scripts -p 'test_build_offline_bundle.py' -q
           python -m unittest discover -s .github/scripts -p 'test_offline_bundle_smoke.py' -q
-          python .github/scripts/wheel_smoke.py --type-smoke --offline-bundle-smoke
+          python .github/scripts/wheel_smoke.py --type-smoke --offline-bundle-smoke --installed-full-suite
       - name: Smoke wheel rebuilt from tracked source distribution
         run: |
           python -m pip install 'build>=1.2,<2'
@@ -75,7 +75,7 @@ jobs:
           python-version: ${{ matrix.python-version }}
       - name: Confirm time window and exact candidate
         run: python -I .github/scripts/ci_test_gate.py "$CANDIDATE_SHA" "$CANDIDATE_VERSION"
-      - name: Install exact wheel and verify offline ZIP
+      - name: Verify wheel, offline ZIP, explicit source and installed full suites
         run: |
           set -euo pipefail
           python -m pip install 'packaging>=24,<27'
@@ -95,9 +95,13 @@ jobs:
           print(candidate)
           PY
           )"
+          # Resolve exact hash-locked ZIP dependencies independently of the runtime wheelhouse.
           python .github/scripts/offline_bundle_smoke.py "$wheel"
+          python .github/scripts/wheel_smoke.py --installed-full-suite --wheelhouse "$wheelhouse"
+          # The checkout intentionally takes precedence in this separate source lane.
           python -m pip install --no-index --only-binary=:all: --find-links "$wheelhouse" "$wheel"
-      - run: python -m unittest discover -s tests -v
+          echo "Running the full library suite against the tracked source checkout."
+          python -m unittest discover -s tests -v
 
   windows-smoke:
     timeout-minutes: 45

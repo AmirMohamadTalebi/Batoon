@@ -106,6 +106,19 @@ class ReceiptTests(unittest.IsolatedAsyncioTestCase):
         expected = "completed" if result[0] is None else "uncertain"
         self.assertEqual(await s.status(7), expected)
 
+    async def test_missing_ledger_diagnostic_preserves_sqlite_error_without_recreating_database(self):
+        s = self.store()
+        h = (await s.claim(7)).handle
+        self.path.unlink()
+        for finish in (s.complete, s.mark_uncertain):
+            with self.assertRaises(sqlite3.OperationalError) as caught:
+                await finish(h)
+            self.assertEqual(caught.exception.sqlite_errorcode, sqlite3.SQLITE_CANTOPEN)
+            self.assertIn("Webhook receipt database no longer exists", " ".join(caught.exception.__notes__))
+            self.assertIn("outcome is not established", " ".join(caught.exception.__notes__))
+            self.assertFalse(self.path.exists())
+            self.assertIsNone(await s.status(7))
+
     async def test_read_only_inspection_never_creates_schema_and_input_rejected_before_io(self):
         s = self.store()
         for key, error in ((False, TypeError), ("bad key", ValueError), ("", ValueError), ("a"*65, ValueError)):

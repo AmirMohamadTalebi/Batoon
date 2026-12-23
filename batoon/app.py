@@ -1,9 +1,10 @@
 from collections.abc import Callable, Iterable
+from types import TracebackType
 from typing import Any, Literal, Self, overload
 
 import httpx
 
-from .client import Bot, ResponseError
+from .client import Bot, ResponseError, _add_cleanup_note
 from .filters import MessageFilter
 from .models import (
     BotCommand, CallbackQuery, Chat, Message, Update, User,
@@ -18,16 +19,19 @@ from .router import (
     _PreCheckoutHandlerT, _OmittedHandler, _CallbackDecorator, _PreCheckoutDecorator, _managed_polling, _rate_limit_options, _require_no_running_loop, run_polling,
 )
 from .sqlite_state import SQLiteStateStore
-from .state import BoundState, MemoryStateStore, StateStore
+from .project_stores import ProjectStores
+from .state import BoundState, MemoryStateStore, StateStore, _state_key
 
 
 def _validate_app_components(router: object, state_store: object) -> None:
-    # Reject common class/name mistakes before constructing a Bot, without
-    # excluding user implementations of the structural StateStore protocol.
-    if router is Router or type(router) in (str, bytes):
+    # Router is nominal, unlike the structural StateStore protocol.
+    # Check before constructing a Bot, so a bad router cannot load its token.
+    if router is not None and not isinstance(router, Router):
         raise TypeError("App router must be a Router instance. Use Router(), not Router or its name.")
     if state_store is SQLiteStateStore or state_store is MemoryStateStore or type(state_store) in (str, bytes):
         raise TypeError("App state_store must be a store instance, not a class or name. Configure the store first.")
+    if type(state_store) is ProjectStores:
+        raise TypeError("App state_store expects stores.state, not the ProjectStores bundle.")
 
 
 class App:
@@ -36,8 +40,9 @@ class App:
     def __init__(
         self, bot: Bot, *, router: Router | None = None, state_store: StateStore | None = None,
     ) -> None:
-        if isinstance(bot, (str, bytes)) or bot is None or isinstance(bot, Router):
-            raise TypeError("App expects a Bot instance, not a token, variable name or Router. Use App.from_env() or App(bot).")
+        if (isinstance(bot, (str, bytes, Router)) or bot is None
+                or (isinstance(bot, type) and issubclass(bot, (Bot, Router)))):
+            raise TypeError("App expects a Bot instance, not a class, token, variable name or Router. Use App.from_env() or App(bot).")
         _validate_app_components(router, state_store)
         self.bot = bot
         self.router = router if router is not None else Router()
@@ -92,6 +97,10 @@ class App:
         if not isinstance(sender, User) or type(sender.id) is not int:
             raise ValueError("Conversation state requires integer chat and user sender IDs.")
         return BoundState(self.state, (chat.id, sender.id))
+
+    def state_for_ids(self, chat_id: int, user_id: int) -> BoundState:
+        """Bind state for known chat/user IDs; no storage or permissions check occurs here."""
+        return BoundState(self.state, _state_key(chat_id, user_id))
 
     def include_router(self, router: Router) -> None:
         """Copy a configured section into this App's Router."""
@@ -231,11 +240,19 @@ class App:
             return self.router.on_callback()
         return self.router.on_callback(handler)
 
-    def parse_update(self, payload: dict[str, Any]) -> Update:
-        """Validate and bind one decoded webhook payload without dispatch or authentication."""
+    def validate_update_payload(self, payload: dict[str, Any]) -> int:
+        """Return the validated update ID; no dispatch, receipt, HTTP or authentication."""
         problem = _raw_update_problem(payload)
         if problem is not None:
             raise ValueError(f"Cannot parse {problem}.")
+        update_id = payload["update_id"]
+        # The shared structural validation above requires an exact nonnegative int.
+        assert type(update_id) is int
+        return update_id
+
+    def parse_update(self, payload: dict[str, Any]) -> Update:
+        """Validate and bind one decoded webhook payload without dispatch or authentication."""
+        self.validate_update_payload(payload)
         return Update.from_dict(self.bot, payload)
 
     async def dispatch(self, update: Update | dict[str, Any], *, username: str | None = None) -> None:
@@ -262,6 +279,24 @@ class App:
             self.bot, self.router, offset_store=offset_store, timeout=timeout, on_error=on_error,
             max_rate_limit_wait=max_rate_limit_wait,
         )
+
+    async def __aenter__(self) -> Self:
+        """Enter without starting polling or making any requests."""
+        return self
+
+    async def __aexit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_value: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> None:
+        try:
+            await self.aclose()
+        except Exception:
+            if exc_value is None:
+                raise
+            # Keep the error from the body, like the underlying Bot context.
+            _add_cleanup_note(exc_value, "Could not close the Bot HTTP client.")
 
     async def aclose(self) -> None:
         """Close the HTTP client owned by the bot, if any."""

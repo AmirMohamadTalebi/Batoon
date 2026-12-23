@@ -36,7 +36,8 @@ class StateCorruptTextPrivacyTests(unittest.IsolatedAsyncioTestCase):
         before = self.stored_bytes()
         for operation in (self.bound.get, lambda: self.bound.update_data({"new": 2}),
                           lambda: self.bound.remove_data("label"),
-                          lambda: self.bound.transition("آماده", "بعدی")):
+                          lambda: self.bound.transition("آماده", "بعدی"),
+                          lambda: self.bound.transition_merge("آماده", "بعدی", data={"new": 2})):
             with self.assertRaisesRegex(ValueError, r"^Stored conversation state is invalid\.$") as error:
                 await operation()
             self.assertIsNone(error.exception.__context__)

@@ -68,13 +68,14 @@ def all_of(*conditions: MessageFilter) -> MessageFilter:
 
 
 class Regex(MessageFilter):
-    """Search one message field using a trusted Python regex, compiled at construction."""
+    """Match selected text or caption fields using a trusted compiled Python regex."""
 
     __slots__ = ()
 
     def __init__(
         self, pattern: str | re.Pattern[str], *, flags: int = 0,
-        source: Literal["text", "caption"] = "text", max_length: int | None = None,
+        source: Literal["text", "caption", "text_or_caption"] = "text", max_length: int | None = None,
+        fullmatch: bool = False,
     ) -> None:
         if not isinstance(pattern, str) and not (
             isinstance(pattern, re.Pattern) and isinstance(pattern.pattern, str)
@@ -84,30 +85,40 @@ class Regex(MessageFilter):
             raise TypeError("Regex flags must be an integer or re.RegexFlag.")
         if type(source) is not str:
             raise TypeError("Regex source must be a string.")
-        if source not in ("text", "caption"):
-            raise ValueError("Regex source must be 'text' or 'caption'.")
+        if source not in ("text", "caption", "text_or_caption"):
+            raise ValueError("Regex source must be 'text', 'caption' or 'text_or_caption'.")
         if max_length is not None:
             if type(max_length) is not int:
                 raise TypeError("Regex max_length must be an integer or None.")
             if max_length < 0:
                 raise ValueError("Regex max_length must be non-negative.")
+        if type(fullmatch) is not bool:
+            raise TypeError("Regex fullmatch must be a boolean.")
         compiled = re.compile(pattern, flags)
+        match = compiled.fullmatch if fullmatch else compiled.search
 
-        def matches(message: Message) -> bool:
-            value = message.text if source == "text" else message.caption
+        def matches_value(value: object) -> bool:
             return (isinstance(value, str)
                     and (max_length is None or str.__len__(value) <= max_length)
-                    and compiled.search(value) is not None)
+                    and match(value) is not None)
+
+        def matches(message: Message) -> bool:
+            if source == "text":
+                return matches_value(message.text)
+            if source == "caption":
+                return matches_value(message.caption)
+            return matches_value(message.text) or matches_value(message.caption)
 
         super().__init__(matches)
 
 
 def regex(
     pattern: str | re.Pattern[str], *, flags: int = 0,
-    source: Literal["text", "caption"] = "text", max_length: int | None = None,
+    source: Literal["text", "caption", "text_or_caption"] = "text", max_length: int | None = None,
+    fullmatch: bool = False,
 ) -> MessageFilter:
-    """Build a Regex filter, optionally skipping sources longer than max_length code points."""
-    return Regex(pattern, flags=flags, source=source, max_length=max_length)
+    """Search selected fields, or require a whole-field match with fullmatch=True."""
+    return Regex(pattern, flags=flags, source=source, max_length=max_length, fullmatch=fullmatch)
 
 
 class _TextFilter(MessageFilter):
@@ -150,6 +161,30 @@ class _TextFilter(MessageFilter):
 
 text = _TextFilter(lambda message: message.text)
 caption = _TextFilter(lambda message: message.caption)
+
+
+class _TextOrCaptionFilter(MessageFilter):
+    """Match one complete text or caption field, never combine separate fields."""
+
+    __slots__ = ()
+
+    def __init__(self) -> None:
+        super().__init__(lambda message: text.matches(message) or caption.matches(message))
+
+    def __call__(
+        self, value: str | None = None, *, contains: str | None = None,
+        starts_with: str | None = None, ends_with: str | None = None,
+        ignore_case: bool = False,
+    ) -> MessageFilter:
+        """Apply every supplied literal condition to either field independently."""
+        return text(value, contains=contains, starts_with=starts_with, ends_with=ends_with,
+                    ignore_case=ignore_case) | caption(
+            value, contains=contains, starts_with=starts_with, ends_with=ends_with,
+            ignore_case=ignore_case,
+        )
+
+
+text_or_caption = _TextOrCaptionFilter()
 
 
 def emoji(value: str) -> MessageFilter:
@@ -209,6 +244,21 @@ def thread_id(value: int) -> MessageFilter:
     if type(value) is not int:
         raise TypeError("Thread ID must be an integer.")
     return MessageFilter(lambda message: message.message_thread_id == value)
+
+
+def chat_threads(*pairs: tuple[int, int]) -> MessageFilter:
+    """Match exact (chat ID, thread ID) pairs, not independent ID lists."""
+    if any(type(pair) is not tuple or len(pair) != 2 for pair in pairs):
+        raise TypeError("chat_threads() requires (chat_id, thread_id) tuples.")
+    if any(type(value) is not int for pair in pairs for value in pair):
+        raise TypeError("Chat and thread IDs must be integers.")
+    allowed = frozenset(pairs)
+
+    def matches(message: Message) -> bool:
+        chat_id, thread_id = message.chat.id, message.message_thread_id
+        return type(chat_id) is int and type(thread_id) is int and (chat_id, thread_id) in allowed
+
+    return MessageFilter(matches)
 
 
 def chat_type(value: str) -> MessageFilter:
@@ -307,9 +357,16 @@ def sender_chat_id(value: int) -> MessageFilter:
     if type(value) is not int:
         raise TypeError("Sender chat ID must be an integer.")
 
+    return sender_chat_ids(value)
+
+
+def sender_chat_ids(*ids: int) -> MessageFilter:
+    """Match one configured current sender chat ID; empty matches nothing."""
+    allowed = _id_allowlist(ids)
+
     def matches(message: Message) -> bool:
         chat = message.sender_chat
-        return chat is not None and chat.id == value
+        return chat is not None and type(chat.id) is int and chat.id in allowed
 
     return MessageFilter(matches)
 

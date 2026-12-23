@@ -109,6 +109,8 @@ class InlineButton:
 
     def __post_init__(self) -> None:
         _check_button_text(self.text, "Inline button text")
+        if type(self.is_disabled) is not bool:
+            raise TypeError("Inline button is_disabled must be a boolean.")
         actions = (self.callback_data, self.url, self.copy_value, self.web_app_url)
         if sum(action is not None for action in actions) + self.is_disabled != 1:
             raise ValueError("An inline button needs exactly one action.")
@@ -214,6 +216,20 @@ class InlineKeyboard:
         if any(not isinstance(row, InlineRow) for row in rows):
             raise TypeError("An inline keyboard accepts only InlineRow objects.")
         self._rows = list(rows)
+
+    @classmethod
+    def from_buttons(cls, buttons: Sequence[InlineButton], *, columns: int = 2) -> Self:
+        """Group a nonempty flat sequence into rows, preserving input order."""
+        if type(columns) is not int:
+            raise TypeError("Inline keyboard columns must be an integer.")
+        if not 1 <= columns <= InlineRow.MAX_BUTTONS:
+            raise ValueError(f"Columns must be between 1 and {InlineRow.MAX_BUTTONS}.")
+        if not isinstance(buttons, Sequence) or isinstance(buttons, (str, bytes, bytearray)):
+            raise TypeError("Inline keyboard buttons must be a sequence of InlineButton objects.")
+        flat = tuple(buttons)
+        if not flat:
+            raise ValueError("An inline keyboard needs at least one button.")
+        return cls(*(InlineRow(*flat[index:index + columns]) for index in range(0, len(flat), columns)))
 
     @classmethod
     def paginate(

@@ -43,6 +43,22 @@ class TransitionStateStore(ABC):
         """Replace name and data iff the current name matches; None expects no record."""
 
 
+class MergingTransitionStateStore(ABC):
+    """Opt in to changing stage while retaining the existing top-level data."""
+
+    @abstractmethod
+    async def transition_merge(
+        self, chat_id: int, user_id: int, expected: str | None, new_state: str, *,
+        data: _StateData | None = None,
+    ) -> bool:
+        """Atomically match the stage, shallow-merge data and move to the new stage.
+
+        None expects no record. The destination must differ from the expected
+        stage. Implementations called directly must enforce the JSON data and
+        conversation-key contract and preserve atomicity.
+        """
+
+
 class UpdatingStateStore(ABC):
     """Opt in to atomic data updates without changing the existing store protocols."""
 
@@ -90,7 +106,8 @@ class BoundState:
     _key: tuple[int, int] = field(repr=False)
 
     async def get(self) -> ConversationState | None:
-        return _optional_state_result(await self._store.get(*self._key), "get")
+        key = _state_key(*self._key)
+        return _optional_state_result(await self._store.get(*key), "get")
 
     async def is_stage(self, name: str) -> bool:
         """Check a stage in one snapshot; this does not reserve or change it."""
@@ -113,25 +130,51 @@ class BoundState:
         return default if current is None else current.data.get(key, default)
 
     async def set(self, state: str, *, data: _StateData | None = None) -> None:
-        await self._store.set(*self._key, state, data=data)
+        # Detach valid JSON before an async custom store can suspend. Keep None
+        # distinct from an explicitly empty dictionary for existing backends.
+        key = _state_key(*self._key)
+        name, encoded = _encode_state(state, data)
+        snapshot: _StateData | None = None if data is None else json.loads(encoded)
+        await self._store.set(*key, name, data=snapshot)
 
     async def clear(self) -> bool:
-        return _bool_state_result(await self._store.clear(*self._key), "clear")
+        key = _state_key(*self._key)
+        return _bool_state_result(await self._store.clear(*key), "clear")
 
     async def clear_if(self, expected: str) -> bool:
         """Clear only if this conversation is still at the specified stage."""
         if not isinstance(self._store, ConditionalClearStateStore):
             raise NotImplementedError("This state store does not support atomic conditional clearing.")
+        key = _state_key(*self._key)
         _validate_state_name(expected)
-        return _bool_state_result(await self._store.clear_if(*self._key, expected), "clear_if")
+        return _bool_state_result(await self._store.clear_if(*key, expected), "clear_if")
 
     async def transition(
         self, expected: str | None, new_state: str, *, data: _StateData | None = None,
     ) -> bool:
         if not isinstance(self._store, TransitionStateStore):
             raise NotImplementedError("This state store does not support atomic transitions.")
+        key = _state_key(*self._key)
+        name, encoded = _transition_data(expected, new_state, data)
+        snapshot: _StateData | None = None if data is None else json.loads(encoded)
         return _bool_state_result(
-            await self._store.transition(*self._key, expected, new_state, data=data), "transition",
+            await self._store.transition(*key, expected, name, data=snapshot), "transition",
+        )
+
+    async def transition_merge(
+        self, expected: str | None, new_state: str, *, data: _StateData | None = None,
+    ) -> bool:
+        """Advance a matching stage and preserve data keys not supplied in the patch."""
+        if not isinstance(self._store, MergingTransitionStateStore):
+            raise NotImplementedError("This state store does not support atomic merging transitions.")
+        # Enforce the public contract before calling an opted-in custom store.
+        # A custom implementation may suspend before writing; detach the patch first.
+        key = _state_key(*self._key)
+        name, encoded = _transition_data(expected, new_state, data)
+        snapshot: _StateData | None = None if data is None else json.loads(encoded)
+        return _bool_state_result(
+            await self._store.transition_merge(*key, expected, name, data=snapshot),
+            "transition_merge",
         )
 
     async def update_data(
@@ -140,16 +183,23 @@ class BoundState:
         """Shallow-merge data without replacing the state name or creating a record."""
         if not isinstance(self._store, UpdatingStateStore):
             raise NotImplementedError("This state store does not support atomic data updates.")
+        # Match the built-in stores even if an opted-in implementation suspends
+        # before consuming a caller-owned form patch.
+        key = _state_key(*self._key)
+        snapshot = _prepare_update(data, expected)
         return _optional_state_result(
-            await self._store.update_data(*self._key, data, expected=expected), "update_data",
+            await self._store.update_data(*key, snapshot, expected=expected), "update_data",
         )
 
     async def remove_data(self, *keys: str, expected: str | None = None) -> ConversationState | None:
         """Remove selected data keys without replacing the state name or creating a record."""
         if not isinstance(self._store, RemovingStateStore):
             raise NotImplementedError("This state store does not support atomic data removal.")
+        # Check the public removal contract before invoking the opted-in backend.
+        key = _state_key(*self._key)
+        _prepare_removal(keys, expected)
         return _optional_state_result(
-            await self._store.remove_data(*self._key, *keys, expected=expected), "remove_data",
+            await self._store.remove_data(*key, *keys, expected=expected), "remove_data",
         )
 
 
@@ -232,6 +282,11 @@ def _transition_data(expected: str | None, new_state: str, data: _StateData | No
     return record
 
 
+def _merge_transition_data(previous: _StateData, encoded_patch: str) -> str:
+    patch: _StateData = json.loads(encoded_patch)
+    return _encode_data({**previous, **patch})
+
+
 def _prepare_update(data: _StateData, expected: str | None) -> _StateData:
     if expected is not None:
         _validate_state_name(expected)
@@ -260,7 +315,10 @@ def _remove_keys(data: _StateData, keys: frozenset[str]) -> bool:
     return len(data) != before
 
 
-class MemoryStateStore(TransitionStateStore, UpdatingStateStore, RemovingStateStore, ConditionalClearStateStore):
+class MemoryStateStore(
+    TransitionStateStore, MergingTransitionStateStore, UpdatingStateStore,
+    RemovingStateStore, ConditionalClearStateStore,
+):
     """In-process state. Operations do not suspend; the last completed set wins."""
 
     def __init__(self) -> None:
@@ -304,12 +362,27 @@ class MemoryStateStore(TransitionStateStore, UpdatingStateStore, RemovingStateSt
         data: _StateData | None = None,
     ) -> bool:
         key = _state_key(chat_id, user_id)
-        record = _transition_data(expected, new_state, data)
+        name, encoded = _transition_data(expected, new_state, data)
+        return self._transition(key, expected, name, encoded, merge=False)
+
+    async def transition_merge(
+        self, chat_id: int, user_id: int, expected: str | None, new_state: str, *,
+        data: _StateData | None = None,
+    ) -> bool:
+        key = _state_key(chat_id, user_id)
+        name, encoded = _transition_data(expected, new_state, data)
+        return self._transition(key, expected, name, encoded, merge=True)
+
+    def _transition(
+        self, key: tuple[int, int], expected: str | None, name: str, encoded: str, *, merge: bool,
+    ) -> bool:
         with self._lock:
             current = self._states.get(key)
             if (current[0] if current is not None else None) != expected:
                 return False
-            self._states[key] = record
+            if merge and current is not None:
+                encoded = _merge_transition_data(json.loads(current[1]), encoded)
+            self._states[key] = (name, encoded)
             return True
 
     async def update_data(

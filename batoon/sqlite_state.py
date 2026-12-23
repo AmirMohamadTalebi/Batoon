@@ -9,8 +9,9 @@ from pathlib import Path
 
 from .offset_store import _sqlite_file_path
 from .state import (
-    ConditionalClearStateStore, ConversationState, RemovingStateStore, TransitionStateStore,
-    UpdatingStateStore, _encode_data, _encode_state, _prepare_removal, _prepare_update,
+    ConditionalClearStateStore, ConversationState, MergingTransitionStateStore,
+    RemovingStateStore, TransitionStateStore, UpdatingStateStore, _encode_data,
+    _encode_state, _merge_transition_data, _prepare_removal, _prepare_update,
     _remove_keys, _state_key, _StateData, _transition_data, _validate_json, _validate_state_name,
 )
 
@@ -41,7 +42,10 @@ def _decode_object(items: list[tuple[str, object]]) -> dict[str, object]:
     return result
 
 
-class SQLiteStateStore(TransitionStateStore, UpdatingStateStore, RemovingStateStore, ConditionalClearStateStore):
+class SQLiteStateStore(
+    TransitionStateStore, MergingTransitionStateStore, UpdatingStateStore,
+    RemovingStateStore, ConditionalClearStateStore,
+):
     """Persist one project's conversation state in an explicit local SQLite file."""
 
     def __init__(self, path: str | Path, *, project_key: str) -> None:
@@ -79,6 +83,14 @@ class SQLiteStateStore(TransitionStateStore, UpdatingStateStore, RemovingStateSt
         name, encoded = _transition_data(expected, new_state, data)
         return await asyncio.to_thread(self._transition, key, expected, name, encoded)
 
+    async def transition_merge(
+        self, chat_id: int, user_id: int, expected: str | None, new_state: str, *,
+        data: _StateData | None = None,
+    ) -> bool:
+        key = self._key(chat_id, user_id)
+        name, encoded = _transition_data(expected, new_state, data)
+        return await asyncio.to_thread(self._transition, key, expected, name, encoded, merge=True)
+
     async def update_data(
         self, chat_id: int, user_id: int, data: _StateData, *, expected: str | None = None,
     ) -> ConversationState | None:
@@ -98,10 +110,15 @@ class SQLiteStateStore(TransitionStateStore, UpdatingStateStore, RemovingStateSt
         return self._project_key, str(chat), str(user)
 
     @contextmanager
-    def _connect(self) -> Iterator[sqlite3.Connection]:
+    def _connect(self, *, write: bool = False) -> Iterator[sqlite3.Connection]:
         with closing(sqlite3.connect(self._path, timeout=5.0)) as db, db:
             db.text_factory = _decode_storage_text
             db.execute("PRAGMA foreign_keys = OFF")  # Connection-local: no cascading changes.
+            # Hold the writer reservation across schema/trigger validation and the
+            # mutation. Otherwise another connection can install a trigger after
+            # validation but before the original write transaction begins.
+            if write:
+                db.execute("BEGIN IMMEDIATE")
             existing = db.execute(
                 "SELECT type, sql FROM sqlite_master WHERE name = ? COLLATE NOCASE",
                 (_TABLE_NAME,),
@@ -148,7 +165,7 @@ class SQLiteStateStore(TransitionStateStore, UpdatingStateStore, RemovingStateSt
         raise ValueError("Stored conversation state is invalid.")
 
     def _set(self, key: _RecordKey, state: str, encoded: str) -> None:
-        with self._connect() as db:
+        with self._connect(write=True) as db:
             self._write(db, key, state, encoded)
 
     @staticmethod
@@ -160,20 +177,22 @@ class SQLiteStateStore(TransitionStateStore, UpdatingStateStore, RemovingStateSt
             DO UPDATE SET state = excluded.state, data = excluded.data
         """, (*key, state, encoded))
 
-    def _transition(self, key: _RecordKey, expected: str | None, state: str, encoded: str) -> bool:
-        with self._connect() as db:
-            db.execute("BEGIN IMMEDIATE")
+    def _transition(
+        self, key: _RecordKey, expected: str | None, state: str, encoded: str, *, merge: bool = False,
+    ) -> bool:
+        with self._connect(write=True) as db:
             current = self._read(db, key)
             if (current.state if current is not None else None) != expected:
                 return False
+            if merge and current is not None:
+                encoded = _merge_transition_data(current.data, encoded)
             self._write(db, key, state, encoded)
             return True
 
     def _update_data(
         self, key: _RecordKey, patch: _StateData, expected: str | None,
     ) -> ConversationState | None:
-        with self._connect() as db:
-            db.execute("BEGIN IMMEDIATE")
+        with self._connect(write=True) as db:
             current = self._read(db, key)
             if current is None or (expected is not None and current.state != expected):
                 return None
@@ -184,8 +203,7 @@ class SQLiteStateStore(TransitionStateStore, UpdatingStateStore, RemovingStateSt
     def _remove_data(
         self, key: _RecordKey, removal: frozenset[str], expected: str | None,
     ) -> ConversationState | None:
-        with self._connect() as db:
-            db.execute("BEGIN IMMEDIATE")
+        with self._connect(write=True) as db:
             current = self._read(db, key)
             if current is None or (expected is not None and current.state != expected):
                 return None
@@ -205,12 +223,11 @@ class SQLiteStateStore(TransitionStateStore, UpdatingStateStore, RemovingStateSt
         return cursor.rowcount > 0
 
     def _clear(self, key: _RecordKey) -> bool:
-        with self._connect() as db:
+        with self._connect(write=True) as db:
             return self._delete(db, key)
 
     def _clear_if(self, key: _RecordKey, expected: str) -> bool:
-        with self._connect() as db:
-            db.execute("BEGIN IMMEDIATE")
+        with self._connect(write=True) as db:
             current = self._read(db, key)
             if current is None or current.state != expected:
                 return False

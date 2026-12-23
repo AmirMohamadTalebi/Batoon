@@ -1,6 +1,7 @@
 """Strict mypy contract for a consumer of the installed Batoon wheel; do not run."""
 import asyncio
 from collections.abc import Awaitable
+from pathlib import Path
 from typing import assert_type
 
 import batoon as bt
@@ -12,6 +13,19 @@ async def use_handlers(
     assert_type(app.parse_update({"update_id": 1}), bt.Update)
     assert_type(message.choose_photo(max_width=320), bt.PhotoSize | None)
     assert_type(message.choose_photo(), bt.PhotoSize | None)
+    assert_type(message.text_or_caption, str | None)
+    assert_type(message.sender_id, int | None)
+    assert_type(message.sender_chat_id, int | None)
+    assert_type(bt.filters.chat_threads((42, 7), (43, 8)), bt.filters.MessageFilter)
+    bt.filters.chat_threads((42, "7"))  # type: ignore[arg-type]
+    assert_type(callback.sender_id, int | None)
+    assert_type(await message.download_media("received.bin"), Path)
+    assert_type(await message.download_media("received.bin", kind="document"), Path)
+    for kind in message.media_types:
+        assert_type(await message.download_media("received.bin", kind=kind), Path)
+
+    # Strict mypy must reject unsupported kind literals rather than allow Any.
+    await message.download_media("received.bin", kind="unsupported")  # type: ignore[arg-type]
 
     @app.command("start")
     async def start(msg: bt.Message, *, greeting: str = "سلام") -> None:
@@ -134,3 +148,52 @@ async def use_callable_filter(app: bt.App, router: bt.Router, message: bt.Messag
     )
     for selected in handlers:
         await assert_type(asyncio.create_task(selected(message, caption="نمونه")), asyncio.Task[None])
+
+
+async def use_project_ergonomics(
+    app: bt.App, first: bt.Router, second: bt.Router, message: bt.Message,
+) -> None:
+    assert_type(await message.get_chat_administrators(), list[bt.ChatMember])
+    assert_type(await message.get_chat_member(7), bt.ChatMember)
+    assert_type(bt.filters.regex(r"\d+", source="text_or_caption", fullmatch=True), bt.filters.MessageFilter)
+    assert_type(bt.filters.text_or_caption(contains="order"), bt.filters.MessageFilter)
+    assert_type(bt.filters.text_or_caption & bt.filters.private, bt.filters.MessageFilter)
+    combined = assert_type(bt.Router.compose(first, second), bt.Router)
+    assert_type(bt.Router.compose(), bt.Router)
+    assert_type(bt.App(app.bot, router=combined), bt.App)
+
+    buttons = (bt.InlineButton.callback("شروع", "start"), bt.InlineButton.callback("راهنما", "help"))
+    assert_type(bt.InlineKeyboard.from_buttons(buttons, columns=2), bt.InlineKeyboard)
+
+    class CustomKeyboard(bt.InlineKeyboard):
+        pass
+
+    assert_type(CustomKeyboard.from_buttons(buttons), CustomKeyboard)
+
+    async with app as managed:
+        assert_type(managed, bt.App)
+        bound = assert_type(managed.state_for_ids(-42, 7), bt.BoundState)
+        assert_type(await bound.get(), bt.ConversationState | None)
+        assert_type(await bound.transition(None, "waiting"), bool)
+        assert_type(await bound.transition_merge("waiting", "confirm", data={"rating": 5}), bool)
+
+        payload = {"update_id": 17}
+        assert_type(managed.validate_update_payload(payload), int)
+        assert_type(managed.parse_update(payload), bt.Update)
+
+    class CustomApp(bt.App):
+        pass
+
+    async with CustomApp(app.bot, router=combined) as custom:
+        assert_type(custom, CustomApp)
+
+    # Targeted errors must remain detectable by an installed strict consumer.
+    bt.Router.compose(first, "section")  # type: ignore[arg-type]
+    rows = (bt.InlineRow(buttons[0]),)
+    bt.InlineKeyboard.from_buttons(rows)  # type: ignore[arg-type]
+    bt.InlineKeyboard.from_buttons(buttons, columns="2")  # type: ignore[arg-type]
+    app.state_for_ids("42", 7)  # type: ignore[arg-type]
+    app.validate_update_payload("not a decoded payload")  # type: ignore[arg-type]
+    bt.filters.regex("x", fullmatch="true")  # type: ignore[arg-type]
+    bt.filters.regex("x", source="file")  # type: ignore[arg-type]
+    await message.get_chat_member("7")  # type: ignore[arg-type]

@@ -5,6 +5,7 @@ from pathlib import Path
 import sqlite3
 import tempfile
 import unittest
+from unittest.mock import Mock, patch
 
 import batoon as bt
 
@@ -66,3 +67,25 @@ class SQLiteReceiptOffsetCorruptionPrivacyTests(unittest.IsolatedAsyncioTestCase
             with self.assertRaises(sqlite3.DatabaseError):
                 await operation()
         self.assertEqual(path.read_bytes(), content)
+
+    async def test_read_only_probe_failure_preserves_original_sqlite_error(self):
+        path = self.root / "temporarily-inaccessible.db"
+        offsets = bt.SQLiteOffsetStore(path, project_key="sample")
+        receipts = bt.SQLiteWebhookReceiptStore(path, project_key="sample")
+        for store, operation in ((offsets, offsets.inspect_checkpoint),
+                                 (receipts, receipts.counts),
+                                 (receipts, lambda: receipts.status(7))):
+            inaccessible = Mock(spec=Path)
+            inaccessible.as_uri.return_value = path.as_uri()
+            # The first metadata lookup succeeds, but permissions change before
+            # the follow-up existence check following a failed SQLite open.
+            inaccessible.stat.side_effect = [object(), PermissionError("metadata unavailable")]
+            failure = sqlite3.OperationalError("synthetic database open failure")
+            failure.sqlite_errorcode = sqlite3.SQLITE_CANTOPEN
+            with patch.object(store, "_path", inaccessible), patch.object(sqlite3, "connect", side_effect=failure):
+                with self.assertRaises(sqlite3.OperationalError) as caught:
+                    await operation()
+                self.assertIs(caught.exception, failure)
+                self.assertEqual(caught.exception.sqlite_errorcode, sqlite3.SQLITE_CANTOPEN)
+                self.assertEqual(inaccessible.stat.call_count, 2)
+        self.assertFalse(path.exists())

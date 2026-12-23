@@ -118,3 +118,25 @@ class RemoveStateDataTests(unittest.IsolatedAsyncioTestCase):
         bound = bt.BoundState(Custom(), (42, 7))
         self.assertIs(await bound.remove_data("phone", "email", expected="recorded"), snapshot)
         old.remove_data.assert_awaited_once_with(42, 7, "phone", "email", expected="recorded")
+
+
+    async def test_bound_custom_removal_preflights_keys_and_expected(self):
+        remove = AsyncMock(return_value=None)
+
+        class Custom(RemovingStateStore):
+            get, set, clear = (AsyncMock() for _ in range(3))
+
+            async def remove_data(self, chat_id, user_id, *keys, expected=None):
+                return await remove(chat_id, user_id, *keys, expected=expected)
+
+        bound = bt.BoundState(Custom(), (42, 7))
+        for keys, expected in (((), None), ((False,), None), (("\ud800",), None),
+                               (("phone",), False), (("phone",), " ")):
+            with self.subTest(keys=keys, expected=expected):
+                with self.assertRaises((ValueError, TypeError)):
+                    await bound.remove_data(*keys, expected=expected)
+        with self.assertRaises(TypeError):
+            await bt.BoundState(Custom(), (True, 7)).remove_data("phone")
+        remove.assert_not_awaited()
+        self.assertIsNone(await bound.remove_data("email", "phone", "email", expected="waiting"))
+        remove.assert_awaited_once_with(42, 7, "email", "phone", "email", expected="waiting")

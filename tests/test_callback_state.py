@@ -32,6 +32,18 @@ class CallbackStateTests(unittest.IsolatedAsyncioTestCase):
         self.bot = bt.Bot("same-synthetic-token", http_client=http)
         self.other_bot = bt.Bot("same-synthetic-token", http_client=http)
 
+    def test_sender_id_is_clicker_not_message_author(self):
+        for user, expected in ((7, 7), (0, 0), (True, None), ("7", None), (None, None)):
+            with self.subTest(user_type=type(user)):
+                callback = bt.CallbackQuery.from_dict(self.bot, click_payload(user))
+                self.assertEqual(callback.sender_id, expected)
+                self.assertEqual(callback.message.sender_id, 9000)
+        bare = bt.CallbackQuery.from_dict(self.bot, {"id": "click", "from": {"id": 7}})
+        self.assertEqual(bare.sender_id, 7)
+        self.assertIsNone(bare.chat_id)
+        missing = bt.CallbackQuery.from_dict(self.bot, {"id": "click"})
+        self.assertIsNone(missing.sender_id)
+
     async def test_two_clickers_keep_separate_state_and_continue_by_text_in_same_chat(self):
         with tempfile.TemporaryDirectory() as directory:
             sqlite = bt.SQLiteStateStore(Path(directory) / "survey.sqlite3", project_key="synthetic")

@@ -1,7 +1,7 @@
 """Raw single-update boundaries using local handlers and fake Bale responses only."""
 import json
 import unittest
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, patch
 
 import httpx
 import batoon as bt
@@ -11,6 +11,23 @@ MSG = {"message_id": 2, "chat": {"id": 3}, "text": "synthetic"}
 
 
 class DirectDispatchBoundaryTests(unittest.IsolatedAsyncioTestCase):
+    async def test_validate_update_payload_returns_id_without_binding_or_dispatch(self):
+        bot = AsyncMock(spec=bt.Bot)
+        app = bt.App(bot)
+        handler = AsyncMock()
+        app.on_message(handler)
+        with patch.object(bt.Update, "from_dict", side_effect=AssertionError("Must not bind an Update")):
+            self.assertEqual(app.validate_update_payload({"update_id": 0, "message": MSG}), 0)
+            self.assertEqual(app.validate_update_payload({"update_id": 4, "future": {"x": 1}}), 4)
+            for raw in ({}, {"update_id": False}, {"update_id": -1},
+                        {"update_id": 1, "message": MSG, "edited_message": MSG},
+                        {"update_id": 1, "callback_query": {"id": "q", "data": {"private": 1}}}):
+                with self.assertRaisesRegex(ValueError, "Cannot parse") as caught:
+                    app.validate_update_payload(raw)
+                self.assertNotIn("private", str(caught.exception))
+        handler.assert_not_awaited()
+        self.assertFalse(bot.mock_calls)
+
     async def test_parse_update_binds_valid_models_without_dispatch_and_rejects_bad_shapes(self):
         bot = AsyncMock(spec=bt.Bot)
         app = bt.App(bot)
@@ -152,6 +169,33 @@ class DirectDispatchBoundaryTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(handler.await_count, int(handler is expected))
                     handler.reset_mock()
                 self.assertIsNone(callback.update_id)
+
+    async def test_non_mapping_typed_callback_data_cannot_reach_handlers(self):
+        bot = AsyncMock(spec=bt.Bot)
+        app = bt.App(bot)
+        exact, grouped, fallback = AsyncMock(), AsyncMock(), AsyncMock()
+        app.callback("topic:exact")(exact)
+        app.callback_group("topic")(grouped)
+        app.on_callback(fallback)
+
+        for raw in (None, ["synthetic-private-marker"], "synthetic-private-marker", False):
+            for data in ("topic:exact", "topic:other", "unmatched"):
+                callback = bt.CallbackQuery("", data, raw, bot)
+                update = bt.Update(17, None, {}, callback)
+                self.assertEqual(update.kind, "invalid")
+                with self.assertRaisesRegex(ValueError, "invalid callback query") as caught:
+                    await app.dispatch(update)
+                self.assertNotIn("synthetic-private-marker", str(caught.exception))
+
+        for handler in (exact, grouped, fallback):
+            handler.assert_not_awaited()
+        # Correctly shaped synthetic callbacks still need no raw update payload.
+        callback = bt.CallbackQuery("", "topic:exact", {}, bot)
+        update = bt.Update(18, None, {}, callback)
+        self.assertEqual(update.kind, "callback_query")
+        await app.dispatch(update)
+        exact.assert_awaited_once_with(callback)
+        self.assertFalse(bot.mock_calls)
 
     async def test_typed_id_checked_without_requiring_raw_id_or_rebinding_synthetic_message(self):
         bot, other = AsyncMock(spec=bt.Bot), AsyncMock(spec=bt.Bot)

@@ -57,6 +57,31 @@ class TypedMediaDestinationIdentityTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([message.message_id for message in sent], [93, 81])
         self.assertEqual([message.raw for message in sent], self.result)
 
+    async def test_album_rejects_mixed_username_receipts_without_resolving_username(self):
+        items = [bt.AlbumPhoto("photo-id"), bt.AlbumVideo("video-id")]
+        first = {"message_id": 93, "chat": {"id": 31}}
+        second = {"message_id": 81, "chat": {"id": -42}}
+        self.result = [first, second]
+        with self.assertRaisesRegex(bt.ResponseError, "^sendMediaGroup.*requested destination"):
+            await self.bot.send_media_group("@sample", items)
+        self.assertEqual(len(self.calls), 1)
+        self.assertEqual(self.calls[0][1]["chat_id"], "@sample")
+
+        self.result = [first, {**second, "chat": {"id": 31}}]
+        sent = await self.bot.send_media_group("@sample", items)
+        self.assertEqual([(item.chat.id, item.message_id) for item in sent], [(31, 93), (31, 81)])
+
+    async def test_bound_album_rejects_duplicate_message_ids_without_retry(self):
+        items = [bt.AlbumPhoto("photo-id"), bt.AlbumVideo("video-id")]
+        self.result = [
+            {"message_id": 93, "chat": {"id": -42}, "metadata": "first"},
+            {"message_id": 93, "chat": {"id": -42}, "metadata": "second"},
+        ]
+        with self.assertRaisesRegex(bt.ResponseError, "^sendMediaGroup.*duplicate message IDs"):
+            await self.message.reply_media_group(items)
+        self.assertEqual(len(self.calls), 1)
+        self.assertEqual(self.calls[0][1]["reply_to_message_id"], 9)
+
     async def test_bound_media_checks_real_adapter_receipts_without_retries(self):
         class AdapterMessage(bt.Message):
             pass
@@ -101,6 +126,32 @@ class TypedMediaDestinationIdentityTests(unittest.IsolatedAsyncioTestCase):
             with patch.object(self.bot, "send_media_group", return_value=receipt) as adapter:
                 self.assertIs(await self.message.answer_media_group(items), receipt)
                 adapter.assert_awaited_once_with(-42, items)
+        self.assertEqual(self.calls, [])
+
+    async def test_bound_album_rejects_duplicate_real_adapter_messages_only(self):
+        class AdapterMessage(bt.Message):
+            pass
+
+        items = [bt.AlbumPhoto("photo-id"), bt.AlbumVideo("video-id")]
+        first = AdapterMessage(15, bt.Chat(-42), None, {}, self.bot)
+        second = bt.Message(15, bt.Chat(-42), None, {}, self.bot)
+        mock = Mock(spec=bt.Message)
+        duck = {"message_id": 15, "chat": {"id": -42}}
+
+        for method, params in (
+            (self.message.answer_media_group, {}),
+            (self.message.reply_media_group, {"reply_to_message_id": 9}),
+        ):
+            with self.subTest(method=method):
+                with patch.object(self.bot, "send_media_group", return_value=[first, mock, second]) as adapter:
+                    with self.assertRaisesRegex(bt.ResponseError, "duplicate message IDs"):
+                        await method(items)
+                    adapter.assert_awaited_once_with(-42, items, **params)
+
+                opaque = [first, mock, duck]
+                with patch.object(self.bot, "send_media_group", return_value=opaque) as adapter:
+                    self.assertIs(await method(items), opaque)
+                    adapter.assert_awaited_once_with(-42, items, **params)
         self.assertEqual(self.calls, [])
 
     async def test_direct_numeric_is_checked_but_username_remains_supported(self):

@@ -4,7 +4,7 @@ import sqlite3
 import tempfile
 import threading
 import unittest
-from contextlib import closing
+from contextlib import closing, contextmanager
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
@@ -181,6 +181,40 @@ class SQLiteStateTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(db.execute("SELECT value FROM local_other").fetchall(), [("untouched",)])
             kept = db.execute("SELECT state FROM batoon_conversation_state_v1").fetchall()
             self.assertEqual(kept, [("keep",)])
+
+    async def test_schema_check_and_all_mutations_hold_one_writer_reservation(self):
+        await self.store.set(-42, 5, "old", data={"previous": True})
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute("CREATE TABLE unrelated (value TEXT)")
+            db.execute("INSERT INTO unrelated VALUES ('keep')")
+
+        real_connect = self.store._connect
+
+        @contextmanager
+        def try_external_schema_change(*args, **kwargs):
+            with real_connect(*args, **kwargs) as checked:
+                # The schema/trigger checks have finished; try to change the
+                # table from a second connection before the mutation starts.
+                with closing(sqlite3.connect(self.path, timeout=0)) as attacker, attacker:
+                    with self.assertRaisesRegex(sqlite3.OperationalError, "locked"):
+                        attacker.execute("""
+                            CREATE TRIGGER unexpected AFTER UPDATE ON batoon_conversation_state_v1
+                            BEGIN DELETE FROM unrelated; END
+                        """)
+                yield checked
+
+        with patch.object(self.store, "_connect", side_effect=try_external_schema_change):
+            await self.store.set(-42, 5, "waiting", data={"previous": True})
+            self.assertTrue(await self.store.transition_merge(-42, 5, "waiting", "confirm",
+                                                              data={"answer": 2}))
+            self.assertIsNotNone(await self.store.update_data(-42, 5, {"more": 3}))
+            self.assertIsNotNone(await self.store.remove_data(-42, 5, "more"))
+            self.assertTrue(await self.store.transition(-42, 5, "confirm", "finish"))
+            self.assertTrue(await self.store.clear_if(-42, 5, "finish"))
+            await self.store.set(-42, 5, "one more")
+            self.assertTrue(await self.store.clear(-42, 5))
+        with closing(sqlite3.connect(self.path)) as db:
+            self.assertEqual(db.execute("SELECT value FROM unrelated").fetchall(), [("keep",)])
 
     async def test_cancelled_awaiter_can_commit_after_an_immediate_read_and_later_write(self):
         await self.store.set(-42, 5, "initial")
