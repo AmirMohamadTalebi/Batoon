@@ -33,7 +33,7 @@ Batoon کتابخانه‌ای ناهمگام برای ساخت بازو (ربا
 | [Polling و Webhook](https://mintra.ir/updates/) | دریافت رویدادها و اجرای پایدار بازو |
 | [تمرین آفلاین](https://mintra.ir/testing/) | آزمایش منطق بازو با دادهٔ ساختگی، بدون ارتباط واقعی با بله |
 
-> **وضعیت توسعه:** Batoon در حال آماده‌سازی نسخهٔ Beta است؛ بستهٔ PyPI هنوز منتشر نشده است. راهنما ممکن است جلوتر از نسخهٔ نصب‌شده باشد. با `python -m batoon --version` و [تاریخچهٔ نسخه‌ها](https://mintra.ir/releases/) همخوانی نسخه را بررسی کنید. اگر نسخهٔ `0.1.30.2` را دارید، ابتدا [راهنمای ثابت همان نسخه](https://github.com/AmirMohamadTalebi/Batoon/blob/d0a5dd06bfbd11baffed56463fd83a5a07002705/README.md) را بخوانید.
+> **وضعیت نسخه:** وضعیت انتشار و بستهٔ دقیق هر نسخه را در [صفحهٔ نسخه‌ها](https://mintra.ir/releases/) بررسی کنید. شمارهٔ نسخهٔ نصب‌شده را با `python -m batoon --version` بررسی کنید.
 
 ## نصب و شروع در چند دقیقه
 
@@ -90,9 +90,9 @@ app.run()
 
 | روش | توضیح |
 | --- | --- |
-| [PyPI](https://mintra.ir/quickstart/#install-pypi) | پس از انتشار همان نسخه در PyPI، روش نصب آنلاین |
+| [PyPI](https://mintra.ir/quickstart/#install-pypi) | نصب آنلاین در صورت موجود بودن نسخهٔ موردنظر در PyPI |
 | [Wheel](https://mintra.ir/quickstart/#install-wheel) | نصب فایل `.whl` معتبر؛ ممکن است وابستگی‌های جداگانه لازم باشند |
-| [ZIP آفلاین](https://mintra.ir/offline-install/) | هنگام ارائهٔ بستهٔ آماده، شامل wheelهای سازگار وابستگی‌ها؛ با هش همان نسخه بررسی شود |
+| [ZIP آفلاین](https://mintra.ir/offline-install/) | در صورت ارائهٔ بستهٔ آماده، شامل wheelهای سازگار وابستگی‌ها؛ با هش همان نسخه بررسی شود |
 
 فایل ZIP سورس گیت‌هاب به‌تنهایی بستهٔ نصب آفلاین نیست. اگر نصب از سورس را انتخاب کرده‌اید، نسخهٔ همان checkout نصب می‌شود.
 
@@ -125,8 +125,8 @@ Batoon تحت [Batoon License 1.0](LICENSE) منتشر می‌شود؛ مجوز 
 
 Batoon is an async Python SDK for building bots on **Bale**. It supports command and callback routing, message and media helpers, keyboards, polling/webhooks, and optional SQLite state. Requires **Python 3.11+**.
 
-- **Get started:** install from the matching source checkout using the commands above. Follow the [offline start exercise](https://mintra.ir/quickstart/#cli-init-with-test), which uses synthetic events without a real token or Bale connection.
-- **Package status:** PyPI is not yet published. Wheel and offline ZIP installation guides apply when the corresponding artifacts are available. Match guides to the installed version.
+- **Get started:** choose an installation method for the version you need, or use the matching source checkout with the commands above. Follow the [offline start exercise](https://mintra.ir/quickstart/#cli-init-with-test), which uses synthetic events without a real token or Bale connection.
+- **Package status:** check the [releases page](https://mintra.ir/releases/) for the current publication status and exact package version. PyPI, wheel and offline ZIP installation guides apply when the corresponding version or artifact is available. Check your installed version with `python -m batoon --version`.
 - **Explore:** [Persian documentation](https://mintra.ir/), [example projects](https://mintra.ir/examples/), and [API reference](https://mintra.ir/api-at-a-glance/).
 - **License:** source-available under [Batoon License 1.0](LICENSE), not OSI-approved. Commercial independent applications are permitted; selling the standalone library is prohibited. Distributed modifications of the library require corresponding source under the same license at no charge; private undistributed modifications are exempt.
 
