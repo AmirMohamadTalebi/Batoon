@@ -146,6 +146,47 @@ def _check_download_parameters(file_id: str, destination: Path | str, max_size: 
         raise ValueError("max_size must be a non-negative integer.")
 
 
+def _checked_download_target(destination: Path | str) -> Path:
+    """Read-only preflight of a native download destination."""
+    # Anchor before any await. Unlike resolve(), absolute() leaves a final
+    # symlink intact for the no-overwrite check and preserves path semantics.
+    target = Path(destination).absolute()
+    try:
+        os.fsencode(target)
+    except UnicodeError:
+        encoding_valid = False
+    else:
+        encoding_valid = True
+    if not encoding_valid:
+        # Do not keep a codec exception that contains the private path.
+        raise ValueError("destination cannot be represented in the local filesystem encoding.")
+    if target.is_symlink() or target.exists():
+        raise FileExistsError(target)
+    parent = target.parent
+    while True:
+        try:
+            parent_mode = parent.stat().st_mode
+        except FileNotFoundError:
+            # A missing directory can be created after response validation,
+            # but mkdir cannot replace an existing link to a missing target,
+            # including one above an otherwise missing chain of directories.
+            if parent.is_symlink():
+                raise NotADirectoryError(
+                    ENOTDIR, "Download destination parent is a dangling symlink.", parent,
+                ) from None
+            if parent == parent.parent:
+                raise
+            parent = parent.parent
+        else:
+            if not stat.S_ISDIR(parent_mode):
+                raise NotADirectoryError(
+                    ENOTDIR, "Download destination parent is not a directory.", parent,
+                )
+            break
+
+    return target
+
+
 def _remote_file_parts(value: object) -> list[str] | None:
     if not isinstance(value, str) or not value.strip() or "\\" in value or not _wire_unicode(value):
         return None
@@ -1114,41 +1155,7 @@ class Bot:
     ) -> Path:
         """Request the whole file, check transfer framing where possible, and save without overwriting."""
         _check_download_parameters(file_id, destination, max_size)
-        # Anchor before any await. Unlike resolve(), absolute() leaves a final
-        # symlink intact for the no-overwrite check and preserves path semantics.
-        target = Path(destination).absolute()
-        try:
-            os.fsencode(target)
-        except UnicodeError:
-            encoding_valid = False
-        else:
-            encoding_valid = True
-        if not encoding_valid:
-            # Do not keep a codec exception that contains the private path.
-            raise ValueError("destination cannot be represented in the local filesystem encoding.")
-        if target.is_symlink() or target.exists():
-            raise FileExistsError(target)
-        parent = target.parent
-        while True:
-            try:
-                parent_mode = parent.stat().st_mode
-            except FileNotFoundError:
-                # A missing directory can be created after response validation,
-                # but mkdir cannot replace an existing link to a missing target,
-                # including one above an otherwise missing chain of directories.
-                if parent.is_symlink():
-                    raise NotADirectoryError(
-                        ENOTDIR, "Download destination parent is a dangling symlink.", parent,
-                    ) from None
-                if parent == parent.parent:
-                    raise
-                parent = parent.parent
-            else:
-                if not stat.S_ISDIR(parent_mode):
-                    raise NotADirectoryError(
-                        ENOTDIR, "Download destination parent is not a directory.", parent,
-                    )
-                break
+        target = _checked_download_target(destination)
 
         file = await self._private_request("getFile", {"file_id": file_id})
         file_path = file.get("file_path") if isinstance(file, dict) else None

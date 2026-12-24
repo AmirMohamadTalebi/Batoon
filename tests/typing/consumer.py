@@ -627,3 +627,16 @@ def use_message_revision_tracker(message: bt.Message) -> None:
     assert_type(observation.changed_fields, tuple[Literal["text", "caption"], ...])
     assert_type(tracker.forget(chat_id=42, message_id=71), bool)
     assert_type(tracker.clear(), int)
+
+
+async def use_file_download_batch(bot: bt.Bot, destination: Path) -> None:
+    plan: list[tuple[str, Path, int]] = [("file-id", destination, 100)]
+    batch = bt.FileDownloadBatch(bot, plan, max_total_size=100)
+    assert_type(batch.phase, bt.FileDownloadBatchPhase)
+    assert_type(batch.attempted_count, int)
+    receipts = assert_type(await batch.save(), tuple[bt.FileDownloadReceipt, ...])
+    assert_type(batch.receipts, tuple[bt.FileDownloadReceipt, ...])
+    for receipt in receipts:
+        assert_type(receipt.file_index, int)
+        assert_type(receipt.path, Path)
+        assert_type(receipt.reserved_max_size, int)

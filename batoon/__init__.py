@@ -31,6 +31,7 @@ from .reply_choice_menu import ReplyChoiceMenu
 from .message_rate_gate import MessageRateDecision, MessageRateGate
 from .text_chunks import split_text
 from .text_metrics import TextMetrics, measure_text
+from .file_download_batch import FileDownloadBatch, FileDownloadBatchPhase, FileDownloadReceipt
 from .command_tokens import CommandTokens
 from .offset_store import AdvancingOffsetStore, OffsetCheckpoint, SQLiteOffsetStore
 from .project_stores import ProjectStores
@@ -42,6 +43,7 @@ from .state import BoundState, ConversationState, InspectingStateStore, Conditio
 from .webhook_receipts import SQLiteWebhookReceiptStore, WebhookClaim, WebhookReceiptCounts, WebhookReceiptHandle, WebhookReceiptStatus
 
 __all__ = [
+    "FileDownloadBatch", "FileDownloadBatchPhase", "FileDownloadReceipt",
     "ProjectStores",
     "PollingRetryDecision", "explain_polling_retry",
     "CallbackRevision", "CallbackRevisionResult",
