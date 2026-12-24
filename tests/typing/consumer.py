@@ -745,3 +745,8 @@ async def use_message_handle(bot: bt.Bot, message: bt.Message) -> None:
     assert_type(await saved.edit_caption("expired", reply_markup=None), dict[str, Any] | bool)
     assert_type(await saved.edit_reply_markup(None), dict[str, Any] | bool)
     assert_type(await saved.delete(), bool)
+
+
+def use_reply_sender_ids(message: bt.Message) -> None:
+    assert_type(message.reply_sender_id, int | None)
+    assert_type(message.reply_sender_chat_id, int | None)

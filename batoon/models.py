@@ -1301,6 +1301,36 @@ class Message:
             return None
         return original.message_id
 
+    def _same_chat_reply_for_sender(self) -> Message | None:
+        current_chat = self.chat_id
+        if type(current_chat) is not int:
+            return None
+        original = self.reply_to_message
+        if not isinstance(original, Message) or type(original.message_id) is not int:
+            return None
+        original_chat = original.chat_id
+        return original if type(original_chat) is int and original_chat == current_chat else None
+
+    @property
+    def reply_sender_id(self) -> int | None:
+        """Reported user sender of a usable same-chat attached reply.
+
+        Never substitute the current sender, a sender chat or forwarded author.
+        This does not verify ownership, identity or permission to act.
+        """
+        original = Message._same_chat_reply_for_sender(self)
+        return _wire_int(original.sender_id) if original is not None else None
+
+    @property
+    def reply_sender_chat_id(self) -> int | None:
+        """Reported sender-chat ID of a usable same-chat attached reply.
+
+        Never substitute the reply destination, a user or forwarded origin.
+        This describes metadata only, not a live membership or authority check.
+        """
+        original = Message._same_chat_reply_for_sender(self)
+        return _wire_int(original.sender_chat_id) if original is not None else None
+
     def _set_bound_topic_default(self, params: dict[str, Any]) -> None:
         # The public accessor maps malformed data to None for inspection. Outbound
         # sends must distinguish that from an update that did not have a topic.
