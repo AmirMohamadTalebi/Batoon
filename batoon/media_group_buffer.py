@@ -243,6 +243,37 @@ class MediaGroupBuffer:
             plan.append((item.file_id, destination, limit))
         return FileDownloadBatch(bot, plan, max_total_size=max_total_size)
 
+    def take_items(self, *message_ids: int, chat_id: int, media_group_id: str) -> tuple[MediaGroupItem, ...]:
+        """Remove an explicitly selected subset, in local acceptance order."""
+        key = (_id(chat_id), _identifier(media_group_id, limit=128)[0])
+        if not 1 <= len(message_ids) <= 128:
+            raise ValueError("Select between 1 and 128 album message IDs.")
+        selected: set[int] = set()
+        for raw_id in message_ids:
+            message_id = _id(raw_id)
+            if message_id in selected:
+                raise ValueError("Selected album message IDs must be distinct.")
+            selected.add(message_id)
+        entries = self._groups.get(key)
+        if entries is None or not selected.issubset(entries):
+            raise ValueError("Selected album message IDs must all be currently retained.")
+        removed: list[MediaGroupItem] = []
+        remaining: dict[int, tuple[MediaGroupItem, int]] = {}
+        charge = 0
+        for message_id, (item, size) in entries.items():
+            if message_id in selected:
+                removed.append(item)
+                charge += size
+            else:
+                remaining[message_id] = (item, size)
+        result = tuple(removed)
+        if remaining:
+            self._groups[key] = remaining
+        else:
+            del self._groups[key]
+        self._bytes -= charge
+        return result
+
     def take(self, *, chat_id: int, media_group_id: str) -> tuple[MediaGroupItem, ...]:
         """Remove and return this group in local acceptance order, or ()."""
         key = (_id(chat_id), _identifier(media_group_id, limit=128)[0])
