@@ -8,7 +8,7 @@ from typing import Any, Literal, TypeGuard, cast
 
 from ._persian_letters import _fold_persian_letters
 from .locale import _normalized_tag
-from .models import Message, _media_size
+from .models import Message, WebAppData, _media_size
 
 
 def _sync_filter_result(result: object) -> bool:
@@ -156,9 +156,14 @@ def regex(
 class _TextFilter(MessageFilter):
     __slots__ = ("_get_value",)
 
-    def __init__(self, get_value: Callable[[Message], str | None]) -> None:
+    def __init__(
+        self, get_value: Callable[[Message], str | None], *,
+        presence: Callable[[Message], bool] | None = None,
+    ) -> None:
         self._get_value = get_value
-        super().__init__(lambda message: isinstance(get_value(message), str))
+        super().__init__(
+            presence if presence is not None else lambda message: isinstance(get_value(message), str),
+        )
 
     def __call__(
         self, value: str | None = None, *, contains: str | None = None,
@@ -414,7 +419,16 @@ def _sender_contact_matches(message: Message) -> bool:
 # occur. This filter neither verifies identity nor tracks a keyboard prompt.
 sender_contact = MessageFilter(_sender_contact_matches)
 location = MessageFilter(lambda message: message.location is not None)
-web_app_data = MessageFilter(lambda message: message.web_app_data is not None)
+
+
+def _web_app_data_value(message: Message) -> str | None:
+    received = message.web_app_data
+    return received.data if isinstance(received, WebAppData) else None
+
+
+# Keep the original presence-only stock filter; configured literal patterns
+# inspect the received typed string, without parsing JSON or verifying trust.
+web_app_data = _TextFilter(_web_app_data_value, presence=lambda message: message.web_app_data is not None)
 # Passive typed event presence only. These filters do not verify a payment,
 # authenticate a receipt, answer a pre-checkout query, or make API requests.
 invoice = MessageFilter(lambda message: message.invoice is not None)

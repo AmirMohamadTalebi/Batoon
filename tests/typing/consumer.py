@@ -362,6 +362,13 @@ def use_membership_id_filters() -> None:
     bt.filters.left_member_ids("8")  # type: ignore[arg-type]
 
 
+def use_webapp_data_patterns(app: bt.App) -> None:
+    assert_type(bt.filters.web_app_data("preview"), bt.filters.MessageFilter)
+    assert_type(bt.filters.web_app_data(starts_with="step:", ignore_case=True), bt.filters.MessageFilter)
+    app.on_message(bt.filters.web_app_data)
+    bt.filters.web_app_data(1)  # type: ignore[arg-type]
+
+
 def use_command_route_explanation(app: bt.App, router: bt.Router, message: bt.Message) -> None:
     report = assert_type(app.explain_command_route(message, username="MyBot"), bt.CommandRouteExplanation)
     assert_type(router.explain_command_route(message, edited=True), bt.CommandRouteExplanation)
