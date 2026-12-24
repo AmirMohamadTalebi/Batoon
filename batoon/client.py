@@ -147,6 +147,19 @@ def _check_chat_target(value: object, field: str = "chat_id") -> None:
         _check_wire_unicode(value, field)
 
 
+def _matches_media_destination(target: int | str, received: int) -> bool:
+    if isinstance(target, int):
+        return target == received
+    digits = str.removeprefix(target, "-")
+    if not digits.isascii() or not digits.isdecimal():
+        return True  # A username/address does not establish a numeric chat ID.
+    # Preserve the request's original string and compare without parsing an
+    # arbitrarily large value from configuration as a Python integer.
+    magnitude = digits.lstrip("0") or "0"
+    canonical = "-" + magnitude if str.startswith(target, "-") and magnitude != "0" else magnitude
+    return str(received) == canonical
+
+
 def _check_topic_chat(value: object) -> None:
     _check_chat_target(value)
     if isinstance(value, str):
@@ -1379,7 +1392,7 @@ class Bot:
         message = Message._from_optional_dict(self, result)
         if message is None:
             raise ResponseError(f"{method} did not return a message.")
-        if type(chat_id) is int and message.chat.id != chat_id:
+        if not _matches_media_destination(chat_id, message.chat.id):
             raise ResponseError(f"{method} did not return a message from the requested destination.")
         return message
 
@@ -1407,18 +1420,18 @@ class Bot:
         if not isinstance(result, list) or len(result) != len(entries):
             raise ResponseError("sendMediaGroup returned an unexpected message list.")
         messages = []
-        response_chat_id = chat_id if type(chat_id) is int else None
+        response_chat_id: int | None = None
         message_ids: set[int] = set()
         for data in result:
             message = Message._from_optional_dict(self, data)
             if message is None:
                 raise ResponseError("sendMediaGroup returned an invalid message.")
-            # A username cannot be compared directly to a numeric chat ID, but
-            # every receipt from this single send must still describe one chat.
-            if response_chat_id is None:
-                response_chat_id = message.chat.id
-            if message.chat.id != response_chat_id:
+            # Even for a username, every receipt must describe the same chat.
+            wrong_chat = (not _matches_media_destination(chat_id, message.chat.id)
+                          if response_chat_id is None else message.chat.id != response_chat_id)
+            if wrong_chat:
                 raise ResponseError("sendMediaGroup did not return messages from the requested destination.")
+            response_chat_id = message.chat.id
             if message.message_id in message_ids:
                 raise ResponseError("sendMediaGroup returned duplicate message IDs.")
             message_ids.add(message.message_id)
@@ -1601,7 +1614,7 @@ class Bot:
         message = Message._from_optional_dict(self, result)
         if message is None:
             raise ResponseError(f"{method} did not return a message.")
-        if type(chat_id) is int and message.chat.id != chat_id:
+        if not _matches_media_destination(chat_id, message.chat.id):
             raise ResponseError(f"{method} did not return a message from the requested destination.")
         _check_sent_topic(method, message.raw, params.get("message_thread_id"))
         return message

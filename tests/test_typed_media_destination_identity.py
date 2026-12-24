@@ -160,3 +160,31 @@ class TypedMediaDestinationIdentityTests(unittest.IsolatedAsyncioTestCase):
         sent = await self.bot.send_photo("@sample", "photo-id")
         self.assertEqual(sent.chat.id, 31)
         self.assertEqual([payload["chat_id"] for _, payload in self.calls], [-42, "@sample"])
+
+    async def test_numeric_string_media_target_checks_receipts_without_changing_request(self):
+        items = [bt.AlbumPhoto("photo-id"), bt.AlbumVideo("video-id")]
+        for operation, send, args in (
+            ("sendPhoto", self.bot.send_photo, ("photo-id",)),
+            ("sendContact", self.bot.send_contact, ("0000", "نمونه")),
+            ("sendMediaGroup", self.bot.send_media_group, (items,)),
+        ):
+            with self.subTest(operation=operation):
+                # An internally consistent album can still come back from the wrong chat.
+                self.result = (
+                    [{"message_id": item, "chat": {"id": 31}} for item in (19, 17)]
+                    if operation == "sendMediaGroup" else {"message_id": 41, "chat": {"id": 31}}
+                )
+                before = len(self.calls)
+                target = "-0042"
+                with self.assertRaisesRegex(bt.ResponseError, f"^{operation}.*requested destination"):
+                    await send(target, *args)
+                self.assertEqual(len(self.calls), before + 1)
+                self.assertEqual(self.calls[-1][1]["chat_id"], target)
+
+                for receipt in self.result if isinstance(self.result, list) else [self.result]:
+                    receipt["chat"]["id"] = -42
+                result = await send(target, *args)
+                receipts = result if isinstance(result, list) else [result]
+                self.assertTrue(all(message.chat.id == -42 for message in receipts))
+                self.assertEqual(len(self.calls), before + 2)
+                self.assertEqual(self.calls[-1][1]["chat_id"], target)
