@@ -314,3 +314,10 @@ def use_immutable_helper_constructor_signatures() -> None:
     assert_type(text_result.value, str | None)
     codec = assert_type(bt.CallbackRevision("menu", revision=1, minimum=0, maximum=9), bt.CallbackRevision)
     assert_type(codec.decode(codec.encode(0)), bt.CallbackRevisionResult)
+
+
+def use_split_text() -> None:
+    parts = assert_type(bt.split_text("متن بلند", max_chars=3), tuple[str, ...])
+    assert_type("".join(parts), str)
+    bt.split_text("text", max_chars="3")  # type: ignore[arg-type]
+    bt.split_text("text", 3)  # type: ignore[misc]
