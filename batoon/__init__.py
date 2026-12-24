@@ -26,6 +26,7 @@ from .models import (
 from .invoices import LabeledPrice
 from .locale import LocaleCatalog
 from .text_chunks import split_text
+from .text_metrics import TextMetrics, measure_text
 from .command_tokens import CommandTokens
 from .offset_store import AdvancingOffsetStore, OffsetCheckpoint, SQLiteOffsetStore
 from .project_stores import ProjectStores
@@ -46,6 +47,7 @@ __all__ = [
     "LabeledPrice",
     "LocaleCatalog",
     "split_text",
+    "TextMetrics", "measure_text",
     "CommandTokens",
     "AlbumPhoto", "AlbumVideo",
     "APIError", "App", "BatoonError", "Bot", "BotCommand", "ButtonStyle", "CallbackQuery", "Chat", "ChatAction",

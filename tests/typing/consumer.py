@@ -316,6 +316,18 @@ def use_immutable_helper_constructor_signatures() -> None:
     assert_type(codec.decode(codec.encode(0)), bt.CallbackRevisionResult)
 
 
+def use_text_metrics() -> None:
+    report = assert_type(bt.measure_text("متن 😀"), bt.TextMetrics)
+    assert_type(report.codepoints, int)
+    assert_type(report.utf8_bytes, int)
+    assert_type(report.utf16_units, int)
+    assert_type(report.fits(max_codepoints=10, max_utf8_bytes=20), bool)
+    assert_type(report.fits(max_utf16_units=10), bool)
+    bt.measure_text(12)  # type: ignore[arg-type]
+    report.fits(max_codepoints="10")  # type: ignore[arg-type]
+    report.fits(10)  # type: ignore[misc]
+
+
 def use_split_text() -> None:
     parts = assert_type(bt.split_text("متن بلند", max_chars=3), tuple[str, ...])
     assert_type("".join(parts), str)
