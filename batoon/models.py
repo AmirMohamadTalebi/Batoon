@@ -1147,6 +1147,26 @@ class Message:
         """
         return tuple(kind for kind, _ in self._media_candidates())
 
+    def media_file_id(self, kind: _MediaKind | None = None) -> str | None:
+        """Return a locally reported reusable media ID, without any I/O.
+
+        Choose one supported media kind explicitly, or omit it when exactly
+        one kind is present. Photo uses the existing best-photo selection.
+        Missing or ambiguous media returns None; this does not verify remote
+        availability, reuse permission, file contents or identity.
+        """
+        if kind is not None:
+            if type(kind) is not str:
+                raise TypeError("kind must be a media type string or None.")
+            if kind not in get_args(_MediaKind):
+                raise ValueError("kind must be a supported media type.")
+            for candidate, file_id in self._media_candidates():
+                if candidate == kind:
+                    return file_id
+            return None
+        candidates = tuple(self._media_candidates())
+        return candidates[0][1] if len(candidates) == 1 else None
+
     async def download_media(
         self, destination: Path | str, *, max_size: int | None = None,
         kind: _MediaKind | None = None,
