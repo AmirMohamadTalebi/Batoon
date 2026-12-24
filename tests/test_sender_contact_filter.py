@@ -137,3 +137,17 @@ class SenderContactFilterTests(unittest.IsolatedAsyncioTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+    def test_sender_contact_requires_utf8_while_presence_unchanged(self):
+        for field in ("phone_number", "first_name"):
+            raw = {**card(), field: "PRIVATE\ud800"}
+            message = self.message(contact=raw, **{"from": {"id": 82}})
+            self.assertTrue(bt.filters.contact.matches(message))
+            self.assertFalse(bt.filters.sender_contact.matches(message))
+            self.assertIs(message.raw["contact"], raw)
+        for raw in ({**card(), "last_name": "PRIVATE\ud800"},
+                    {**card(), "first_name": "", "phone_number": ""},
+                    {**card(), "first_name": "نام", "phone_number": "۱۲۳"}):
+            message = self.message(contact=raw, **{"from": {"id": 82}})
+            self.assertTrue(bt.filters.sender_contact.matches(message))
+        self.assertEqual(self.bot.mock_calls, [])

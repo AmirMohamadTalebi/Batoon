@@ -501,7 +501,7 @@ contact = MessageFilter(lambda message: message.contact is not None)
 
 
 def _sender_contact_matches(message: Message) -> bool:
-    """Compare reported user IDs, without treating a contact as authentication."""
+    """Compare reported user IDs and usable required text, not authentication."""
     if any(message.raw.get(key) is not None for key in (
         "forward_from", "forward_from_chat", "forward_from_message_id", "forward_date", "forward_origin",
     )):
@@ -510,10 +510,17 @@ def _sender_contact_matches(message: Message) -> bool:
         return False
     sender_id = message.sender_id
     shared = message.contact
-    return (
-        type(sender_id) is int and shared is not None
-        and type(shared.user_id) is int and shared.user_id == sender_id
-    )
+    if (type(sender_id) is not int or shared is None
+            or type(shared.user_id) is not int or shared.user_id != sender_id):
+        return False
+    for value in (getattr(shared, "phone_number", None), getattr(shared, "first_name", None)):
+        if not isinstance(value, str):
+            return False
+        try:
+            str.encode(value, "utf-8")
+        except UnicodeError:
+            return False
+    return True
 
 
 # Equality of reported IDs and absence of the explicit origin fields is not
