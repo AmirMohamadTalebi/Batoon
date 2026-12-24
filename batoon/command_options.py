@@ -3,7 +3,7 @@ from dataclasses import dataclass, field
 from typing import Literal, TypeVar
 
 from .command_tokens import CommandTokens
-from .forms import FormField
+from .forms import FormField, FormReason
 from .form_schema import FormSchema
 
 _RuleT = TypeVar('_RuleT', bound=FormField[int] | FormField[str])
@@ -24,6 +24,8 @@ class CommandOptionsResult:
     _values: tuple[tuple[str, int | str], ...] | None = field(repr=False)
     positionals: tuple[str, ...] | None = field(repr=False)
     reason: _Reason | None
+    option: str | None = field(repr=False, compare=False)
+    field_reason: FormReason | None = field(repr=False, compare=False)
 
     def __init__(self) -> None:
         raise TypeError('Use CommandOptions.parse() to obtain a result.')
@@ -33,11 +35,14 @@ class CommandOptionsResult:
 
     @classmethod
     def _create(cls, values: tuple[tuple[str, int | str], ...] | None,
-                positionals: tuple[str, ...] | None, reason: _Reason | None) -> 'CommandOptionsResult':
+                positionals: tuple[str, ...] | None, reason: _Reason | None, *,
+                option: str | None = None, field_reason: FormReason | None = None) -> 'CommandOptionsResult':
         result = object.__new__(cls)
         object.__setattr__(result, '_values', values)
         object.__setattr__(result, 'positionals', positionals)
         object.__setattr__(result, 'reason', reason)
+        object.__setattr__(result, 'option', option)
+        object.__setattr__(result, 'field_reason', field_reason)
         return result
 
     @property
@@ -107,8 +112,9 @@ class CommandOptions:
         as an option value. A following --token is not a separate value;
         use --name=--literal instead. No partial values are returned.
         """
-        def rejected(reason: _Reason) -> CommandOptionsResult:
-            return CommandOptionsResult._create(None, None, reason)
+        def rejected(reason: _Reason, *, option: str | None = None,
+                     field_reason: FormReason | None = None) -> CommandOptionsResult:
+            return CommandOptionsResult._create(None, None, reason, option=option, field_reason=field_reason)
 
         if type(tokens) is not CommandTokens:
             return rejected('invalid_tokens')
@@ -137,16 +143,20 @@ class CommandOptions:
             if name not in self._names:
                 return rejected('unknown_option')
             if name in raw:
-                return rejected('duplicate_option')
+                return rejected('duplicate_option', option=name)
             if not equals:
                 if index == len(parts) or parts[index].startswith('--'):
-                    return rejected('missing_value')
+                    return rejected('missing_value', option=name)
                 value = parts[index]
                 index += 1
             raw[name] = value
-        if any(name not in raw for name in self._required):
-            return rejected('missing_option')
+        for name in self._required:
+            if name not in raw:
+                return rejected('missing_option', option=name)
         validated = self._schema.validate_partial(raw)
         if not validated.ok:
+            for issue in validated.issues:
+                if issue.kind == 'invalid':
+                    return rejected('invalid_value', option=issue.key, field_reason=issue.reason)
             return rejected('invalid_value')
         return CommandOptionsResult._create(tuple(validated.values.items()), tuple(positionals), None)
