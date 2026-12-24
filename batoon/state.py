@@ -105,7 +105,9 @@ def _bool_state_result(result: object, operation: str) -> bool:
     return result
 
 
-def _optional_state_result(result: object, operation: str) -> ConversationState | None:
+def _optional_state_result(
+    result: object, operation: str, *, expected: str | None = None,
+) -> ConversationState | None:
     if result is None:
         return None
     if not isinstance(result, ConversationState):
@@ -113,13 +115,18 @@ def _optional_state_result(result: object, operation: str) -> ConversationState 
     # An adapter can return the annotated model with invalid runtime fields.
     # Validate its contents before a read helper mistakes corruption for absence.
     try:
-        _validate_state_name(result.state)
+        state_name = result.state
+        _validate_state_name(state_name)
         if type(result.data) is not dict:
             raise TypeError
         _validate_json(result.data, set())
     except (TypeError, ValueError, RecursionError):
         pass
     else:
+        # Data-only mutations do not rename a stage. A valid snapshot that
+        # contradicts the supplied expected stage is not a matching receipt.
+        if expected is not None and state_name != expected:
+            raise ValueError(f"State store {operation}() returned a ConversationState outside the expected stage.")
         return result
     raise ValueError(f"State store {operation}() returned an invalid ConversationState.")
 
@@ -301,7 +308,7 @@ class BoundState:
         key = _state_key(*self._key)
         snapshot = _prepare_update(data, expected)
         return _optional_state_result(
-            await self._store.update_data(*key, snapshot, expected=expected), "update_data",
+            await self._store.update_data(*key, snapshot, expected=expected), "update_data", expected=expected,
         )
 
     async def remove_data(self, *keys: str, expected: str | None = None) -> ConversationState | None:
@@ -312,7 +319,7 @@ class BoundState:
         key = _state_key(*self._key)
         _prepare_removal(keys, expected)
         return _optional_state_result(
-            await self._store.remove_data(*key, *keys, expected=expected), "remove_data",
+            await self._store.remove_data(*key, *keys, expected=expected), "remove_data", expected=expected,
         )
 
 
