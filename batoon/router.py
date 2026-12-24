@@ -11,6 +11,7 @@ from typing import Any, Literal, Protocol, TypedDict, TypeVar, cast, overload
 
 from . import filters as _filters
 from .client import (APIError, Bot, NetworkError, ResponseError, _add_cleanup_note,
+                     _NATIVE_BOT_CALL, _NATIVE_BOT_GET_ME, _NATIVE_BOT_REQUEST,
                      _validated_update_batch, _webhook_info)
 from .filters import MessageFilter, _command_target_parts, _is_bare_username, _is_local_command_token
 from .keyboard import _check_callback_data
@@ -852,6 +853,32 @@ async def _managed_polling(
             )
 
 
+def _uses_native_bot_method(bot: Bot, name: str, original: object) -> bool:
+    # Do not bypass an adapter, mock or overridden Bot method. Only the
+    # library's own bound transport is known to accept request-level options.
+    if not issubclass(type(bot), Bot):
+        return False
+    method = getattr(bot, name, None)
+    return (type(method) is MethodType and method.__self__ is bot
+            and method.__func__ is original)
+
+
+async def _polling_request(bot: Bot, method: str, **params: Any) -> Any:
+    native = (_uses_native_bot_method(bot, "call", _NATIVE_BOT_CALL)
+              and _uses_native_bot_method(bot, "_request", _NATIVE_BOT_REQUEST))
+    if method == "getMe" and not _uses_native_bot_method(bot, "get_me", _NATIVE_BOT_GET_ME):
+        return await bot.get_me()
+    if native:
+        # A redirect is an unexpected polling response, not permission to
+        # replay the request elsewhere (possibly acknowledging another queue).
+        # Leave getMe's legacy shape and getUpdates batch validation to the
+        # existing polling code, rather than requiring stricter typed models.
+        return await bot._request(method, params, block_redirects=True)
+    if method == "getMe":
+        return await bot.get_me()
+    return await bot.call(method, **params)
+
+
 async def _poll_loop(
     bot: Bot, router: Router, *, offset_store: OffsetStore | None = None,
     timeout: int = 20, on_error: PollingErrorHandler | None = None, max_rate_limit_wait: int | None = None,
@@ -865,10 +892,10 @@ async def _poll_loop(
     sqlite_writer = type(persist) is MethodType and (
         persist.__func__ is SQLiteOffsetStore.advance or persist.__func__ is SQLiteOffsetStore.save
     )
-    if _webhook_info(await bot.call("getWebhookInfo")).is_active:
+    if _webhook_info(await _polling_request(bot, "getWebhookInfo")).is_active:
         raise RuntimeError("Disable the active webhook before starting polling.")
 
-    username = _polling_username(await bot.get_me())
+    username = _polling_username(await _polling_request(bot, "getMe"))
     offset = await load() if load is not None else None
     if offset is not None:
         # A custom load() can still be paired with the built-in SQLite writer.
@@ -881,7 +908,7 @@ async def _poll_loop(
         if offset is not None:
             params["offset"] = offset
         try:
-            updates = await bot.call("getUpdates", **params)
+            updates = await _polling_request(bot, "getUpdates", **params)
         except (NetworkError, APIError) as error:
             delay = _polling_retry_delay(error, failures, max_rate_limit_wait)
             if delay is None:

@@ -1688,3 +1688,10 @@ class Bot:
             raise ResponseError(f"{method} did not return a message from the requested destination.")
         _check_sent_topic(method, message.raw, params.get("message_thread_id"))
         return message
+
+
+# Capture genuine transport implementations before application code can
+# replace them. Polling only adds native HTTP options to these methods.
+_NATIVE_BOT_CALL = Bot.call
+_NATIVE_BOT_REQUEST = Bot._request
+_NATIVE_BOT_GET_ME = Bot.get_me
