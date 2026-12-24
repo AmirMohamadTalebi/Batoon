@@ -391,6 +391,28 @@ unthreaded = MessageFilter(lambda message: (
 ))
 
 contact = MessageFilter(lambda message: message.contact is not None)
+
+
+def _sender_contact_matches(message: Message) -> bool:
+    """Compare reported user IDs, without treating a contact as authentication."""
+    if any(message.raw.get(key) is not None for key in (
+        "forward_from", "forward_from_chat", "forward_from_message_id", "forward_date", "forward_origin",
+    )):
+        # Reject explicit forwarding metadata, even if it is malformed or an
+        # opaque origin field we do not otherwise interpret.
+        return False
+    sender_id = message.sender_id
+    shared = message.contact
+    return (
+        type(sender_id) is int and shared is not None
+        and type(shared.user_id) is int and shared.user_id == sender_id
+    )
+
+
+# Equality of reported IDs and absence of the explicit origin fields is not
+# proof that a phone number belongs to the sender, or that forwarding did not
+# occur. This filter neither verifies identity nor tracks a keyboard prompt.
+sender_contact = MessageFilter(_sender_contact_matches)
 location = MessageFilter(lambda message: message.location is not None)
 web_app_data = MessageFilter(lambda message: message.web_app_data is not None)
 # Passive typed event presence only. These filters do not verify a payment,

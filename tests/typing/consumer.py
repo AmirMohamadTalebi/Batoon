@@ -349,6 +349,12 @@ def use_same_thread_reply_filter() -> None:
     bt.filters.reply_to(bt.filters.text, same_thread=1)  # type: ignore[arg-type]
 
 
+def use_sender_contact_filter(app: bt.App) -> None:
+    assert_type(bt.filters.sender_contact, bt.filters.MessageFilter)
+    assert_type(bt.filters.sender_contact & bt.filters.private, bt.filters.MessageFilter)
+    app.on_message(bt.filters.sender_contact)
+
+
 def use_command_route_explanation(app: bt.App, router: bt.Router, message: bt.Message) -> None:
     report = assert_type(app.explain_command_route(message, username="MyBot"), bt.CommandRouteExplanation)
     assert_type(router.explain_command_route(message, edited=True), bt.CommandRouteExplanation)
