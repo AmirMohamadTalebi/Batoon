@@ -8,6 +8,7 @@ from .date_range import DateRangeResult, validate_date_range
 from .workflow_spec import WorkflowSpec
 from .app import App
 from .callback_revision import CallbackRevision, CallbackRevisionResult
+from .web_app_json import WebAppJSONResult
 from .client import (
     APIError, BatoonError, Bot, ChatAction, FileTooLargeError, FileUnavailableError,
     NetworkError, ResponseError,
@@ -49,6 +50,7 @@ __all__ = [
     "ProjectStores",
     "PollingRetryDecision", "explain_polling_retry",
     "CallbackRevision", "CallbackRevisionResult",
+    "WebAppJSONResult",
     "FormField", "FormResult",
     "FormIssue", "FormSchema", "FormSchemaResult",
     "DateRangeResult", "validate_date_range",

@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any, Literal, Self, get_args
 from .album import AlbumPhoto, AlbumVideo
 from .command_tokens import CommandTokens, _text_problem, _tokenize
 from .keyboard import InlineKeyboard, ReplyKeyboardMarkup, ReplyKeyboardRemove, callback_int, callback_value
+from .web_app_json import WebAppJSONResult, _parse_web_app_json
 
 if TYPE_CHECKING:
     from .client import Bot, ChatAction
@@ -56,8 +57,22 @@ class Location:
 
 @dataclass(frozen=True, slots=True)
 class WebAppData:
-    """Untrusted text from a Mini App; not parsed or executed by Batoon."""
+    """Untrusted Mini App text; not parsed automatically or executed by Batoon."""
     data: str = field(repr=False)
+
+    def parse_json(self) -> WebAppJSONResult:
+        """Explicitly decode bounded untrusted JSON without interpreting its fields.
+
+        Only an object is accepted; the original data remains unchanged.
+        Input is limited to 64 KiB of valid UTF-8 (and 65536 code points),
+        at most 32 containers of
+        nesting and 8192 values/keys/containers. Duplicate keys, lone
+        surrogates, out-of-range signed 64-bit integers and nonfinite numbers
+        are rejected. Floats use normal finite Python float semantics, not
+        exact decimal arithmetic. This is not a schema, authorization,
+        identity, provenance or execution check, and performs no I/O.
+        """
+        return _parse_web_app_json(self.data)
 
 
 @dataclass(frozen=True, slots=True)

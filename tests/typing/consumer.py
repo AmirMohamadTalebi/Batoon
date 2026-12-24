@@ -666,3 +666,14 @@ def use_media_group_buffer(message: bt.Message) -> None:
         assert_type(item.kind, Literal["photo", "video"])
         assert_type(item.message_id, int)
     assert_type(buffer.clear(chat_id=42, media_group_id="example"), int)
+
+
+def use_web_app_json(data: bt.WebAppData) -> None:
+    from typing import Literal
+    from batoon.state import _JSONValue
+
+    result = assert_type(data.parse_json(), bt.WebAppJSONResult)
+    assert_type(result.ok, bool)
+    assert_type(result.reason, Literal["invalid_json", "not_object", "input_too_large", "invalid_unicode",
+                                      "duplicate_key", "too_deep", "too_many_values", "invalid_number"] | None)
+    assert_type(result.payload, dict[str, _JSONValue] | None)
