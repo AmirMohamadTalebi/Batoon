@@ -214,6 +214,37 @@ class CompleteDownloadTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(saved.read_bytes(), b"complete")
         self.assertEqual(requests, [("POST", "gzip"), ("GET", "identity")])
 
+    async def test_download_removes_shared_range_defaults_from_file_get_only(self):
+        requests = []
+
+        def transport(request):
+            requests.append((request.method, request.headers.get("range"),
+                             request.headers.get("if-range"), request.headers["accept-encoding"]))
+            if request.method == "POST":
+                return httpx.Response(200, json={
+                    "ok": True, "result": {"file_path": "demo.bin"},
+                })
+            if "range" in request.headers:
+                return httpx.Response(206, content=b"c", headers={"Content-Range": "bytes 0-0/8"})
+            return httpx.Response(200, content=b"complete")
+
+        with tempfile.TemporaryDirectory() as root:
+            async with httpx.AsyncClient(
+                transport=httpx.MockTransport(transport), trust_env=False,
+                headers={"Range": "bytes=0-0", "If-Range": '"snapshot"', "Accept-Encoding": "gzip"},
+            ) as http:
+                saved = await bt.Bot("SYNTHETIC", http_client=http).download_file(
+                    "demo", Path(root) / "download.bin",
+                )
+                self.assertEqual(http.headers["range"], "bytes=0-0")
+                self.assertEqual(http.headers["if-range"], '"snapshot"')
+                self.assertEqual(http.headers["accept-encoding"], "gzip")
+            self.assertEqual(saved.read_bytes(), b"complete")
+        self.assertEqual(requests, [
+            ("POST", "bytes=0-0", '"snapshot"', "gzip"),
+            ("GET", None, None, "identity"),
+        ])
+
     async def test_incomplete_success_status_never_publishes_file(self):
         # 206 carries part of a real representation, not the whole file.
         for response in (httpx.Response(206, content=b"abc", headers={"Content-Range": "bytes 0-2/8"}),

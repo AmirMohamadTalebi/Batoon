@@ -1,6 +1,6 @@
 import json
-from collections.abc import Iterator, Mapping, Sequence
-from contextlib import contextmanager
+from collections.abc import AsyncIterator, Iterator, Mapping, Sequence
+from contextlib import asynccontextmanager, contextmanager
 from errno import ENOTDIR
 import os
 from pathlib import Path
@@ -944,6 +944,30 @@ class Bot:
             raw=result,
         )
 
+    @asynccontextmanager
+    async def _stream_whole_file(self, url: str) -> AsyncIterator[httpx.Response]:
+        headers = {"Accept-Encoding": "identity"}
+        defaults = getattr(self._http, "headers", None)
+        if isinstance(defaults, httpx.Headers) and (
+            "range" in defaults or "if-range" in defaults
+        ):
+            # HTTPX merges per-request headers into client defaults; omitting
+            # Range here would still request a partial response. Remove it only
+            # from this built request, without modifying the shared client.
+            request = self._http.build_request("GET", url, headers=headers)
+            request.headers.pop("Range", None)
+            request.headers.pop("If-Range", None)
+            response = await self._http.send(request, stream=True, follow_redirects=False)
+            try:
+                yield response
+            finally:
+                await response.aclose()
+            return
+        async with self._http.stream(
+            "GET", url, headers=headers, follow_redirects=False,
+        ) as response:
+            yield response
+
     async def download_file(
         self, file_id: str, destination: Path | str, *, max_size: int | None = None,
     ) -> Path:
@@ -996,9 +1020,7 @@ class Bot:
             # Prefer comparing the declared length with unencoded file bytes.
             # Servers may still return an encoded representation; keep the
             # existing decoding and wire-length checks for those responses.
-            async with self._http.stream(
-                "GET", url, headers={"Accept-Encoding": "identity"}, follow_redirects=False,
-            ) as response:
+            async with self._stream_whole_file(url) as response:
                 _check_file_download_status(response.status_code)
                 if "Content-Range" in response.headers:
                     raise ResponseError("A complete file download must not include Content-Range.")
