@@ -2,9 +2,12 @@
 from dataclasses import dataclass, field
 from typing import Self, TypeVar
 
+from .client import Bot
 from .forms import FormField, FormResult, _inspect_text
 from .keyboard import ReplyKeyboardMarkup
 from .locale import LocaleCatalog
+from .models import Message
+from .prompt_binding import PromptBinding, PromptResult
 from .state import _JSONValue
 
 _MAX_OPTIONS = 64
@@ -198,8 +201,25 @@ class ReplyChoiceMenu:
         result = self._rule.parse(value)
         if not result.ok:
             return result
-        for key, label in self._options:
-            if label == result.value:
-                return FormResult(value=key, reason=None)
+        return FormResult(value=ReplyChoiceMenu._stable_key(self, result.value), reason=None)
+
+    def _stable_key(self, label: str | None) -> str:
+        for key, configured in self._options:
+            if configured == label:
+                return key
         # The detached rule only returns canonical labels from this snapshot.
         raise RuntimeError("Reply choice menu returned an inconsistent label.")
+
+    def parse_reply(
+        self, message: Message, *, bot: Bot, chat_id: int, prompt_id: int,
+        user_id: int, thread_id: int | None = None,
+    ) -> PromptResult[str]:
+        """Match a reported quoted reply to the configured prompt and displayed label."""
+        result = PromptBinding(
+            bot, chat_id=chat_id, prompt_id=prompt_id, user_id=user_id,
+            thread_id=thread_id, field=self._rule,
+        ).decode(message)
+        if not result.ok:
+            return result
+        key = ReplyChoiceMenu._stable_key(self, result.value)
+        return PromptResult[str]._create(key, None)

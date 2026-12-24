@@ -1050,3 +1050,9 @@ def use_keyboard_route_inspection(router: bt.Router, app: bt.App, keyboard: bt.I
 def use_media_download_plan(message: bt.Message, path: Path) -> None:
     assert_type(message.prepare_media_downloads({"photo": (path, 8), "document": ("doc", 10)},
                                                max_total_size=18), bt.FileDownloadBatch)
+
+
+def use_reply_choice_correlated(menu: bt.ReplyChoiceMenu, message: bt.Message, bot: bt.Bot) -> None:
+    report = assert_type(menu.parse_reply(message, bot=bot, chat_id=42, prompt_id=8, user_id=7),
+                         bt.PromptResult[str])
+    assert_type(report.value, str | None)
