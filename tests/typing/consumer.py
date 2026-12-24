@@ -1028,3 +1028,8 @@ def use_form_reply(draft: bt.FormDraft, message: bt.Message, bot: bt.Bot) -> Non
                        bt.FormDraftReplyStep)
     assert_type(step.draft, bt.FormDraft | None)
     assert_type(step.ok, bool)
+
+
+async def use_handle_media_reply(handle: bt.MessageHandle, path: Path) -> None:
+    assert_type(await handle.reply_media("document", path, caption="sample"), bt.Message)
+    assert_type(await handle.reply_media("photo", "file_id"), bt.Message)

@@ -3,7 +3,8 @@ from __future__ import annotations
 
 from dataclasses import FrozenInstanceError
 from enum import Enum
-from typing import Any, Self
+from pathlib import Path
+from typing import Any, Literal, Self
 
 from .client import Bot, ResponseError, _check_sent_topic
 from .keyboard import InlineKeyboard, ReplyKeyboardMarkup, ReplyKeyboardRemove
@@ -141,13 +142,48 @@ class MessageHandle:
                 raise TypeError("reply_markup must be a supported keyboard or dictionary.")
             params["reply_markup"] = reply_markup
         sent = await self._bot.send_text(self.chat_id, text, **params)
+        return MessageHandle._validate_reply_receipt(self, sent, "sendMessage")
+
+    async def reply_media(
+        self, kind: Literal["photo", "video", "document"], media: Path | str, *,
+        caption: str | None = None, reply_markup: _SendMarkup | None = None,
+    ) -> Message:
+        """Reply to the saved message with a photo, video, or document."""
+        if type(kind) is not str:
+            raise TypeError("Saved reply media kind must be a plain string.")
+        if kind not in ("photo", "video", "document"):
+            raise ValueError("Saved reply media kind must be photo, video, or document.")
+        if not isinstance(media, (Path, str)):
+            raise TypeError("Media must be a pathlib.Path or a string.")
+        params: dict[str, Any] = {"reply_to_message_id": self.message_id}
+        if self.thread_id is not None:
+            params["message_thread_id"] = self.thread_id
+        if caption is not None:
+            _validate_wire_text(caption, "caption")
+            params["caption"] = caption
+        if reply_markup is not None:
+            if not isinstance(reply_markup, (InlineKeyboard, ReplyKeyboardMarkup, ReplyKeyboardRemove, dict)):
+                raise TypeError("reply_markup must be a supported keyboard or dictionary.")
+            params["reply_markup"] = reply_markup
+        if kind == "photo":
+            sent = await self._bot.send_photo(self.chat_id, media, **params)
+            method = "sendPhoto"
+        elif kind == "video":
+            sent = await self._bot.send_video(self.chat_id, media, **params)
+            method = "sendVideo"
+        else:
+            sent = await self._bot.send_document(self.chat_id, media, **params)
+            method = "sendDocument"
+        return MessageHandle._validate_reply_receipt(self, sent, method)
+
+    def _validate_reply_receipt(self, sent: Message, method: str) -> Message:
         if not issubclass(type(sent), Message) or type(sent.message_id) is not int:
-            raise ResponseError("sendMessage did not return a valid message ID.")
+            raise ResponseError(f"{method} did not return a valid message ID.")
         if not issubclass(type(sent.chat), Chat) or type(sent.chat.id) is not int or sent.chat.id != self.chat_id:
-            raise ResponseError("sendMessage did not return a message from the requested destination.")
-        _check_sent_topic("sendMessage", sent.raw, self.thread_id)
+            raise ResponseError(f"{method} did not return a message from the requested destination.")
+        _check_sent_topic(method, sent.raw, self.thread_id)
         if _reported_receipt_identity_conflicts(sent.raw, chat_id=self.chat_id, message_id=sent.message_id):
-            raise ResponseError("sendMessage returned inconsistent message identity.")
+            raise ResponseError(f"{method} returned inconsistent message identity.")
         return sent
 
     def __getstate__(self) -> None:
