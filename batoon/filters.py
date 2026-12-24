@@ -802,6 +802,36 @@ def reply_to_id(message_id: int, *, chat_id: int, thread_id: int | None = None) 
     return MessageFilter(matches)
 
 
+def reply_to_current_sender(*, same_thread: bool = False) -> MessageFilter:
+    """Match a same-chat reply to a message with the same reported user sender.
+
+    If same_thread is True, require both messages to report the same exact
+    integer topic ID. Missing sender/topic data does not meet that criterion.
+    This compares reported sender IDs, not ownership or authorization, and
+    does not infer a forwarded author or a user from a sender chat.
+    """
+    if type(same_thread) is not bool:
+        raise TypeError("reply_to_current_sender() same_thread must be a boolean.")
+
+    def matches(message: Message) -> bool:
+        chat_id, sender_id = message.chat_id, message.sender_id
+        if type(chat_id) is not int or type(sender_id) is not int:
+            return False
+        original = message.reply_to_message
+        if not isinstance(original, Message):
+            return False
+        original_chat, original_sender = original.chat_id, original.sender_id
+        if (type(original_chat) is not int or original_chat != chat_id
+                or type(original_sender) is not int or original_sender != sender_id):
+            return False
+        if not same_thread:
+            return True
+        thread_id, original_thread = message.message_thread_id, original.message_thread_id
+        return type(thread_id) is int and type(original_thread) is int and thread_id == original_thread
+
+    return MessageFilter(matches)
+
+
 def _bounded_file_name(value: object) -> str | None:
     if type(value) is not str or len(value) > 4096:
         return None
