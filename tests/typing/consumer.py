@@ -677,3 +677,16 @@ def use_web_app_json(data: bt.WebAppData) -> None:
     assert_type(result.reason, Literal["invalid_json", "not_object", "input_too_large", "invalid_unicode",
                                       "duplicate_key", "too_deep", "too_many_values", "invalid_number"] | None)
     assert_type(result.payload, dict[str, _JSONValue] | None)
+
+
+async def use_text_send_batch(bot: bt.Bot) -> None:
+    parts = bt.split_text("sample", max_chars=8)
+    batch = bt.TextSendBatch(bot, chat_id=42, texts=parts, thread_id=7)
+    assert_type(batch.phase, bt.TextSendBatchPhase)
+    assert_type(batch.attempted_count, int)
+    receipts = assert_type(await batch.send(), tuple[bt.TextSendReceipt, ...])
+    assert_type(batch.receipts, tuple[bt.TextSendReceipt, ...])
+    for receipt in receipts:
+        assert_type(receipt.part_index, int)
+        assert_type(receipt.chat_id, int)
+        assert_type(receipt.message_id, int)

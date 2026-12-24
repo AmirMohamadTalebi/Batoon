@@ -1,0 +1,219 @@
+"""Explicit, local progress for one sequential text-send attempt."""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from threading import Lock
+from typing import Literal, NoReturn
+
+from .client import Bot, ResponseError, _check_sent_topic
+from .models import Chat, Message
+
+
+TextSendBatchPhase = Literal["idle", "sending", "complete", "uncertain"]
+_MAX_PARTS = 64
+_MAX_CODEPOINTS = 65536
+_MAX_UTF8_BYTES = 256 * 1024
+
+
+def _address_id(value: object) -> int:
+    if type(value) is not int:
+        raise TypeError("Text send batch IDs must be plain integers.")
+    if not -(2 ** 63) <= value < 2 ** 63:
+        raise ValueError("Text send batch IDs must fit signed 64-bit integers.")
+    return value
+
+
+def _parts_snapshot(texts: object) -> tuple[str, ...]:
+    if type(texts) is not list and type(texts) is not tuple:
+        raise TypeError("Text send batch requires a plain list or tuple of text parts.")
+    if not 1 <= len(texts) <= _MAX_PARTS:
+        raise ValueError("Text send batch requires 1 to 64 parts.")
+    # Bound the snapshot even if a caller mutates its list during validation.
+    raw = tuple(texts[:_MAX_PARTS + 1])
+    if not 1 <= len(raw) <= _MAX_PARTS:
+        raise ValueError("Text send batch requires 1 to 64 parts.")
+    chars = byte_count = 0
+    result: list[str] = []
+    for part in raw:
+        if type(part) is not str:
+            raise TypeError("Text send batch requires plain string parts.")
+        chars += len(part)
+        if chars > _MAX_CODEPOINTS:
+            raise ValueError("Text send batch exceeds its text size limit.")
+        if not part.strip():
+            raise ValueError("Text send batch parts must not be empty or whitespace only.")
+        size: int | None = None
+        try:
+            size = len(part.encode("utf-8"))
+        except UnicodeError:
+            pass
+        if size is None:
+            raise ValueError("Text send batch parts must be valid UTF-8.")
+        byte_count += size
+        if byte_count > _MAX_UTF8_BYTES:
+            raise ValueError("Text send batch exceeds its UTF-8 size limit.")
+        result.append(part)
+    return tuple(result)
+
+
+@dataclass(frozen=True, slots=True, init=False)
+class TextSendReceipt:
+    """One locally completed, validated send receipt, not delivery proof."""
+
+    part_index: int
+    chat_id: int = field(repr=False)
+    message_id: int = field(repr=False)
+
+    def __init__(self) -> None:
+        raise TypeError("Use TextSendBatch to obtain a text send receipt.")
+
+    @classmethod
+    def _create(cls, index: int, chat_id: int, message_id: int) -> TextSendReceipt:
+        item = object.__new__(cls)
+        object.__setattr__(item, "part_index", index)
+        object.__setattr__(item, "chat_id", chat_id)
+        object.__setattr__(item, "message_id", message_id)
+        return item
+
+    def __copy__(self) -> NoReturn:
+        raise TypeError("Text send receipts cannot be copied.")
+
+    def __deepcopy__(self, memo: object) -> NoReturn:
+        raise TypeError("Text send receipts cannot be copied.")
+
+    def __getstate__(self) -> NoReturn:
+        raise TypeError("Text send receipts cannot be serialized.")
+
+    def __setstate__(self, state: object) -> NoReturn:
+        raise TypeError("Text send receipts cannot restore serialized state.")
+
+    def __reduce__(self) -> NoReturn:
+        raise TypeError("Text send receipts cannot be serialized.")
+
+    def __reduce_ex__(self, protocol: int) -> NoReturn:
+        raise TypeError("Text send receipts cannot be serialized.")
+
+
+def _receipt(result: object, *, index: int, bot: Bot, chat_id: int, topic: int | None) -> TextSendReceipt:
+    if type(result) is not Message or type(result.chat) is not Chat or result._bot is not bot:
+        raise ResponseError("Text send batch did not receive a native message receipt.")
+    if type(result.chat.id) is not int or result.chat.id != chat_id:
+        raise ResponseError("Text send batch returned a message outside the requested chat.")
+    message_id = result.message_id
+    if type(message_id) is not int or not -(2 ** 63) <= message_id < 2 ** 63:
+        raise ResponseError("Text send batch returned an invalid message ID.")
+    # Native send_text already checks the requested destination/topic. Check
+    # minimal receipt consistency too before exposing saved address metadata.
+    raw = result.raw
+    if type(raw) is not dict:
+        raise ResponseError("Text send batch returned invalid message metadata.")
+    if "message_id" in raw and (type(raw["message_id"]) is not int or raw["message_id"] != message_id):
+        raise ResponseError("Text send batch returned inconsistent message identity.")
+    if "chat" in raw:
+        reported = raw["chat"]
+        if type(reported) is not dict:
+            raise ResponseError("Text send batch returned invalid chat metadata.")
+        if "id" in reported and (type(reported["id"]) is not int or reported["id"] != chat_id):
+            raise ResponseError("Text send batch returned inconsistent chat identity.")
+    _check_sent_topic("sendMessage", raw, topic)
+    return TextSendReceipt._create(index, chat_id, message_id)
+
+
+class TextSendBatch:
+    """One explicit, sequential attempt to send already prepared text parts.
+
+    Local bounds are 1..64 parts, aggregate 65536 code points/256 KiB UTF-8;
+    this is not a Bale service-size guarantee. All parts must be nonblank.
+    No splitting, markup, implicit target, authorization or retry is provided.
+    Use a single native Bot on its owning async loop. A failed or cancelled
+    attempt may already have reached the service: inspect local progress,
+    do not infer remote delivery or automatically recreate the batch.
+    """
+
+    __slots__ = ("_lock", "_bot", "_chat", "_topic", "_parts", "_phase", "_attempted", "_receipts")
+
+    def __init__(
+        self, bot: Bot, *, chat_id: int, texts: list[str] | tuple[str, ...], thread_id: int | None = None,
+    ) -> None:
+        if hasattr(self, "_lock"):
+            raise TypeError("TextSendBatch cannot be initialized more than once.")
+        if type(bot) is not Bot:
+            raise TypeError("TextSendBatch requires a native Bot.")
+        chat = _address_id(chat_id)
+        topic = None if thread_id is None else _address_id(thread_id)
+        parts = _parts_snapshot(texts)
+        self._lock = Lock()
+        self._bot = bot
+        self._chat = chat
+        self._topic = topic
+        self._parts = parts
+        self._phase: TextSendBatchPhase = "idle"
+        self._attempted = 0
+        self._receipts: list[TextSendReceipt] = []
+
+    @property
+    def phase(self) -> TextSendBatchPhase:
+        with self._lock:
+            return self._phase
+
+    @property
+    def attempted_count(self) -> int:
+        """Local send invocations begun, not wire or delivery acknowledgements."""
+        with self._lock:
+            return self._attempted
+
+    @property
+    def receipts(self) -> tuple[TextSendReceipt, ...]:
+        """Immutable snapshot of locally completed, validated receipts."""
+        with self._lock:
+            return tuple(self._receipts)
+
+    def __repr__(self) -> str:
+        with self._lock:
+            return f"TextSendBatch(phase={self._phase!r}, attempted={self._attempted}, completed={len(self._receipts)})"
+
+    async def send(self) -> tuple[TextSendReceipt, ...]:
+        """Reserve this batch once; stop on first error and propagate it unchanged."""
+        with self._lock:
+            if self._phase != "idle":
+                raise RuntimeError("Text send batch has already been attempted.")
+            self._phase = "sending"
+            parts = self._parts
+        try:
+            for index, text in enumerate(parts):
+                with self._lock:
+                    self._attempted += 1
+                if self._topic is None:
+                    sent = await self._bot.send_text(self._chat, text)
+                else:
+                    sent = await self._bot.send_text(self._chat, text, message_thread_id=self._topic)
+                receipt = _receipt(sent, index=index, bot=self._bot, chat_id=self._chat, topic=self._topic)
+                with self._lock:
+                    self._receipts.append(receipt)
+        except BaseException:
+            with self._lock:
+                self._phase = "uncertain"
+                self._parts = ()
+            raise
+        with self._lock:
+            self._phase = "complete"
+            self._parts = ()
+            return tuple(self._receipts)
+
+    def __copy__(self) -> NoReturn:
+        raise TypeError("Text send batches cannot be copied.")
+
+    def __deepcopy__(self, memo: object) -> NoReturn:
+        raise TypeError("Text send batches cannot be copied.")
+
+    def __getstate__(self) -> NoReturn:
+        raise TypeError("Text send batches cannot be serialized.")
+
+    def __setstate__(self, state: object) -> NoReturn:
+        raise TypeError("Text send batches cannot restore serialized state.")
+
+    def __reduce__(self) -> NoReturn:
+        raise TypeError("Text send batches cannot be serialized.")
+
+    def __reduce_ex__(self, protocol: int) -> NoReturn:
+        raise TypeError("Text send batches cannot be serialized.")
