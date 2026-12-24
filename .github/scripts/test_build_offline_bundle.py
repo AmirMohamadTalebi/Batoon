@@ -1,6 +1,6 @@
 """Offline checks for the CI-only bundle builder; fixtures are synthetic wheels."""
 from base64 import urlsafe_b64encode
-from contextlib import contextmanager, redirect_stderr
+from contextlib import contextmanager, redirect_stderr, redirect_stdout
 from hashlib import sha256
 from io import BytesIO, StringIO
 from pathlib import Path
@@ -11,9 +11,9 @@ from unittest.mock import patch
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 from build_offline_bundle import (
-    LOCK, inspect_wheel, load_locked_wheels, main, parse_lock, validate_targets, verify_source_dependencies,
-    write_bundle, zip_bundle,
+    LOCK, inspect_wheel, load_locked_wheels, main, parse_lock, validate_targets, write_bundle, zip_bundle,
 )
+from test_release_artifact_identity import BETA, LICENSE, METADATA, PACKAGE, WHEEL_NAME, wheel_data
 
 
 LICENSE_FIXTURE = b"Synthetic fixture, not the distribution license.\n"
@@ -261,12 +261,38 @@ class OfflineWheelInventoryTests(unittest.TestCase):
         self.assertEqual(inspect_wheel(*normal).name, "sample")
 
     def test_candidate_dependency_metadata_must_match_source_even_if_pins_could_install(self):
-        declared = ["httpx>=0.28,<1"]
-        verify_source_dependencies(wheel("batoon", requirements=("HTTPX<1,>=0.28",)), declared)
-        for requirements in (("httpx>=0.28",), ("httpx>=0.28,<1", "HTTPX<1,>=0.28"),
-                             ("httpx>=0.28,<1; python_version < '3.13'",)):
-            with self.subTest(requirements=requirements), self.assertRaisesRegex(ValueError, "direct dependencies"):
-                verify_source_dependencies(wheel("batoon", requirements=requirements), declared)
+        matching = b"Requires-Dist: HTTPX<1,>=0.28\n"
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "batoon").mkdir()
+            for name, contents in PACKAGE.items():
+                (root / name).write_bytes(contents)
+            (root / "LICENSE").write_bytes(LICENSE)
+            (root / "pyproject.toml").write_text(
+                f'[project]\nname = "batoon"\nversion = "{BETA}"\nrequires-python = ">=3.11"\n'
+                'dependencies = ["httpx>=0.28,<1"]\n', encoding="utf-8",
+            )
+            candidate = root / WHEEL_NAME
+            target = root / "offline.zip"
+            argv = [str(candidate), "--output", str(target)]
+            with patch("build_offline_bundle.ROOT", root):
+                for headers in (
+                    b"Requires-Dist: httpx>=0.28\n",
+                    matching + matching,
+                    b"Requires-Dist: httpx>=0.28,<1; python_version < '3.13'\n",
+                    matching + b"Dynamic: Requires-Dist\n",
+                ):
+                    candidate.write_bytes(wheel_data(metadata=METADATA + headers))
+                    with (self.subTest(headers=headers), redirect_stderr(StringIO()) as stderr,
+                          patch("build_offline_bundle.load_locked_wheels", side_effect=AssertionError("fetch wheels"))):
+                        self.assertEqual(main(argv), 1)
+                        self.assertIn("direct dependencies", stderr.getvalue())
+                        self.assertFalse(target.exists())
+                candidate.write_bytes(wheel_data(metadata=METADATA + matching))
+                with (redirect_stdout(StringIO()), patch("build_offline_bundle.load_locked_wheels",
+                                                        return_value=[wheel("httpx", version="0.29")])):
+                    self.assertEqual(main(argv), 0)
+                self.assertTrue(target.is_file())
 
     def test_member_aliases_and_file_directory_collisions_fail_closed(self):
         for pair in (("sample/Data.py", "sample/data.py"), ("sample", "sample/data.py"),

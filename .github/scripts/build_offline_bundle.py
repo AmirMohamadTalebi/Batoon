@@ -3,7 +3,6 @@
 The maintainer interpreter needs PyPA packaging; it is not a Batoon runtime dependency.
 """
 import argparse
-from collections import Counter
 from dataclasses import dataclass, field
 from email import message_from_bytes
 from hashlib import sha256
@@ -18,7 +17,7 @@ from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, build_opener
 from zipfile import BadZipFile, ZIP_DEFLATED, ZipFile, ZipInfo
 
-from packaging.requirements import InvalidRequirement, Requirement
+from packaging.requirements import Requirement
 from packaging.specifiers import SpecifierSet
 from packaging.tags import Tag
 from packaging.utils import canonicalize_name, parse_wheel_filename
@@ -270,20 +269,6 @@ def inspect_wheel(filename, data, expected_license=None):
     return Wheel(filename, name, version, python, dependencies, data, license_bytes)
 
 
-def verify_source_dependencies(wheel, declared):
-    """Check this wheel advertises the same direct dependencies as the Batoon source."""
-    if not isinstance(declared, list) or not all(isinstance(item, str) for item in declared):
-        raise ValueError("Invalid direct dependency declarations in the source metadata.")
-    try:
-        expected = Counter(Requirement(item) for item in declared)
-    except InvalidRequirement:
-        raise ValueError("Invalid direct dependency declarations in the source metadata.") from None
-    # Requirement equality accounts for distribution-name normalization and specifier order.
-    # Count entries too, so a duplicated Requires-Dist header cannot pass as a single one.
-    if Counter(wheel.dependencies) != expected:
-        raise ValueError("Batoon wheel direct dependencies do not match the source metadata.")
-
-
 def validate_targets(wheels):
     by_name = {wheel.name: wheel for wheel in wheels}
     if len(by_name) != len(wheels) or "batoon" not in by_name:
@@ -445,9 +430,9 @@ def main(argv=None):
             raise ValueError("The source tree must declare the Batoon package.")
         data = args.wheel.read_bytes()
         verify_wheel_artifact(args.wheel.name, data, source["version"], approved_license,
-                              source["requires-python"], source_root=ROOT)
+                              source["requires-python"], source_root=ROOT,
+                              expected_dependencies=source.get("dependencies", []))
         wheel = inspect_wheel(args.wheel.name, data, approved_license)
-        verify_source_dependencies(wheel, source.get("dependencies", []))
         runtime = load_locked_wheels(parse_lock(LOCK.read_text(encoding="utf-8")), args.wheelhouse)
         bundle = zip_bundle([wheel, *runtime])
         write_bundle(args.output, bundle)
