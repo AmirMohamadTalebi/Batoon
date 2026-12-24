@@ -454,6 +454,29 @@ class CompleteDownloadTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(blocked.read_bytes(), b"original")
             self.assertEqual(list(Path(root).iterdir()), [blocked])
 
+    @unittest.skipUnless(os.name == "posix", "uses native POSIX directory symlinks")
+    async def test_dangling_parent_fails_locally_but_directory_symlink_still_works(self):
+        def unexpected(request):
+            self.fail("must not contact the API when the output parent is a dangling symlink")
+
+        with tempfile.TemporaryDirectory() as root:
+            directory = Path(root) / "missing-dir"
+            link = Path(root) / "parent-link"
+            link.symlink_to(directory, target_is_directory=True)
+            destination = link / "download.bin"
+            async with httpx.AsyncClient(transport=httpx.MockTransport(unexpected), trust_env=False) as http:
+                with self.assertRaises(NotADirectoryError) as caught:
+                    await bt.Bot("SYNTHETIC", http_client=http).download_file("demo", destination)
+            self.assertEqual(caught.exception.filename, link)
+            self.assertTrue(link.is_symlink())
+            self.assertFalse(directory.exists())
+
+            directory.mkdir()
+            async with self.client(httpx.Response(200, content=b"complete")) as http:
+                saved = await bt.Bot("SYNTHETIC", http_client=http).download_file("demo", destination)
+            self.assertEqual(saved, destination)
+            self.assertEqual((directory / "download.bin").read_bytes(), b"complete")
+
     @unittest.skipUnless(os.name == "posix", "uses native POSIX filename encoding")
     async def test_unencodable_destination_fails_before_network_without_echo(self):
         def no_request(request):

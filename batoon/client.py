@@ -996,7 +996,12 @@ class Bot:
         try:
             parent_mode = target.parent.stat().st_mode
         except FileNotFoundError:
-            pass  # Missing directories are created only after response validation.
+            # A missing directory can be created after response validation,
+            # but mkdir cannot replace an existing link to a missing target.
+            if target.parent.is_symlink():
+                raise NotADirectoryError(
+                    ENOTDIR, "Download destination parent is a dangling symlink.", target.parent,
+                ) from None
         else:
             if not stat.S_ISDIR(parent_mode):
                 raise NotADirectoryError(ENOTDIR, "Download destination parent is not a directory.", target.parent)
