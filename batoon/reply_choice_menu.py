@@ -1,10 +1,11 @@
 """Caller-owned reply keyboard label snapshots with stable semantic keys."""
 from dataclasses import dataclass, field
-from typing import TypeVar
+from typing import Self, TypeVar
 
 from .forms import FormField, FormResult, _inspect_text
 from .keyboard import ReplyKeyboardMarkup
 from .locale import LocaleCatalog
+from .state import _JSONValue
 
 _MAX_OPTIONS = 64
 _MAX_KEY_BYTES = 128
@@ -123,6 +124,70 @@ class ReplyChoiceMenu:
     def labels(self) -> dict[str, str]:
         """Fresh key-to-label snapshot in configured display order."""
         return dict(self._options)
+
+    def to_dict(self) -> dict[str, _JSONValue]:
+        """Return a fresh versioned snapshot of displayed labels and matching settings.
+
+        The explicit payload contains labels and keys; it is not redacted.
+        No persistence, locale lookup or sending occurs.
+        """
+        options: list[_JSONValue] = []
+        for key, label in self._options:
+            pair: list[_JSONValue] = [key, label]
+            options.append(pair)
+        return {
+            "schema_version": 1, "options": options, "columns": self._columns,
+            "trim": self._rule._trim, "persian_letters": self._rule._persian_letters,
+        }
+
+    @classmethod
+    def from_dict(cls, payload: object) -> Self:
+        """Restore only the exact version-1 JSON-compatible snapshot shape."""
+        allowed = {"schema_version", "options", "columns", "trim", "persian_letters"}
+        if type(payload) is not dict:
+            raise TypeError("Reply choice snapshot must be a plain dictionary.")
+        if len(payload) != len(allowed):
+            raise ValueError("Reply choice snapshot requires exactly its supported fields.")
+        record: dict[str, object] = {}
+        for key, value in payload.items():
+            if type(key) is not str:
+                raise TypeError("Reply choice snapshot keys must be plain strings.")
+            if len(key) > 32 or key not in allowed or len(record) >= len(allowed):
+                raise ValueError("Reply choice snapshot requires exactly its supported fields.")
+            record[key] = value
+        if record.keys() != allowed:
+            raise ValueError("Reply choice snapshot requires exactly its supported fields.")
+        version, columns = record["schema_version"], record["columns"]
+        trim, persian = record["trim"], record["persian_letters"]
+        if type(version) is not int or type(columns) is not int or type(trim) is not bool or type(persian) is not bool:
+            raise TypeError("Reply choice snapshot version, columns and matching options have invalid types.")
+        if version != 1:
+            raise ValueError("Unsupported reply choice snapshot version.")
+        raw = record["options"]
+        if type(raw) is not list:
+            raise TypeError("Reply choice snapshot options must be a plain list.")
+        if not 1 <= len(raw) <= _MAX_OPTIONS:
+            raise ValueError("Reply choice snapshot requires between 1 and 64 options.")
+        rows = tuple(raw[:_MAX_OPTIONS + 1])
+        if not 1 <= len(rows) <= _MAX_OPTIONS:
+            raise ValueError("Reply choice snapshot requires between 1 and 64 options.")
+        labels: dict[str, str] = {}
+        for row in rows:
+            if type(row) is not list:
+                raise TypeError("Reply choice snapshot option pairs must be plain lists.")
+            if len(row) != 2:
+                raise ValueError("Reply choice snapshot option pairs need exactly two entries.")
+            pair = tuple(row[:3])
+            if len(pair) != 2:
+                raise ValueError("Reply choice snapshot option pairs need exactly two entries.")
+            key, _ = _menu_key(pair[0])
+            label = pair[1]
+            if type(label) is not str:
+                raise TypeError("Reply choice labels must be plain strings.")
+            if key in labels:
+                raise ValueError("Reply choice snapshot option keys must be unique.")
+            labels[key] = label
+        return cls(labels, columns=columns, trim=trim, persian_letters=persian)
 
     def keyboard(self) -> ReplyKeyboardMarkup:
         """Fresh reply keyboard containing only the displayed text labels."""

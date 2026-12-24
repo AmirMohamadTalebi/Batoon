@@ -893,3 +893,9 @@ def use_unknown_update_lane(app: bt.App, router: bt.Router) -> None:
     assert_type(app.route_summary().unknown_update_handler, bool)
     assert_type(app.describe_routes().unknown_update_registered, bool)
     app.on_unknown_update(bt.filters.text)  # type: ignore[arg-type]
+
+
+def use_reply_choice_snapshot(menu: bt.ReplyChoiceMenu, record: bt.ConversationState) -> None:
+    from batoon.state import _JSONValue
+    assert_type(menu.to_dict(), dict[str, _JSONValue])
+    assert_type(bt.ReplyChoiceMenu.from_dict(record.data.get("displayed_menu")), bt.ReplyChoiceMenu)
