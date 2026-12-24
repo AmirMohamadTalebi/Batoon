@@ -703,6 +703,38 @@ def reply_to(
     return MessageFilter(matches)
 
 
+
+def reply_to_id(message_id: int, *, chat_id: int, thread_id: int | None = None) -> MessageFilter:
+    """Match one reported reply target in its explicitly configured chat.
+
+    If thread_id is supplied, both messages must also report that exact topic.
+    None imposes no topic constraint. This is not an authorization check.
+    """
+    if type(message_id) is not int or type(chat_id) is not int:
+        raise TypeError("Reply message and chat IDs must be integers.")
+    if thread_id is not None and type(thread_id) is not int:
+        raise TypeError("Reply thread ID must be an integer or None.")
+
+    def matches(message: Message) -> bool:
+        current_chat = message.chat_id
+        if type(current_chat) is not int or current_chat != chat_id:
+            return False
+        original = message.reply_to_message
+        if not isinstance(original, Message):
+            return False
+        original_chat, original_id = original.chat_id, original.message_id
+        if (type(original_chat) is not int or original_chat != chat_id
+                or type(original_id) is not int or original_id != message_id):
+            return False
+        if thread_id is None:
+            return True
+        current_thread, original_thread = message.message_thread_id, original.message_thread_id
+        return (type(current_thread) is int and current_thread == thread_id
+                and type(original_thread) is int and original_thread == thread_id)
+
+    return MessageFilter(matches)
+
+
 def _bounded_file_name(value: object) -> str | None:
     if type(value) is not str or len(value) > 4096:
         return None

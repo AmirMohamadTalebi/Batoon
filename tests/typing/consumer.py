@@ -346,6 +346,7 @@ def use_passive_payment_filters(app: bt.App) -> None:
 def use_same_thread_reply_filter() -> None:
     assert_type(bt.filters.reply_to(bt.filters.text, same_thread=True), bt.filters.MessageFilter)
     assert_type(bt.filters.reply_to(bt.filters.photo, same_chat=True), bt.filters.MessageFilter)
+    assert_type(bt.filters.reply_to_id(71, chat_id=42, thread_id=7), bt.filters.MessageFilter)
     bt.filters.reply_to(bt.filters.text, same_thread=1)  # type: ignore[arg-type]
 
 
