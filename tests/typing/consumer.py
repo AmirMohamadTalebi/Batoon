@@ -29,6 +29,8 @@ async def use_handlers(
     assert_type(await message.download_media("received.bin", kind="document"), Path)
     assert_type(message.media_file_id(), str | None)
     assert_type(message.media_file_id("document"), str | None)
+    assert_type(message.media_unique_id(), str | None)
+    assert_type(message.media_unique_id("document"), str | None)
     for kind in message.media_types:
         assert_type(await message.download_media("received.bin", kind=kind), Path)
 

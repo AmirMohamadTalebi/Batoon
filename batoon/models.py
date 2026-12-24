@@ -1122,7 +1122,7 @@ class Message:
             sticker.file_id if sticker else None, "sticker", destination, max_size,
         )
 
-    def _media_candidates(self) -> Iterator[tuple[_MediaKind, str]]:
+    def _media_attachments(self) -> Iterator[tuple[_MediaKind, PhotoSize | Video | Document | Audio | Voice | Animation | Sticker]]:
         attachments: tuple[
             tuple[_MediaKind, PhotoSize | Video | Document | Audio | Voice | Animation | Sticker | None], ...
         ] = (
@@ -1136,7 +1136,11 @@ class Message:
         )
         for kind, item in attachments:
             if item is not None and item.file_id.strip():
-                yield kind, item.file_id
+                yield kind, item
+
+    def _media_candidates(self) -> Iterator[tuple[_MediaKind, str]]:
+        for kind, item in Message._media_attachments(self):
+            yield kind, item.file_id
 
     @property
     def media_types(self) -> tuple[_MediaKind, ...]:
@@ -1166,6 +1170,29 @@ class Message:
             return None
         candidates = tuple(self._media_candidates())
         return candidates[0][1] if len(candidates) == 1 else None
+
+    def media_unique_id(self, kind: _MediaKind | None = None) -> str | None:
+        """Return the reported unique identifier of a selected native attachment.
+
+        Use the same typed inventory and best-photo selection as media_file_id.
+        Without a kind, missing or ambiguous media returns None. This is not a
+        reusable file_id, content hash, deduplication proof or permission.
+        """
+        if kind is not None:
+            if type(kind) is not str:
+                raise TypeError("kind must be a media type string or None.")
+            if kind not in get_args(_MediaKind):
+                raise ValueError("kind must be a supported media type.")
+            for candidate, item in Message._media_attachments(self):
+                if candidate == kind:
+                    value = item.file_unique_id
+                    return value if _valid_wire_identifier(value) else None
+            return None
+        candidates = tuple(Message._media_attachments(self))
+        if len(candidates) != 1:
+            return None
+        value = candidates[0][1].file_unique_id
+        return value if _valid_wire_identifier(value) else None
 
     async def download_media(
         self, destination: Path | str, *, max_size: int | None = None,
