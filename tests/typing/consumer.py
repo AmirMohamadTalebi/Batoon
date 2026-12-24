@@ -912,3 +912,11 @@ def use_locale_coverage(catalog: bt.LocaleCatalog, user: bt.User) -> None:
     assert_type(report.primary, int)
     assert_type(report.default, int)
     assert_type(report.total, int)
+
+
+def use_revisioned_pagination(items: list[bt.InlineButton], codec: bt.CallbackRevision) -> None:
+    assert_type(bt.InlineKeyboard.paginate_revisioned(items, codec=codec), bt.InlineKeyboard)
+
+    class CustomKeyboard(bt.InlineKeyboard):
+        pass
+    assert_type(CustomKeyboard.paginate_revisioned(tuple(items), codec=codec), CustomKeyboard)

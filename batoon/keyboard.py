@@ -1,7 +1,10 @@
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from typing import ClassVar, Literal, Self
+from typing import TYPE_CHECKING, ClassVar, Literal, Self
 from urllib.parse import urlsplit
+
+if TYPE_CHECKING:
+    from .callback_revision import CallbackRevision
 
 
 ButtonStyle = Literal["primary", "success", "danger"]
@@ -313,6 +316,76 @@ class InlineKeyboard:
             navigation.append(InlineButton.callback(previous_text, f"{namespace}:{page - 1}"))
         if page < pages:
             navigation.append(InlineButton.callback(next_text, f"{namespace}:{page + 1}"))
+        if navigation:
+            rows.append(InlineRow(*navigation))
+        return cls(*rows)
+
+    @classmethod
+    def paginate_revisioned(
+        cls, items: list[InlineButton] | tuple[InlineButton, ...], *,
+        codec: "CallbackRevision", page: int = 1, page_size: int = 8, columns: int = 2,
+        previous_text: str = "‹", next_text: str = "›",
+    ) -> Self:
+        """Build one local page with revisioned previous/next callbacks.
+
+        The caller supplies a codec spanning exactly pages 1..N. Changing
+        the revision distinguishes older navigation payloads on decode; this
+        does not authorize actions or edit messages or manage current state.
+        """
+        from .callback_revision import CallbackRevision
+
+        if type(codec) is not CallbackRevision:
+            raise TypeError("Revisioned pagination requires a native CallbackRevision.")
+        if any(type(value) is not int for value in (page, page_size, columns)):
+            raise TypeError("Page, page_size, and columns must be integers.")
+        if page < 1 or not 1 <= page_size <= 256:
+            raise ValueError("Page must be positive and page_size must be between 1 and 256.")
+        if not 1 <= columns <= InlineRow.MAX_BUTTONS:
+            raise ValueError(f"Columns must be between 1 and {InlineRow.MAX_BUTTONS}.")
+        if type(items) is not list and type(items) is not tuple:
+            raise TypeError("Revisioned pagination items must be a plain list or tuple.")
+        if len(items) > 256:
+            raise ValueError("Revisioned pagination accepts at most 256 items.")
+        flat = tuple(items[:257])
+        if len(flat) > 256:
+            raise ValueError("Revisioned pagination accepts at most 256 items.")
+        pages = max(1, (len(flat) + page_size - 1) // page_size)
+        if page > pages:
+            raise ValueError("Page is outside the available range.")
+        try:
+            current = CallbackRevision(
+                codec.namespace, revision=codec.revision, minimum=codec.minimum, maximum=codec.maximum
+            )
+        except AttributeError:
+            raise ValueError("Revisioned pagination requires an initialized codec.") from None
+        if current.minimum != 1 or current.maximum != pages:
+            raise ValueError("Revisioned pagination codec bounds must match the available pages.")
+        for label in (previous_text, next_text):
+            if type(label) is not str:
+                raise TypeError("Revisioned pagination labels must be plain strings.")
+            if not 1 <= len(label) <= 4096 or not label.strip():
+                raise ValueError("Revisioned pagination labels must contain bounded, nonblank text.")
+            _check_button_text(label, "Revisioned pagination label")
+        prefix = current.namespace + ":"
+        for button in flat:
+            if type(button) is not InlineButton:
+                raise TypeError("Revisioned pagination requires native InlineButton items.")
+            try:
+                data = button.callback_data
+            except AttributeError:
+                raise ValueError("Revisioned pagination requires initialized buttons.") from None
+            if data is not None:
+                _check_callback_data(data)
+                if str.__str__(data).startswith(prefix):
+                    raise ValueError("An item callback cannot use the navigation namespace.")
+        start = (page - 1) * page_size
+        visible = flat[start:start + page_size]
+        rows = [InlineRow(*visible[index:index + columns]) for index in range(0, len(visible), columns)]
+        navigation = []
+        if page > 1:
+            navigation.append(InlineButton.callback(previous_text, current.encode(page - 1)))
+        if page < pages:
+            navigation.append(InlineButton.callback(next_text, current.encode(page + 1)))
         if navigation:
             rows.append(InlineRow(*navigation))
         return cls(*rows)
