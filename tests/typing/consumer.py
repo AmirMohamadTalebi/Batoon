@@ -648,3 +648,21 @@ def use_webhook_body(app: bt.App, body: bytes) -> bt.Update:
     payload = assert_type(bt.parse_webhook_body(body, max_bytes=65536), dict[str, Any])
     assert_type(app.validate_update_payload(payload), int)
     return assert_type(app.parse_update(payload), bt.Update)
+
+
+def use_media_group_buffer(message: bt.Message) -> None:
+    from typing import Literal
+
+    buffer = bt.MediaGroupBuffer(max_groups=32, max_items_per_group=10, max_utf8_bytes=65536)
+    selected = message.choose_photo(max_width=800)
+    if selected is not None:
+        assert_type(buffer.collect(message, attachment=selected), Literal["added", "duplicate"])
+    selected_video = message.video
+    if selected_video is not None:
+        assert_type(buffer.collect(message, attachment=selected_video), Literal["added", "duplicate"])
+    items = assert_type(buffer.take(chat_id=42, media_group_id="example"), tuple[bt.MediaGroupItem, ...])
+    for item in items:
+        assert_type(item.file_id, str)
+        assert_type(item.kind, Literal["photo", "video"])
+        assert_type(item.message_id, int)
+    assert_type(buffer.clear(chat_id=42, media_group_id="example"), int)

@@ -1,0 +1,219 @@
+"""Opt-in local intake buffer for reported photo/video album identifiers."""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Literal
+
+from .models import Chat, Message, PhotoSize, Video, _is_http_file_url
+
+
+def _identifier(value: object, *, limit: int) -> tuple[str, int]:
+    if type(value) is not str:
+        raise TypeError("An exact string identifier is required.")
+    if not value or len(value) > limit or not value.strip():
+        raise ValueError("Invalid or oversized album identifier.")
+    size: int | None = None
+    try:
+        size = len(value.encode("utf-8"))
+    except UnicodeError:
+        pass
+    if size is None or size > limit * 4:
+        raise ValueError("Invalid or oversized album identifier.")
+    return value, size
+
+
+def _id(value: object) -> int:
+    if type(value) is not int:
+        raise TypeError("An exact integer identifier is required.")
+    if not -(2**63) <= value < 2**63:
+        raise ValueError("Album identifier exceeds the local integer range.")
+    return value
+
+
+def _limit(value: object, maximum: int) -> int:
+    if type(value) is not int:
+        raise TypeError("Buffer limits must be exact integers.")
+    if not 1 <= value <= maximum:
+        raise ValueError("Buffer limit exceeds the local range.")
+    return value
+
+
+@dataclass(frozen=True, slots=True, init=False)
+class MediaGroupItem:
+    """Detached reported identifiers; no message, file bytes or bot retained.
+
+    Ordinary copying returns the same immutable object. Pickling and direct
+    restoration are unsupported; explicit identifier field reads are allowed.
+    """
+
+    chat_id: int = field(repr=False)
+    media_group_id: str = field(repr=False)
+    message_id: int = field(repr=False)
+    kind: Literal["photo", "video"]
+    file_id: str = field(repr=False)
+
+    def __init__(self) -> None:
+        raise TypeError("Album items are created by MediaGroupBuffer.")
+
+    def __copy__(self) -> MediaGroupItem:
+        return self
+
+    def __deepcopy__(self, memo: object) -> MediaGroupItem:
+        return self
+
+    def __reduce_ex__(self, protocol: int) -> object:
+        raise TypeError("Album items cannot be serialized.")
+
+    def __setstate__(self, state: object) -> None:
+        raise TypeError("Album items cannot be restored.")
+
+    @classmethod
+    def _create(
+        cls, chat_id: int, group_id: str, message_id: int,
+        kind: Literal["photo", "video"], file_id: str,
+    ) -> MediaGroupItem:
+        item = object.__new__(cls)
+        object.__setattr__(item, "chat_id", chat_id)
+        object.__setattr__(item, "media_group_id", group_id)
+        object.__setattr__(item, "message_id", message_id)
+        object.__setattr__(item, "kind", kind)
+        object.__setattr__(item, "file_id", file_id)
+        return item
+
+
+class MediaGroupBuffer:
+    """Collect explicitly selected reported photo/video IDs in local arrival order.
+
+    Use one buffer per trusted bot/account scope, from one synchronous caller
+    context. No thread/process coordination, timing or album completion policy
+    is provided. IDs are untrusted metadata, not proof of identity, permission,
+    file availability or album completeness. No network or file I/O occurs.
+
+    Group/file strings are capped at 128/1024 code points respectively (512/4096
+    UTF-8 bytes), photo inventory at 128 reported variants. The aggregate UTF-8
+    budget charges both identifiers per retained item; it is not a process
+    memory or inbound payload/work limit. No raw messages or bot references
+    are retained. The caller chooses when to take or discard a group.
+    """
+
+    __slots__ = ("_groups", "_max_groups", "_max_items_per_group", "_max_utf8_bytes", "_bytes")
+
+    def __init__(
+        self, *, max_groups: int = 128, max_items_per_group: int = 16,
+        max_utf8_bytes: int = 8 * 1024 * 1024,
+    ) -> None:
+        if hasattr(self, "_groups"):
+            raise TypeError("The buffer is already initialized.")
+        groups = _limit(max_groups, 1024)
+        items = _limit(max_items_per_group, 128)
+        byte_limit = _limit(max_utf8_bytes, 64 * 1024 * 1024)
+        if groups * items > 16384:
+            raise ValueError("Combined buffer item limit is too large.")
+        self._max_groups = groups
+        self._max_items_per_group = items
+        self._max_utf8_bytes = byte_limit
+        self._groups: dict[tuple[int, str], dict[int, tuple[MediaGroupItem, int]]] = {}
+        self._bytes = 0
+
+    def __copy__(self) -> MediaGroupBuffer:
+        raise TypeError("Album buffers cannot be copied.")
+
+    def __deepcopy__(self, memo: object) -> MediaGroupBuffer:
+        raise TypeError("Album buffers cannot be copied.")
+
+    def __getstate__(self) -> object:
+        raise TypeError("Album buffers cannot be serialized.")
+
+    def __reduce__(self) -> object:
+        raise TypeError("Album buffers cannot be serialized.")
+
+    def __setstate__(self, state: object) -> None:
+        raise TypeError("Album buffers cannot be restored.")
+
+    def __reduce_ex__(self, protocol: int) -> object:
+        raise TypeError("Album buffers cannot be serialized.")
+
+    def collect(
+        self, message: Message, *, attachment: PhotoSize | Video,
+    ) -> Literal["added", "duplicate"]:
+        """Retain a selected file ID also reported by this message's typed inventory.
+
+        Select a photo using message.choose_photo() or a video using
+        message.video. A valid duplicate within the current group keeps the
+        first selection; malformed inputs are rejected even on duplicates.
+        BufferError indicates capacity, without eviction or partial insertion.
+        """
+        if type(message) is not Message or type(message.raw) is not dict:
+            raise TypeError("A native message with ordinary raw metadata is required.")
+        if type(message.chat) is not Chat:
+            raise TypeError("A native destination chat is required.")
+        chat_id = _id(message.chat_id)
+        message_id = _id(message.message_id)
+        # Native messages can be constructed manually or their raw dict changed.
+        # Do not silently attach a contradictory reported identity to a receipt.
+        if "message_id" in message.raw and _id(message.raw["message_id"]) != message_id:
+            raise ValueError("Contradictory reported message identifier.")
+        if "chat" in message.raw:
+            reported_chat = message.raw["chat"]
+            if type(reported_chat) is not dict:
+                raise TypeError("Invalid reported destination chat.")
+            if "id" in reported_chat and _id(reported_chat["id"]) != chat_id:
+                raise ValueError("Contradictory reported destination identifier.")
+        group_id, group_bytes = _identifier(message.raw.get("media_group_id"), limit=128)
+        if type(attachment) not in (PhotoSize, Video):
+            raise TypeError("Select a native photo or video attachment.")
+        file_id, file_bytes = _identifier(attachment.file_id, limit=1024)
+        if file_id.lstrip().casefold().startswith("attach://") or _is_http_file_url(file_id):
+            raise ValueError("An opaque reported file ID is required.")
+        kind: Literal["photo", "video"]
+        if type(attachment) is PhotoSize:
+            kind = "photo"
+            photos = message.raw.get("photo")
+            if type(photos) not in (list, tuple) or len(photos) > 128:
+                raise ValueError("Invalid or oversized photo inventory.")
+            belongs = any(type(item.file_id) is str and item.file_id == file_id for item in message.photo)
+        else:
+            kind = "video"
+            video = message.video
+            belongs = video is not None and type(video.file_id) is str and video.file_id == file_id
+        if not belongs:
+            raise ValueError("The selected file ID is not in the reported attachment inventory.")
+        key = (chat_id, group_id)
+        existing = self._groups.get(key)
+        if existing is not None and message_id in existing:
+            return "duplicate"
+        charge = group_bytes + file_bytes
+        if ((existing is None and len(self._groups) >= self._max_groups)
+                or (existing is not None and len(existing) >= self._max_items_per_group)
+                or self._bytes + charge > self._max_utf8_bytes):
+            raise BufferError("Album buffer capacity reached.")
+        item = MediaGroupItem._create(chat_id, group_id, message_id, kind, file_id)
+        if existing is None:
+            self._groups[key] = {message_id: (item, charge)}
+        else:
+            existing[message_id] = (item, charge)
+        self._bytes += charge
+        return "added"
+
+    def take(self, *, chat_id: int, media_group_id: str) -> tuple[MediaGroupItem, ...]:
+        """Remove and return this group in local acceptance order, or ()."""
+        key = (_id(chat_id), _identifier(media_group_id, limit=128)[0])
+        entries = self._groups.get(key)
+        if entries is None:
+            return ()
+        result = tuple(item for item, _ in entries.values())
+        charge = sum(size for _, size in entries.values())
+        del self._groups[key]
+        self._bytes -= charge
+        return result
+
+    def clear(self, *, chat_id: int, media_group_id: str) -> int:
+        """Discard this group, returning the removed count (zero if absent)."""
+        key = (_id(chat_id), _identifier(media_group_id, limit=128)[0])
+        entries = self._groups.get(key)
+        if entries is None:
+            return 0
+        charge = sum(size for _, size in entries.values())
+        del self._groups[key]
+        self._bytes -= charge
+        return len(entries)
