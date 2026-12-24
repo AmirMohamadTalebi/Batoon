@@ -1,0 +1,92 @@
+"""Pure cross-field validation for explicit Gregorian calendar date ranges."""
+
+from dataclasses import dataclass, field
+from datetime import date
+from typing import Literal
+
+from .forms import _inspect_text, _parse_iso_date
+
+DateRangeReason = Literal["invalid_start", "invalid_end", "reversed", "out_of_range"]
+
+
+@dataclass(frozen=True, slots=True, init=False)
+class DateRangeResult:
+    """A complete validated range or neutral rejection, with no partial values.
+
+    Success exposes canonical ASCII Gregorian dates and elapsed calendar day
+    difference. Rejection exposes only a reason. The repr never shows dates
+    or duration. Only validate_date_range() applies the validation rules.
+    """
+
+    start: str | None = field(repr=False)
+    end: str | None = field(repr=False)
+    days: int | None = field(repr=False)
+    reason: DateRangeReason | None
+
+    def __init__(self) -> None:
+        raise TypeError("Use validate_date_range() to obtain a date range result.")
+
+    @property
+    def ok(self) -> bool:
+        """True for a complete accepted range, including same-day ranges."""
+        return self.reason is None
+
+
+def _result(
+    reason: DateRangeReason | None, *, start: str | None = None,
+    end: str | None = None, days: int | None = None,
+) -> DateRangeResult:
+    result = object.__new__(DateRangeResult)
+    object.__setattr__(result, "start", start)
+    object.__setattr__(result, "end", end)
+    object.__setattr__(result, "days", days)
+    object.__setattr__(result, "reason", reason)
+    return result
+
+
+def _date(value: object) -> date | None:
+    reason, _ = _inspect_text(value)
+    if reason is not None:
+        return None
+    assert type(value) is str
+    return _parse_iso_date(value)
+
+
+def validate_date_range(
+    start: object, end: object, *, minimum_days: int = 0,
+    maximum_days: int | None = None,
+) -> DateRangeResult:
+    """Validate two Gregorian dates and an explicit elapsed-day range.
+
+    Both dates follow FormField.iso_date()'s strict YYYY-MM-DD grammar:
+    Unicode decimal digits with ASCII hyphens, years 0001–9999, real
+    proleptic Gregorian dates. Surrounding whitespace is not trimmed.
+    Success returns canonical ASCII dates. days is end minus start in
+    calendar days, not the number of dates counted inclusively; equal dates
+    give zero. Bounds are inclusive nonnegative plain integers; None means
+    no additional maximum.
+
+    Validate programmer-supplied bounds first. Then return invalid_start
+    or invalid_end for malformed raw dates (start has precedence), reversed
+    when end precedes start, or out_of_range for an elapsed-day limit failure.
+    Invalid results never expose partial dates or a duration. This helper
+    does not convert other calendars, interpret times or timezones, infer
+    permissions, mutate state or perform I/O.
+    """
+    if type(minimum_days) is not int or (maximum_days is not None and type(maximum_days) is not int):
+        raise TypeError("Date range day bounds must be plain integers or None for the maximum.")
+    if minimum_days < 0 or (maximum_days is not None and maximum_days < minimum_days):
+        raise ValueError("Date range day bounds must be nonnegative and ordered.")
+
+    first = _date(start)
+    if first is None:
+        return _result("invalid_start")
+    last = _date(end)
+    if last is None:
+        return _result("invalid_end")
+    days = (last - first).days
+    if days < 0:
+        return _result("reversed")
+    if days < minimum_days or (maximum_days is not None and days > maximum_days):
+        return _result("out_of_range")
+    return _result(None, start=first.isoformat(), end=last.isoformat(), days=days)

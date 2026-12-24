@@ -242,6 +242,18 @@ def use_iso_date_field(message: bt.Message) -> None:
     bt.FormField.iso_date("2024-01-01")  # type: ignore[misc]
 
 
+def use_date_range(message: bt.Message) -> None:
+    result = assert_type(bt.validate_date_range(message.text, "2024-03-01", maximum_days=30),
+                         bt.DateRangeResult)
+    assert_type(result.ok, bool)
+    assert_type(result.start, str | None)
+    assert_type(result.end, str | None)
+    assert_type(result.days, int | None)
+    bt.validate_date_range("2024-01-01", "2024-01-02", minimum_days="1")  # type: ignore[arg-type]
+    bt.validate_date_range("2024-01-01", "2024-01-02", maximum_days="2")  # type: ignore[arg-type]
+    bt.validate_date_range("2024-01-01", "2024-01-02", 1)  # type: ignore[misc]
+
+
 def use_form_schema() -> None:
     schema = bt.FormSchema({
         "quantity": bt.FormField.integer(minimum=0, maximum=10),
