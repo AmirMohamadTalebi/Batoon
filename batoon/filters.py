@@ -342,6 +342,18 @@ forwarded = MessageFilter(lambda message: message.forward_origin is not None)
 has_attachment = MessageFilter(_has_attachment)
 
 
+def sender_is_bot(value: bool) -> MessageFilter:
+    """Match the current user sender's explicit bot flag, not an unknown sender."""
+    if type(value) is not bool:
+        raise TypeError("Sender is_bot must be a boolean.")
+
+    def matches(message: Message) -> bool:
+        sender = message.sender
+        return sender is not None and sender.is_bot is value
+
+    return MessageFilter(matches)
+
+
 def sender_id(value: int) -> MessageFilter:
     if type(value) is not int:
         raise TypeError("Sender ID must be an integer.")

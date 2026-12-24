@@ -44,6 +44,38 @@ class OriginAndAttachmentFilterTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(msg.sender_chat_id, chat_id)
         self.assertFalse(self.bot.mock_calls)
 
+    async def test_sender_bot_flag_routes_only_known_current_user_senders(self):
+        f = bt.filters
+        app = bt.App(self.bot)
+        human, bot, fallback = AsyncMock(), AsyncMock(), AsyncMock()
+        app.on_message(f.sender_is_bot(False))(human)
+        app.on_message(f.sender_is_bot(True))(bot)
+        app.on_message(fallback)
+        for index, info in enumerate((
+            {"from": {"id": 8, "is_bot": False}, "forward_from": {"id": 9, "is_bot": True}},
+            {"from": {"id": 8, "is_bot": True}, "forward_from": {"id": 9, "is_bot": False}},
+            {"from": {"id": 8}},
+            {"from": {"id": 8, "is_bot": 0}},
+            {"from": {"id": 8, "is_bot": "false"}},
+            {"from": {"id": 8, "is_bot": False}, "sender_chat": {"id": -40}},
+            {"from": {"id": 8, "is_bot": True}, "sender_chat": {"id": True}},
+            {"forward_from": {"id": 9, "is_bot": False}},
+        ), 1):
+            await app.dispatch({"update_id": index, "message": {
+                "message_id": index, "chat": {"id": -30}, **info,
+            }})
+        human.assert_awaited_once()
+        bot.assert_awaited_once()
+        self.assertEqual(human.await_args.args[0].message_id, 1)
+        self.assertEqual(bot.await_args.args[0].message_id, 2)
+        self.assertEqual([call.args[0].message_id for call in fallback.await_args_list], [3, 4, 5, 6, 7, 8])
+        for bad in (None, 0, 1, "false"):
+            with self.subTest(bad=bad), self.assertRaisesRegex(TypeError, "must be a boolean"):
+                f.sender_is_bot(bad)
+        with self.assertRaisesRegex(TypeError, "uncalled filter factory"):
+            app.on_message(f.sender_is_bot)
+        self.assertFalse(self.bot.mock_calls)
+
     def test_current_destination_sender_chat_and_forwarded_source_are_separate(self):
         f = bt.filters
         msg = self.message(sender_chat={"id": -40}, **{
