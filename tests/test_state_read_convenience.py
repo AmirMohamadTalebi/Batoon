@@ -132,6 +132,27 @@ class StateReadConvenienceTests(unittest.IsolatedAsyncioTestCase):
         store.set.assert_not_awaited()
         store.clear.assert_not_awaited()
 
+    async def test_bound_peek_requires_explicit_capability_and_does_not_initialize(self):
+        for store in (bt.MemoryStateStore(), bt.SQLiteStateStore(self.path, project_key="state-fixture")):
+            state = bt.BoundState(store, (42, 7))
+            self.assertIsNone(await state.peek())
+            self.assertFalse(self.path.exists())
+            await state.set("waiting", data={"priority": 0})
+            self.assertEqual(await state.peek(), bt.ConversationState("waiting", {"priority": 0}))
+
+        legacy = AsyncMock(spec=bt.StateStore)
+        with self.assertRaisesRegex(NotImplementedError, "without initialization"):
+            await bt.BoundState(legacy, (42, 7)).peek()
+        self.assertEqual(legacy.mock_calls, [])
+
+        class OptIn(bt.InspectingStateStore):
+            get, set, clear = legacy.get, legacy.set, legacy.clear
+            async def peek(self, chat_id, user_id):
+                return bt.ConversationState("", {})
+
+        with self.assertRaisesRegex(ValueError, "invalid ConversationState"):
+            await bt.BoundState(OptIn(), (42, 7)).peek()
+
     async def test_store_read_errors_propagate_instead_of_becoming_missing(self):
         store = AsyncMock(spec=bt.StateStore)
         state = bt.BoundState(store, (42, 7))

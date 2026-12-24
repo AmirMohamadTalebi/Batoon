@@ -9,7 +9,7 @@ from pathlib import Path
 
 from .offset_store import _sqlite_file_path
 from .state import (
-    ConditionalClearStateStore, ConversationState, MergingTransitionStateStore,
+    ConditionalClearStateStore, ConversationState, InspectingStateStore, MergingTransitionStateStore,
     RemovingStateStore, TransitionStateStore, UpdatingStateStore, _encode_data,
     _encode_state, _merge_transition_data, _prepare_removal, _prepare_update,
     _remove_keys, _state_key, _StateData, _transition_data, _validate_json, _validate_state_name,
@@ -43,7 +43,7 @@ def _decode_object(items: list[tuple[str, object]]) -> dict[str, object]:
 
 
 class SQLiteStateStore(
-    TransitionStateStore, MergingTransitionStateStore, UpdatingStateStore,
+    InspectingStateStore, TransitionStateStore, MergingTransitionStateStore, UpdatingStateStore,
     RemovingStateStore, ConditionalClearStateStore,
 ):
     """Persist one project's conversation state in an explicit local SQLite file."""

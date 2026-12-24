@@ -26,7 +26,7 @@ from .project_stores import ProjectStores
 from .route_manifest import CallbackLane, CommandRoute, MessageLane, RouteManifest, RouteSummary
 from .router import MessageRoute, OffsetStore, Router, RouterIncludeConflict, run_polling, start_polling
 from .sqlite_state import SQLiteStateStore
-from .state import BoundState, ConversationState, ConditionalClearStateStore, MergingTransitionStateStore, RemovingStateStore, UpdatingStateStore, MemoryStateStore, StateStore, TransitionStateStore
+from .state import BoundState, ConversationState, InspectingStateStore, ConditionalClearStateStore, MergingTransitionStateStore, RemovingStateStore, UpdatingStateStore, MemoryStateStore, StateStore, TransitionStateStore
 
 from .webhook_receipts import SQLiteWebhookReceiptStore, WebhookClaim, WebhookReceiptCounts, WebhookReceiptHandle, WebhookReceiptStatus
 
@@ -43,7 +43,7 @@ __all__ = [
     "Animation", "Audio", "Sticker", "Voice",
     "ForwardOrigin", "MessageEntity",
     "Invoice", "PreCheckoutQuery", "SuccessfulPayment", "Transaction",
-    "BoundState", "ConversationState", "ConditionalClearStateStore", "MergingTransitionStateStore", "RemovingStateStore", "UpdatingStateStore", "MemoryStateStore", "SQLiteStateStore", "StateStore", "TransitionStateStore",
+    "BoundState", "ConversationState", "InspectingStateStore", "ConditionalClearStateStore", "MergingTransitionStateStore", "RemovingStateStore", "UpdatingStateStore", "MemoryStateStore", "SQLiteStateStore", "StateStore", "TransitionStateStore",
     "Contact", "Location", "WebAppData",
     "PhotoSize", "ReplyKeyboardMarkup", "ReplyKeyboardRemove", "ResponseError", "Router", "RouterIncludeConflict", "SQLiteOffsetStore", "Update", "User",
     "Video", "WebhookInfo", "filters", "run_polling", "start_polling",

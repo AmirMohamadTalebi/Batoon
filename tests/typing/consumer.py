@@ -176,6 +176,10 @@ async def use_project_ergonomics(
         assert_type(managed, bt.App)
         bound = assert_type(managed.state_for_ids(-42, 7), bt.BoundState)
         assert_type(await bound.get(), bt.ConversationState | None)
+        assert_type(await bound.peek(), bt.ConversationState | None)
+        assert_type(await bound.current_stage(), str | None)
+        assert_type(await bound.is_any_stage("waiting", "confirm"), bool)
+        assert_type(await bound.start_if_missing("waiting"), bool)
         assert_type(await bound.transition(None, "waiting"), bool)
         assert_type(await bound.transition_merge("waiting", "confirm", data={"rating": 5}), bool)
 

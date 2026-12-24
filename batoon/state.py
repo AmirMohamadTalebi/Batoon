@@ -32,6 +32,14 @@ class StateStore(Protocol):
     async def clear(self, chat_id: int, user_id: int) -> bool: ...
 
 
+class InspectingStateStore(ABC):
+    """Opt in to reading a conversation without initializing persistent storage."""
+
+    @abstractmethod
+    async def peek(self, chat_id: int, user_id: int) -> ConversationState | None:
+        """Read an existing state snapshot; never create a database, table or record."""
+
+
 class TransitionStateStore(ABC):
     """Opt in to an atomic state-name change without extending the legacy store protocol."""
 
@@ -121,6 +129,13 @@ class BoundState:
     async def get(self) -> ConversationState | None:
         key = _state_key(*self._key)
         return _optional_state_result(await self._store.get(*key), "get")
+
+    async def peek(self) -> ConversationState | None:
+        """Inspect the existing conversation without initializing persistent storage."""
+        if not isinstance(self._store, InspectingStateStore):
+            raise NotImplementedError("This state store does not support inspection without initialization.")
+        key = _state_key(*self._key)
+        return _optional_state_result(await self._store.peek(*key), "peek")
 
     async def current_stage(self) -> str | None:
         """Read the exact saved stage name, or None when no conversation exists."""
@@ -368,7 +383,7 @@ def _remove_keys(data: _StateData, keys: frozenset[str]) -> bool:
 
 
 class MemoryStateStore(
-    TransitionStateStore, MergingTransitionStateStore, UpdatingStateStore,
+    InspectingStateStore, TransitionStateStore, MergingTransitionStateStore, UpdatingStateStore,
     RemovingStateStore, ConditionalClearStateStore,
 ):
     """In-process state. Operations do not suspend; the last completed set wins."""
@@ -385,6 +400,9 @@ class MemoryStateStore(
             return None
         state, encoded = record
         return ConversationState(state, json.loads(encoded))
+
+    async def peek(self, chat_id: int, user_id: int) -> ConversationState | None:
+        return await self.get(chat_id, user_id)
 
     async def set(
         self, chat_id: int, user_id: int, state: str, *, data: _StateData | None = None,
