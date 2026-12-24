@@ -942,3 +942,11 @@ def use_bot_setup_report(user: bt.User) -> None:
     assert_type(report.unknown, tuple[bt.BotSetupField, ...])
     assert_type(report.ok, bool)
     user.check_bot_setup(expected_id="71")  # type: ignore[arg-type]
+
+
+def use_webhook_delivery_report(info: bt.WebhookInfo) -> None:
+    from typing import Literal
+    report = assert_type(info.check_delivery(), bt.WebhookDeliveryReport)
+    assert_type(report.status, Literal["no_webhook_matches", "webhook_matches", "unexpected_webhook",
+                                       "webhook_missing", "webhook_mismatch", "reported_invalid"])
+    assert_type(report.matches, bool)

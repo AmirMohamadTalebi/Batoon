@@ -28,7 +28,7 @@ from .models import (
     ForwardOrigin, MessageEntity,
     Invoice, PreCheckoutQuery, SuccessfulPayment, Transaction,
     Contact, Location, WebAppData,
-    ForumTopic, ForumTopicCreated, Message, PhotoSize, Update, User, Video, WebhookInfo,
+    ForumTopic, ForumTopicCreated, Message, PhotoSize, Update, User, Video, WebhookDeliveryReport, WebhookInfo,
 )
 from .invoices import LabeledPrice
 from .message_handle import MessageHandle
@@ -88,5 +88,5 @@ __all__ = [
     "BoundState", "ConversationState", "InspectingStateStore", "ConditionalClearStateStore", "MergingTransitionStateStore", "PruningTransitionStateStore", "RemovingStateStore", "UpdatingStateStore", "MemoryStateStore", "SQLiteStateStore", "StateStore", "TakenStateData", "TakingTransitionStateStore", "TransitionStateStore",
     "Contact", "Location", "WebAppData",
     "PhotoSize", "ReplyKeyboardMarkup", "ReplyKeyboardRemove", "ResponseError", "Router", "RouterIncludeConflict", "SQLiteOffsetStore", "Update", "User",
-    "Video", "WebhookInfo", "filters", "run_polling", "start_polling",
+    "Video", "WebhookDeliveryReport", "WebhookInfo", "filters", "run_polling", "start_polling",
 ]

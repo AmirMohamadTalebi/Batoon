@@ -24,6 +24,45 @@ class _MarkupDefault(Enum):
     KEEP = "keep"
 
 
+_WebhookDeliveryStatus = Literal[
+    "no_webhook_matches", "webhook_matches", "unexpected_webhook",
+    "webhook_missing", "webhook_mismatch", "reported_invalid",
+]
+_MAX_WEBHOOK_CHECK_CHARS = 4096
+
+
+@dataclass(frozen=True, slots=True, init=False)
+class WebhookDeliveryReport:
+    """Local comparison of reported delivery configuration, not delivery proof."""
+
+    status: _WebhookDeliveryStatus
+
+    def __init__(self) -> None:
+        raise TypeError("Use WebhookInfo.check_delivery to obtain a report.")
+
+    @classmethod
+    def _create(cls, status: _WebhookDeliveryStatus) -> Self:
+        result = object.__new__(cls)
+        object.__setattr__(result, "status", status)
+        return result
+
+    @property
+    def matches(self) -> bool:
+        return self.status in ("no_webhook_matches", "webhook_matches")
+
+    def __copy__(self) -> Self:
+        return self
+
+    def __deepcopy__(self, memo: object) -> Self:
+        return self
+
+    def __reduce_ex__(self, protocol: int) -> object:
+        raise TypeError("Webhook delivery reports cannot be serialized.")
+
+    def __setstate__(self, state: object) -> None:
+        raise TypeError("Webhook delivery reports cannot be restored.")
+
+
 @dataclass(frozen=True, slots=True)
 class WebhookInfo:
     """Status returned by the Bale getWebhookInfo method."""
@@ -32,6 +71,37 @@ class WebhookInfo:
     @property
     def is_active(self) -> bool:
         return bool(self.url)
+
+
+    def check_delivery(self, expected_url: str | None = None) -> WebhookDeliveryReport:
+        """Compare reported webhook configuration with an explicit expected endpoint.
+
+        None means no configured webhook is expected. No network request,
+        endpoint normalization, reachability check or delivery verification.
+        """
+        from .client import _is_webhook_endpoint
+
+        if expected_url is not None:
+            if type(expected_url) is not str:
+                raise TypeError("Expected webhook URL must be a plain string or None.")
+            if len(expected_url) > _MAX_WEBHOOK_CHECK_CHARS or not _is_webhook_endpoint(expected_url):
+                raise ValueError("Expected webhook URL must be a valid bounded HTTPS endpoint.")
+        reported = getattr(self, "url", None)
+        status: _WebhookDeliveryStatus
+        if (
+            type(reported) is not str or len(reported) > _MAX_WEBHOOK_CHECK_CHARS
+            or (reported != "" and not _is_webhook_endpoint(reported))
+        ):
+            status = "reported_invalid"
+        elif reported == "":
+            status = "no_webhook_matches" if expected_url is None else "webhook_missing"
+        elif expected_url is None:
+            status = "unexpected_webhook"
+        elif reported == expected_url:
+            status = "webhook_matches"
+        else:
+            status = "webhook_mismatch"
+        return WebhookDeliveryReport._create(status)
 
 
 @dataclass(frozen=True, slots=True)
