@@ -14,7 +14,7 @@ from unittest.mock import Mock, patch
 from zipfile import BadZipFile, ZipFile, ZipInfo
 
 from build_offline_bundle import LockedWheel, main as build_main, zip_bundle
-from offline_bundle_smoke import main as smoke_main, retain_verified_zip, verify_bundle
+from offline_bundle_smoke import main as smoke_main, retain_verified_zip, smoke, verify_bundle
 from test_build_offline_bundle import data_for, wheel
 from wheel_smoke import (INSTALL_WITHOUT_NETWORK, NETWORK_GUARD, clean_environment, main as wheel_main,
                          offline_install_args, verify_environment_doctor, verify_generated_project_layout)
@@ -34,7 +34,7 @@ class OfflineBundleSmokeTests(unittest.TestCase):
         with ZipFile(BytesIO(zip_bundle([self.batoon, self.sample]))) as original:
             self.bundle = {path: original.read(path) for path in original.namelist()}
 
-    def check(self, files, *, extra=None, digest=None):
+    def check(self, files, *, extra=None, digest=None, expected_wheel_sha256=None):
         with ZipFile(self.archive, "w") as archive:
             for name, content in files.items():
                 if isinstance(extra, ZipInfo) and extra.filename == name:
@@ -44,7 +44,8 @@ class OfflineBundleSmokeTests(unittest.TestCase):
             if isinstance(extra, str):
                 archive.writestr(extra, b"not expected")
         outer = sha256(self.archive.read_bytes()).hexdigest() if digest is None else digest
-        return verify_bundle(self.archive, outer, self.wheel_path, self.locks)
+        return verify_bundle(self.archive, outer, self.wheel_path, self.locks,
+                             expected_wheel_sha256=expected_wheel_sha256)
 
     @staticmethod
     def recalculate_manifest(files):
@@ -65,6 +66,95 @@ class OfflineBundleSmokeTests(unittest.TestCase):
         link.external_attr = stat.S_IFLNK << 16
         with self.assertRaisesRegex(ValueError, "permitted regular"):
             self.check(self.bundle, extra=link)
+
+    def test_invalid_expected_wheel_digest_rejected_before_path_or_scratch(self):
+        for invalid in ("", "synthetic-private-digest", "A" * 64, "a" * 63, "a" * 65):
+            with (
+                self.subTest(length=len(invalid)),
+                redirect_stderr(StringIO()) as errors,
+                patch("offline_bundle_smoke.builder.require_regular_wheel",
+                      side_effect=AssertionError("no path check")),
+                patch.object(Path, "read_bytes", side_effect=AssertionError("no wheel read")),
+                patch("offline_bundle_smoke.tempfile.TemporaryDirectory",
+                      side_effect=AssertionError("no temp writes")),
+                patch("offline_bundle_smoke.smoke", side_effect=AssertionError("no smoke")),
+            ):
+                self.assertEqual(smoke_main([str(self.wheel_path), "--expected-wheel-sha256", invalid]), 1)
+            self.assertIn("64 lowercase hexadecimal characters", errors.getvalue())
+            self.assertNotIn("synthetic-private", errors.getvalue())
+
+    def test_wrong_expected_wheel_or_nonregular_path_stops_before_temp_and_build(self):
+        destination = self.root / "must-not-be-created.zip"
+        invalid_path = self.root / "synthetic-private-dir.whl"
+        invalid_path.mkdir()
+        for wheel_path, expected, message in (
+            (self.wheel_path, "0" * 64, "does not match the accepted SHA-256"),
+            (invalid_path, self.batoon.digest, "regular, non-symlink input wheel file"),
+        ):
+            with (
+                self.subTest(message=message),
+                redirect_stderr(StringIO()) as errors,
+                patch("offline_bundle_smoke.tempfile.TemporaryDirectory",
+                      side_effect=AssertionError("no temp writes")),
+                patch("offline_bundle_smoke.smoke", side_effect=AssertionError("no smoke")),
+                patch("offline_bundle_smoke.retain_verified_zip", side_effect=AssertionError("no retention")),
+            ):
+                self.assertEqual(smoke_main([str(wheel_path), "--expected-wheel-sha256", expected,
+                                             "--keep-zip", str(destination)]), 1)
+            self.assertIn(message, errors.getvalue())
+            self.assertNotIn("synthetic-private", errors.getvalue())
+            self.assertFalse(destination.exists())
+
+    def test_pinned_embedded_wheel_and_current_input_must_both_match(self):
+        expected = self.batoon.digest
+        wanted = {k: v for k, v in self.bundle.items() if k != "SHA256SUMS"}
+        self.assertEqual(self.check(self.bundle, expected_wheel_sha256=expected), wanted)
+        replacement = wheel("batoon", requirements=("sample>=1.0",))
+        self.assertEqual(replacement.filename, self.batoon.filename)
+        self.assertNotEqual(replacement.digest, expected)
+        with ZipFile(BytesIO(zip_bundle([replacement, self.sample]))) as archive:
+            replaced_bundle = {name: archive.read(name) for name in archive.namelist()}
+        # A self-consistent ZIP with a different embedded wheel fails even
+        # when the original path still matches the previously accepted hash.
+        with self.assertRaisesRegex(ValueError, "original Batoon wheel or runtime lock"):
+            self.check(replaced_bundle, expected_wheel_sha256=expected)
+        # If both the path and ZIP now contain the same replacement wheel,
+        # the historical unpinned check accepts this different valid artifact.
+        self.wheel_path.write_bytes(replacement.data)
+        self.assertEqual(self.check(replaced_bundle),
+                         {k: v for k, v in replaced_bundle.items() if k != "SHA256SUMS"})
+        with self.assertRaisesRegex(ValueError, "does not match the accepted SHA-256"):
+            self.check(replaced_bundle, expected_wheel_sha256=expected)
+
+    def test_pin_detects_input_replacement_after_builder_before_install(self):
+        scratch = self.root / "smoke-scratch"
+        scratch.mkdir()
+        replacement = wheel("batoon", requirements=("sample>=1.0",))
+        payload = zip_bundle([replacement, self.sample])
+
+        def simulated_builder(*args, **kwargs):
+            self.wheel_path.write_bytes(replacement.data)
+            (scratch / "batoon-offline.zip").write_bytes(payload)
+            return subprocess.CompletedProcess([], 0,
+                stdout=f"Offline ZIP SHA-256: {sha256(payload).hexdigest()}\n")
+
+        with (
+            patch("offline_bundle_smoke.subprocess.run", side_effect=simulated_builder) as run,
+            patch("offline_bundle_smoke.builder.parse_lock", return_value=self.locks),
+            self.assertRaisesRegex(ValueError, "does not match the accepted SHA-256"),
+        ):
+            smoke(scratch, self.wheel_path, None, expected_wheel_sha256=self.batoon.digest)
+        run.assert_called_once()
+        self.assertFalse((scratch / "extracted ZIP with spaces").exists())
+
+    def test_cli_passes_only_explicit_expected_wheel_digest(self):
+        with patch("offline_bundle_smoke.smoke", return_value=(self.archive, "a" * 64)) as fake:
+            self.assertEqual(smoke_main([str(self.wheel_path)]), 0)
+            self.assertEqual(len(fake.call_args.args), 3)
+            self.assertEqual(fake.call_args.kwargs, {})
+            self.assertEqual(smoke_main([str(self.wheel_path), "--expected-wheel-sha256", self.batoon.digest]), 0)
+            self.assertEqual(len(fake.call_args.args), 3)
+            self.assertEqual(fake.call_args.kwargs, {"expected_wheel_sha256": self.batoon.digest})
 
     def test_builder_and_smoke_admit_only_regular_input_wheels(self):
         invalid = self.root / "directory-1.0-py3-none-any.whl"

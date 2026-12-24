@@ -21,6 +21,8 @@ _RETENTION_CLEANUP_NOTE = "Could not remove the temporary offline ZIP file."
 
 _SAFE_OFFLINE_SMOKE_VALUES = frozenset({
     "The offline ZIP SHA-256 does not match the builder output.",
+    "Expected wheel SHA-256 must be 64 lowercase hexadecimal characters.",
+    "The Batoon wheel does not match the accepted SHA-256.",
     "Expected unique safe offline wheel filenames.",
     "The offline ZIP does not contain exactly the permitted regular files.",
     "The offline ZIP internal SHA256SUMS does not match.",
@@ -60,7 +62,22 @@ _SAFE_OFFLINE_SMOKE_VALUES = frozenset({
 _OFFLINE_SMOKE_PATTERNS = (r"Offline ZIP builder stopped with exit status -?[0-9]{1,10}\.",)
 
 
-def verify_bundle(archive_path, digest, wheel_path, locks, expected_license=None):
+def _validate_expected_wheel_sha256(expected):
+    if type(expected) is not str or re.fullmatch(r"[0-9a-f]{64}", expected) is None:
+        raise ValueError("Expected wheel SHA-256 must be 64 lowercase hexadecimal characters.")
+
+
+def _require_pinned_wheel(wheel_path, expected):
+    _validate_expected_wheel_sha256(expected)
+    builder.require_regular_wheel(wheel_path)
+    if sha256(wheel_path.read_bytes()).hexdigest() != expected:
+        raise ValueError("The Batoon wheel does not match the accepted SHA-256.")
+
+
+def verify_bundle(archive_path, digest, wheel_path, locks, expected_license=None, *,
+                  expected_wheel_sha256=None):
+    if expected_wheel_sha256 is not None:
+        _validate_expected_wheel_sha256(expected_wheel_sha256)
     # Open and inspect the same bytes rather than re-opening a path after hashing.
     data = archive_path.read_bytes()
     if sha256(data).hexdigest() != digest:
@@ -72,7 +89,12 @@ def verify_bundle(archive_path, digest, wheel_path, locks, expected_license=None
             or any(not builder.WHEEL_FILENAME.fullmatch(filename) for filename in filenames)):
         raise ValueError("Expected unique safe offline wheel filenames.")
     builder.require_regular_wheel(wheel_path)
-    wheel_digests = {wheel_path.name: sha256(wheel_path.read_bytes()).hexdigest(),
+    observed_wheel_sha256 = sha256(wheel_path.read_bytes()).hexdigest()
+    if expected_wheel_sha256 is not None and observed_wheel_sha256 != expected_wheel_sha256:
+        raise ValueError("The Batoon wheel does not match the accepted SHA-256.")
+    # The embedded wheel must match both the current input and, when supplied,
+    # the previously accepted artifact digest. This is not a filesystem sandbox.
+    wheel_digests = {wheel_path.name: observed_wheel_sha256,
                      **{lock.filename: lock.digest for lock in locks}}
     expected = {"LICENSE", "README-offline.txt", "requirements-offline.txt", "SHA256SUMS"}
     expected.update(f"wheelhouse/{filename}" for filename in wheel_digests)
@@ -108,7 +130,9 @@ def verify_bundle(archive_path, digest, wheel_path, locks, expected_license=None
     return files
 
 
-def smoke(scratch, wheel_path, wheelhouse):
+def smoke(scratch, wheel_path, wheelhouse, *, expected_wheel_sha256=None):
+    if expected_wheel_sha256 is not None:
+        _require_pinned_wheel(wheel_path, expected_wheel_sha256)
     env = clean_environment()
     archive = scratch / "batoon-offline.zip"
     build = [sys.executable, str(Path(builder.__file__)), str(wheel_path), "--output", str(archive)]
@@ -124,7 +148,12 @@ def smoke(scratch, wheel_path, wheelhouse):
     if match is None:
         raise ValueError("The offline builder did not report a SHA-256 digest.")
     locks = builder.parse_lock(builder.LOCK.read_text(encoding="utf-8"))
-    files = verify_bundle(archive, match[1], wheel_path, locks, (builder.ROOT / "LICENSE").read_bytes())
+    license_bytes = (builder.ROOT / "LICENSE").read_bytes()
+    if expected_wheel_sha256 is None:
+        files = verify_bundle(archive, match[1], wheel_path, locks, license_bytes)
+    else:
+        files = verify_bundle(archive, match[1], wheel_path, locks, license_bytes,
+                              expected_wheel_sha256=expected_wheel_sha256)
     print(f"Verified offline ZIP SHA-256: {match[1]}", flush=True)
 
     unpacked = scratch / "extracted ZIP with spaces"
@@ -210,18 +239,30 @@ def main(argv=None):
     parser.add_argument("--wheelhouse", type=Path, help="use verified local runtime files instead of public downloads")
     parser.add_argument("--keep-zip", type=Path,
                         help="keep the verified ZIP in an existing directory only after successful smoke")
+    parser.add_argument("--expected-wheel-sha256", metavar="SHA256",
+                        help="require the exact previously accepted Batoon wheel digest")
     args = parser.parse_args(argv)
     try:
+        if args.expected_wheel_sha256 is not None:
+            _validate_expected_wheel_sha256(args.expected_wheel_sha256)
         if args.keep_zip is not None:
             if args.keep_zip.suffix != ".zip" or args.keep_zip.exists() or args.keep_zip.is_symlink():
                 raise ValueError("Choose a new --keep-zip filename ending in .zip.")
             if not args.keep_zip.parent.is_dir():
                 raise ValueError("Choose an existing directory for --keep-zip.")
         builder.require_wheelhouse_directory(args.wheelhouse)
-        builder.require_regular_wheel(args.wheel)
+        if args.expected_wheel_sha256 is None:
+            builder.require_regular_wheel(args.wheel)
+        else:
+            _require_pinned_wheel(args.wheel, args.expected_wheel_sha256)
         with tempfile.TemporaryDirectory(prefix="Batoon offline ZIP smoke ") as directory:
-            archive, digest = smoke(Path(directory), args.wheel.absolute(),
-                                    args.wheelhouse.resolve() if args.wheelhouse else None)
+            wheel = args.wheel.absolute()
+            wheelhouse = args.wheelhouse.resolve() if args.wheelhouse else None
+            if args.expected_wheel_sha256 is None:
+                archive, digest = smoke(Path(directory), wheel, wheelhouse)
+            else:
+                archive, digest = smoke(Path(directory), wheel, wheelhouse,
+                                        expected_wheel_sha256=args.expected_wheel_sha256)
             if args.keep_zip is not None:
                 retain_verified_zip(archive, args.keep_zip, digest)
                 print(f"Retained verified offline ZIP SHA-256: {digest}", flush=True)
