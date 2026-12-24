@@ -199,7 +199,7 @@ class MessageHandle:
             if not isinstance(reply_markup, (InlineKeyboard, ReplyKeyboardMarkup, ReplyKeyboardRemove, dict)):
                 raise TypeError("reply_markup must be a supported keyboard or dictionary.")
             params["reply_markup"] = reply_markup
-        if isinstance(media, str):
+        if type(media) is str:
             _check_file_reference(media, kind)
         if kind == "photo":
             sent = await self._bot.send_photo(self.chat_id, media, **params)

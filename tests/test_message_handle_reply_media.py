@@ -90,3 +90,15 @@ class MessageHandleReplyMediaTests(unittest.IsolatedAsyncioTestCase):
                     self.assertIs(await handle.reply_media(kind, media), valid)
                     send.assert_awaited_with(-42, media, reply_to_message_id=8)
         self.assertEqual(self.calls, [])
+
+    async def test_custom_string_subclass_does_not_get_extra_validation_hook(self):
+        class Reference(str):
+            def strip(self):
+                raise AssertionError("custom hook must not run twice")
+        media = Reference("FILE-ID")
+        handle = bt.MessageHandle(self.bot, chat_id=-42, message_id=8)
+        valid = bt.Message.from_dict(self.bot, {"message_id": 11, "chat": {"id": -42}})
+        with patch.object(self.bot, "send_photo", return_value=valid) as send:
+            self.assertIs(await handle.reply_media("photo", media), valid)
+            self.assertIs(send.await_args.args[1], media)
+        self.assertEqual(self.calls, [])
