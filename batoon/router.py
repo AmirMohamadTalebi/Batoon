@@ -1,4 +1,5 @@
 import asyncio
+import functools
 from collections.abc import Awaitable, Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from enum import Enum
@@ -29,6 +30,7 @@ _CallbackHandlerT = TypeVar("_CallbackHandlerT", bound=CallbackHandler)
 _PreCheckoutHandlerT = TypeVar("_PreCheckoutHandlerT", bound=PreCheckoutHandler)
 _MAX_RATE_LIMIT_WAIT = 60
 _MAX_POLL_RETRIES = 3
+_PARTIAL_PLACEHOLDER = getattr(functools, "Placeholder", None)
 _MESSAGE_FILTER_FACTORIES = (
     MessageFilter, _filters.Regex, _filters.all_of, _filters.any_of, _filters.chat_id, _filters.chat_ids,
     _filters.chat_threads, _filters.chat_type, _filters.emoji, _filters.entity, _filters.forwarded_from,
@@ -93,12 +95,22 @@ def _require_callback_handler(handler: object, decorator: str, *, grouped: bool 
 def _require_awaitable_signature(
     handler: object, label: str, arguments: tuple[str, ...], *, keywords: tuple[str, ...] = (),
 ) -> None:
-    # An exact partial does not change the result type of its underlying function.
-    # Do not unwrap subclasses or infer arity through partial argument binding.
+    # Exact partials prepend positional arguments and merge keyword names.
+    # Do not infer the binding of subclasses, unusual keys, or placeholders.
     positional = len(arguments)
+    supplied_keywords = set(keywords)
+    binding_known = True
     function: object = handler
-    is_partial = type(function) is partial
     while type(function) is partial:
+        bound_keywords = function.keywords
+        if binding_known:
+            has_placeholders = _PARTIAL_PLACEHOLDER is not None and any(
+                value is _PARTIAL_PLACEHOLDER for value in function.args
+            )
+            binding_known = not has_placeholders and all(type(name) is str for name in bound_keywords)
+            if binding_known:
+                positional += len(function.args)
+                supplied_keywords.update(bound_keywords)
         function = function.func
     if type(function) is MethodType:
         function = function.__func__
@@ -118,7 +130,7 @@ def _require_awaitable_signature(
     # Unlike a generator-based coroutine, a plain generator cannot be awaited.
     if code.co_flags & CO_GENERATOR and not (code.co_flags & CO_ITERABLE_COROUTINE):
         raise TypeError(f"{label} must be awaitable, not a generator. Use return instead of yield.")
-    if is_partial:
+    if not binding_known:
         return
     defaults = function.__defaults__
     required = code.co_argcount - (tuple.__len__(defaults) if defaults is not None else 0)
@@ -127,11 +139,11 @@ def _require_awaitable_signature(
     positional_names = code.co_varnames[positional_only:code.co_argcount]
     bound_positionally = code.co_varnames[positional_only:min(positional, code.co_argcount)]
     keyword_only = code.co_varnames[code.co_argcount:code.co_argcount + code.co_kwonlyargcount]
-    keyword_bound = set(keywords).intersection((*positional_names, *keyword_only))
+    keyword_bound = supplied_keywords.intersection((*positional_names, *keyword_only))
     if (positional < min(required, positional_only)
             or (positional > code.co_argcount and not (code.co_flags & CO_VARARGS))
-            or any(name in bound_positionally for name in keywords)
-            or (len(keyword_bound) != len(keywords) and not (code.co_flags & CO_VARKEYWORDS))
+            or not supplied_keywords.isdisjoint(bound_positionally)
+            or (len(keyword_bound) != len(supplied_keywords) and not (code.co_flags & CO_VARKEYWORDS))
             or any(name not in keyword_bound for name in code.co_varnames[positional:required])
             or any(name not in keyword_bound
                    and (keyword_defaults is None or not dict.__contains__(keyword_defaults, name))

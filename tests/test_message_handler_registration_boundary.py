@@ -100,6 +100,33 @@ class MessageHandlerRegistrationBoundaryTests(unittest.IsolatedAsyncioTestCase):
         await app.dispatch(self.event(index=2))
         body.assert_awaited_once()
 
+    async def test_prebound_handler_arguments_are_checked_before_replacing_a_route(self):
+        app = bt.App(self.bot)
+        existing, sink = AsyncMock(), AsyncMock()
+        app.on_message(existing)
+
+        async def handler(lane, message, *, enabled):
+            await sink(lane, message, enabled)
+
+        for wrapper in (
+            partial(handler, enabled=True),  # still missing the Message parameter
+            partial(handler, lane="synthetic-private-value", enabled=True),  # supplied twice
+            partial(handler, "setup", enabled=True, unknown=True),
+        ):
+            with self.assertRaisesRegex(TypeError, r"must accept \(message\)") as caught:
+                app.on_message(wrapper)
+            self.assertNotIn("synthetic-private-value", str(caught.exception))
+
+        sink.assert_not_called()
+        await app.dispatch(self.event())
+        existing.assert_awaited_once()
+
+        wrapper = partial(handler, "setup", enabled=True)
+        self.assertIs(app.on_message(wrapper), wrapper)
+        await app.dispatch(self.event(index=2))
+        lane, message, enabled = sink.await_args.args
+        self.assertEqual((lane, message.message_id, enabled), ("setup", 2, True))
+
     async def test_callable_instance_preflight_keeps_valid_wrappers_without_resolving_descriptors(self):
         app = bt.App(self.bot)
         existing, sink = AsyncMock(), AsyncMock()

@@ -128,10 +128,17 @@ class PollingLifecycleTests(unittest.IsolatedAsyncioTestCase):
             async def dispatch(self, bot, update, *, username=None):
                 yield update
 
+        class InvalidPartial:
+            def __init__(self):
+                self.dispatch = partial(self._dispatch, bot="already assigned")
+
+            async def _dispatch(self, bot, update, *, username=None):
+                raise AssertionError("An invalid adapter must not run.")
+
         bot = AsyncMock(spec=bt.Bot)
         store = AsyncMock(spec=bt.OffsetStore)
         for router in (MissingUsername(), PositionalOnlyUsername(), DuplicateUsername(),
-                       MissingUpdate(), AccidentalGenerator()):
+                       MissingUpdate(), AccidentalGenerator(), InvalidPartial()):
             for start in (bt.start_polling, lambda *args, **kw: asyncio.to_thread(bt.run_polling, *args, **kw)):
                 with self.subTest(adapter=type(router).__name__):
                     with self.assertRaisesRegex(TypeError, r"Polling Router dispatch\(\).*must"):
@@ -151,11 +158,18 @@ class PollingLifecycleTests(unittest.IsolatedAsyncioTestCase):
             async def dispatch(self, bot, update, /, **options):
                 raise AssertionError("Dispatch is not part of this test.")
 
+        class PartialDispatch:
+            def __init__(self):
+                self.dispatch = partial(self._dispatch, "lane", username=None, enabled=True)
+
+            async def _dispatch(self, lane, bot, update, /, *, username, enabled):
+                raise AssertionError("Dispatch is not part of this test.")
+
         bot = AsyncMock(spec=bt.Bot)
         with patch("batoon.router._poll_loop", new_callable=AsyncMock) as loop:
-            for router in (KeywordOnly(), Variadic()):
+            for router in (KeywordOnly(), Variadic(), PartialDispatch()):
                 await bt.start_polling(bot, router)
-        self.assertEqual(loop.await_count, 2)
+        self.assertEqual(loop.await_count, 3)
 
     async def test_direct_polling_keeps_custom_dispatch_adapter(self):
         class Adapter:
