@@ -371,8 +371,21 @@ class RouteManifestTests(unittest.IsolatedAsyncioTestCase):
         class UnconfiguredFilter(bt.filters.MessageFilter):
             pass
 
+        class CustomMatcher:
+            def matches(self, message):
+                return True
+
+        class ExtraArgument:
+            def matches(self, message, permission):
+                return permission
+
+        class RequiredKeyword:
+            def matches(self, message, *, allowed):
+                return allowed
+
         for wrong in (bt.filters.chat_type, lambda message: True, False, InvalidMatches(),
-                      bt.filters.MessageFilter, bt.filters.Regex, UnconfiguredFilter):
+                      bt.filters.MessageFilter, bt.filters.Regex, UnconfiguredFilter,
+                      CustomMatcher, ExtraArgument(), RequiredKeyword()):
             with self.subTest(value=type(wrong)):
                 register = app.command("guide", aliases=["support", "other"], filter=wrong)
                 with self.assertRaisesRegex(TypeError, r"matches\(message\).*filters.chat_type"):

@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable
-from inspect import CORO_CREATED, getcoroutinestate, isawaitable
-from types import AsyncGeneratorType, CoroutineType, GeneratorType
+from inspect import CO_VARARGS, CORO_CREATED, getcoroutinestate, isawaitable
+from types import AsyncGeneratorType, CoroutineType, FunctionType, GeneratorType, MethodType
 from typing import Any, Literal, TypeGuard, cast
 
 from .models import Message, _media_size
@@ -58,9 +58,27 @@ class MessageFilter:
 
 def _has_message_matcher(condition: object) -> bool:
     matcher = getattr(condition, "matches", None)
-    # MessageFilter/Regex classes expose an unbound instance method, not a
-    # configured matcher. Keep supporting real structural static/class methods.
-    return callable(matcher) and matcher is not MessageFilter.matches
+    if not callable(matcher) or matcher is MessageFilter.matches:
+        return False
+    # A forgotten constructor call can leave a custom class's ordinary
+    # matches(self, message) unbound. Reject known impossible Python signatures
+    # before registration while preserving bound, static and class methods.
+    positional = 1
+    if type(matcher) is MethodType:
+        matcher = matcher.__func__
+        positional += 1
+    if type(matcher) is not FunctionType:
+        return True
+    code = matcher.__code__
+    defaults = matcher.__defaults__
+    required = code.co_argcount - (tuple.__len__(defaults) if defaults is not None else 0)
+    if positional < required or (positional > code.co_argcount and not (code.co_flags & CO_VARARGS)):
+        return False
+    keyword_defaults = matcher.__kwdefaults__
+    return all(
+        keyword_defaults is not None and dict.__contains__(keyword_defaults, name)
+        for name in code.co_varnames[code.co_argcount:code.co_argcount + code.co_kwonlyargcount]
+    )
 
 
 def any_of(*conditions: MessageFilter) -> MessageFilter:
