@@ -415,6 +415,17 @@ def require_regular_wheel(path):
         raise ValueError("Choose a regular, non-symlink input wheel file.")
 
 
+def require_wheelhouse_directory(path):
+    """Diagnose a bad local wheelhouse before inspecting any candidate wheel."""
+    if path is not None:
+        try:
+            if path.is_dir():
+                return
+        except OSError:
+            pass
+        raise ValueError("Choose an existing, accessible directory for --wheelhouse.")
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("wheel", type=Path, help="exact built Batoon wheel")
@@ -426,6 +437,7 @@ def main(argv=None):
             raise ValueError("Choose a new output filename ending in .zip.")
         if not args.output.parent.is_dir():
             raise ValueError("Choose an existing directory for the output ZIP.")
+        require_wheelhouse_directory(args.wheelhouse)
         require_regular_wheel(args.wheel)
         approved_license = (ROOT / "LICENSE").read_bytes()
         source = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]

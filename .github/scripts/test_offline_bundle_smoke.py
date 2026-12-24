@@ -110,8 +110,34 @@ class OfflineBundleSmokeTests(unittest.TestCase):
         self.assertFalse(missing.exists())
         self.assertEqual(not_directory.read_bytes(), b"keep")
 
+    def test_invalid_wheelhouse_stops_before_reading_input_or_allocating_smoke_scratch(self):
+        missing = self.root / "synthetic-private-missing-wheelhouse"
+        not_directory = self.root / "synthetic-private-file-wheelhouse"
+        not_directory.write_bytes(b"keep")
+        output = self.root / "finished.zip"
+        for wheelhouse in (missing, not_directory):
+            with (
+                self.subTest(wheelhouse=wheelhouse.name),
+                redirect_stderr(StringIO()) as errors,
+                patch.object(Path, "read_bytes", side_effect=AssertionError("must not read any input")),
+                patch("offline_bundle_smoke.tempfile.TemporaryDirectory",
+                      side_effect=AssertionError("must reject before allocating scratch")),
+                patch("offline_bundle_smoke.smoke", side_effect=AssertionError("must reject before smoke")),
+            ):
+                options = [str(self.wheel_path), "--wheelhouse", str(wheelhouse)]
+                self.assertEqual(build_main(options + ["--output", str(output)]), 1)
+                self.assertEqual(smoke_main(options + ["--keep-zip", str(output)]), 1)
+                self.assertEqual(errors.getvalue().count(
+                    "Choose an existing, accessible directory for --wheelhouse.",
+                ), 2)
+                self.assertNotIn("synthetic-private", errors.getvalue())
+        self.assertFalse(output.exists())
+        self.assertFalse(missing.exists())
+        self.assertEqual(not_directory.read_bytes(), b"keep")
+
     def test_failed_builder_keeps_stderr_visible_without_echoing_command_paths(self):
         private_wheelhouse = self.root / "synthetic-private-wheelhouse"
+        private_wheelhouse.mkdir()
         # Even a plausible receipt cannot start verification on a failed build.
         failed = subprocess.CompletedProcess([], 1, stdout="Offline ZIP SHA-256: " + "0" * 64 + "\n")
         with (

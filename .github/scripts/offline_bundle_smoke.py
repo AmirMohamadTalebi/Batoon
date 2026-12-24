@@ -214,6 +214,7 @@ def main(argv=None):
                 raise ValueError("Choose a new --keep-zip filename ending in .zip.")
             if not args.keep_zip.parent.is_dir():
                 raise ValueError("Choose an existing directory for --keep-zip.")
+        builder.require_wheelhouse_directory(args.wheelhouse)
         builder.require_regular_wheel(args.wheel)
         with tempfile.TemporaryDirectory(prefix="Batoon offline ZIP smoke ") as directory:
             archive, digest = smoke(Path(directory), args.wheel.absolute(),
