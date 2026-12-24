@@ -1,10 +1,10 @@
 """Pure, bounded completeness validation for ordinary text form fields."""
 from dataclasses import dataclass, field
 from datetime import date
-from typing import Self, TypeVar
+from typing import Literal, Self, TypeVar
 
 from .forms import (
-    FormField, FormResult, _format_fixed_decimal, _inspect_text,
+    FormField, FormReason, FormResult, _format_fixed_decimal, _inspect_text,
     _MAX_CHOICES, _MAX_DECIMAL_SCALE, _MAX_INTEGER,
 )
 
@@ -94,19 +94,52 @@ def _copy_rule(rule: _Rule, *, budget: int) -> tuple[_Rule, int]:
     return FormField.choice(choices, trim=trim, persian_letters=persian_letters), size
 
 
+_IssueKind = Literal["missing", "invalid", "unknown"]
+
+
+@dataclass(frozen=True, slots=True, init=False)
+class FormIssue:
+    """One bounded schema problem, without submitted values.
+
+    The key is available explicitly, but hidden from repr. An unknown
+    key is caller-provided text, not a trusted display label. An invalid
+    supplied value has its FormReason; absent and unknown fields have no
+    per-field validation reason. A supplied None is invalid with reason
+    "missing", distinct from an absent field.
+    """
+
+    key: str = field(repr=False)
+    kind: _IssueKind
+    reason: FormReason | None
+
+    def __init__(self) -> None:
+        raise TypeError("Use FormSchema.validate() to obtain form issues.")
+
+    @classmethod
+    def _create(cls, key: str, kind: _IssueKind, reason: FormReason | None = None) -> Self:
+        value = object.__new__(cls)
+        object.__setattr__(value, "key", key)
+        object.__setattr__(value, "kind", kind)
+        object.__setattr__(value, "reason", reason)
+        return value
+
+
 @dataclass(frozen=True, slots=True, init=False, repr=False)
 class FormSchemaResult:
     """Immutable aggregate result; default repr contains counts, never keys or values.
 
     Missing_keys are absent required fields. Invalid_keys are supplied known
     fields whose FormResult rejected the value (including supplied None).
-    Unknown keys also prevent success. All successful values are available as
-    a fresh detached dictionary only if the entire schema passes.
+    Unknown keys also prevent success. Issues interleave absent and invalid
+    known fields in configured order, then unknown keys in submitted order.
+    All successful values are available as a fresh detached dictionary only
+    if the entire schema passes.
     """
 
     _results: tuple[tuple[str, _Result], ...] = field(repr=False)
     _missing: tuple[str, ...] = field(repr=False)
     _unknown: tuple[str, ...] = field(repr=False)
+    _issues: tuple[FormIssue, ...] = field(repr=False, compare=False)
 
     def __init__(self) -> None:
         raise TypeError("Use FormSchema.validate() to obtain a form schema result.")
@@ -114,12 +147,13 @@ class FormSchemaResult:
     @classmethod
     def _create(
         cls, results: tuple[tuple[str, _Result], ...],
-        missing: tuple[str, ...], unknown: tuple[str, ...],
+        missing: tuple[str, ...], unknown: tuple[str, ...], issues: tuple[FormIssue, ...],
     ) -> Self:
         value = object.__new__(cls)
         object.__setattr__(value, "_results", results)
         object.__setattr__(value, "_missing", missing)
         object.__setattr__(value, "_unknown", unknown)
+        object.__setattr__(value, "_issues", issues)
         return value
 
     @property
@@ -141,6 +175,15 @@ class FormSchemaResult:
     def unknown_keys(self) -> tuple[str, ...]:
         """Bounded unknown names, in supplied dictionary order; no unknown values retained."""
         return self._unknown
+
+    @property
+    def issues(self) -> tuple[FormIssue, ...]:
+        """Immutable ordered problems; known fields first, then unknown keys.
+
+        Empty for a valid result. The SDK does not choose a reply or expose
+        submitted values through an issue.
+        """
+        return self._issues
 
     @property
     def ok(self) -> bool:
@@ -238,9 +281,15 @@ class FormSchema:
 
         results: list[tuple[str, _Result]] = []
         missing: list[str] = []
+        issues: list[FormIssue] = []
         for key, rule in self._fields:
             if key in known:
-                results.append((key, rule.parse(known[key])))
+                result = rule.parse(known[key])
+                results.append((key, result))
+                if result.reason is not None:
+                    issues.append(FormIssue._create(key, "invalid", result.reason))
             else:
                 missing.append(key)
-        return FormSchemaResult._create(tuple(results), tuple(missing), tuple(unknown))
+                issues.append(FormIssue._create(key, "missing"))
+        issues.extend(FormIssue._create(key, "unknown") for key in unknown)
+        return FormSchemaResult._create(tuple(results), tuple(missing), tuple(unknown), tuple(issues))

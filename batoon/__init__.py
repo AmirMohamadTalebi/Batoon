@@ -3,7 +3,7 @@ from .album import AlbumPhoto, AlbumVideo
 from .action_spec import ActionSpec
 from .filter_spec import FilterSpec
 from .forms import FormField, FormResult
-from .form_schema import FormSchema, FormSchemaResult
+from .form_schema import FormIssue, FormSchema, FormSchemaResult
 from .date_range import DateRangeResult, validate_date_range
 from .workflow_spec import WorkflowSpec
 from .app import App
@@ -43,7 +43,7 @@ __all__ = [
     "PollingRetryDecision", "explain_polling_retry",
     "CallbackRevision", "CallbackRevisionResult",
     "FormField", "FormResult",
-    "FormSchema", "FormSchemaResult",
+    "FormIssue", "FormSchema", "FormSchemaResult",
     "DateRangeResult", "validate_date_range",
     "SQLiteWebhookReceiptStore", "WebhookClaim", "WebhookReceiptCounts", "WebhookReceiptHandle", "WebhookReceiptStatus",
     "WorkflowSpec", "ActionSpec", "FilterSpec", "CallbackLane", "CommandRoute", "CommandRouteExplanation", "MessageLane", "RouteManifest", "RouteSummary",

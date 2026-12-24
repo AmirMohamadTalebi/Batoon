@@ -451,3 +451,18 @@ async def use_direct_form_values_in_bound_state(app: bt.App) -> None:
     await state.transition("a", "b", data=invalid)  # type: ignore[call-overload]
     await state.transition_merge("a", "b", data=invalid)  # type: ignore[call-overload]
     await state.update_data(invalid)  # type: ignore[call-overload]
+
+
+def use_ordered_form_issues() -> None:
+    from typing import Literal
+    from batoon.forms import FormReason
+
+    schema = bt.FormSchema({"count": bt.FormField.integer(minimum=1, maximum=9)})
+    report = schema.validate({"count": "bad"})
+    issues = assert_type(report.issues, tuple[bt.FormIssue, ...])
+    for issue in issues:
+        assert_type(issue.key, str)
+        assert_type(issue.kind, Literal["missing", "invalid", "unknown"])
+        assert_type(issue.reason, FormReason | None)
+    assert_type(report.ok, bool)
+    assert_type(report.results, dict[str, bt.FormResult[int] | bt.FormResult[str]])
