@@ -28,6 +28,7 @@ from .router import (
 from .sqlite_state import SQLiteStateStore
 from .project_stores import ProjectStores
 from .state import BoundState, MemoryStateStore, StateStore, _state_key
+from .update_payload import inspect_update_payload
 from .webhook_receipts import SQLiteWebhookReceiptStore, WebhookClaim, WebhookDispatchOutcome
 
 
@@ -419,6 +420,28 @@ class App:
         """Validate and bind one decoded webhook payload without dispatch or authentication."""
         self.validate_update_payload(payload)
         return Update.from_dict(self.bot, payload)
+
+    def parse_update_batch(self, payloads: list[dict[str, Any]]) -> tuple[Update, ...]:
+        """Preflight a caller-owned decoded batch, then bind it in supplied order.
+
+        No dispatch, acknowledgement, receipt, authentication or network
+        occurs. Payload dictionaries are retained as in parse_update(); do
+        not mutate them concurrently. The item cap is not a byte limit.
+        """
+        if type(payloads) is not list:
+            raise TypeError("Update batch must be a plain list.")
+        if len(payloads) > 100:
+            raise ValueError("Update batch accepts at most 100 payloads.")
+        snapshot = tuple(payloads[:101])
+        if len(snapshot) > 100:
+            raise ValueError("Update batch accepts at most 100 payloads.")
+        seen: set[int] = set()
+        for payload in snapshot:
+            info = inspect_update_payload(payload)
+            if info.update_id in seen:
+                raise ValueError("Update batch contains a duplicate update identifier.")
+            seen.add(info.update_id)
+        return tuple(Update.from_dict(self.bot, payload) for payload in snapshot)
 
     async def dispatch(self, update: Update | dict[str, Any], *, username: str | None = None) -> None:
         """Route one update without fetching identity; pass a bare username to match mentions."""

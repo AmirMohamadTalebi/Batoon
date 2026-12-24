@@ -1069,3 +1069,9 @@ def use_inline_multi_select(menu: bt.InlineMultiSelect) -> None:
     assert_type(menu.keyboard(), bt.InlineKeyboard)
     step = assert_type(menu.toggle("choose:1:5", next_revision=2), bt.InlineMultiSelectStep)
     assert_type(step.menu, bt.InlineMultiSelect | None)
+
+
+def use_update_batch_parser(app: bt.App) -> None:
+    updates = assert_type(app.parse_update_batch([{"update_id": 1}]), tuple[bt.Update, ...])
+    assert_type(updates[0].update_id, int)
+    app.parse_update_batch(({"update_id": 1},))  # type: ignore[arg-type]
