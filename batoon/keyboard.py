@@ -395,6 +395,32 @@ class InlineKeyboard:
             for row in self._rows
         ))
 
+    def remove_callbacks(self, *data: str) -> Self:
+        """Return a new layout without selected literal callback buttons.
+
+        Drop rows that become empty. This does not edit a remote message
+        or prevent delivery of an earlier callback.
+        """
+        if len(data) > 256:
+            raise ValueError("An inline keyboard accepts at most 256 callback selectors.")
+        for value in data:
+            if type(value) is not str:
+                raise TypeError("Inline callback selectors must be plain strings.")
+            _check_callback_data(value)
+        if not data:
+            return self.copy()
+        selected = set(data)
+        rows = []
+        for row in self._rows:
+            buttons = tuple(
+                button for button in row.buttons
+                if button.callback_data is None
+                or str.__str__(button.callback_data) not in selected
+            )
+            if buttons:
+                rows.append(InlineRow(*buttons))
+        return type(self)(*rows)
+
     def row(self, *buttons: InlineButton) -> Self:
         self._rows.append(InlineRow(*buttons))
         return self

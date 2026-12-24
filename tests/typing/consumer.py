@@ -750,3 +750,7 @@ async def use_message_handle(bot: bt.Bot, message: bt.Message) -> None:
 def use_reply_sender_ids(message: bt.Message) -> None:
     assert_type(message.reply_sender_id, int | None)
     assert_type(message.reply_sender_chat_id, int | None)
+
+
+def use_remove_callbacks(menu: bt.InlineKeyboard) -> None:
+    assert_type(menu.remove_callbacks("confirm"), bt.InlineKeyboard)
