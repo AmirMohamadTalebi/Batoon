@@ -728,6 +728,24 @@ class Message:
         return value
 
     @property
+    def date(self) -> int | None:
+        """Reported message send time in Unix seconds, if an integer is present.
+
+        Missing or malformed values return None. No clock, timezone, or
+        forwarded original timestamp is substituted.
+        """
+        return _wire_int(self.raw.get("date"))
+
+    @property
+    def edit_date(self) -> int | None:
+        """Reported last edit time in Unix seconds, if an integer is present.
+
+        Never infer an edit time from the original send or forwarded timestamp.
+        These are reported values, not verified clock or recency information.
+        """
+        return _wire_int(self.raw.get("edit_date"))
+
+    @property
     def message_thread_id(self) -> int | None:
         thread_id = self.raw.get("message_thread_id")
         return thread_id if type(thread_id) is int else None

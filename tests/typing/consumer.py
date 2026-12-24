@@ -396,6 +396,12 @@ def use_media_group_id(message: bt.Message) -> None:
     bt.filters.media_group_id(7)  # type: ignore[arg-type]
 
 
+def use_message_timestamps(message: bt.Message) -> None:
+    assert_type(message.date, int | None)
+    assert_type(message.edit_date, int | None)
+    assert_type(message.forward_date, int | None)
+
+
 def use_command_route_explanation(app: bt.App, router: bt.Router, message: bt.Message) -> None:
     report = assert_type(app.explain_command_route(message, username="MyBot"), bt.CommandRouteExplanation)
     assert_type(router.explain_command_route(message, edited=True), bt.CommandRouteExplanation)
