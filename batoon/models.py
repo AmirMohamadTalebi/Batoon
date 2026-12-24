@@ -636,6 +636,14 @@ def _command_text_parts(text: object) -> tuple[str, str] | None:
     return command[1:], args[0].strip() if args else ""
 
 
+def _bounded_command_target(text: object) -> tuple[str, str | None] | None:
+    if _text_problem(text) is not None:
+        return None
+    from .filters import _command_target_parts_from_parts
+
+    return _command_target_parts_from_parts(_command_text_parts(text))
+
+
 def _validate_command_int_bounds(minimum: int | None, maximum: int | None) -> None:
     for bound in (minimum, maximum):
         if bound is not None and type(bound) is not int:
@@ -670,6 +678,26 @@ class Message:
     def command_args(self) -> str:
         parts = self._command_parts()
         return parts[1] if parts is not None else ""
+
+    @property
+    def command_target(self) -> tuple[str, str | None] | None:
+        """Inspect bounded message text's slash command name and optional addressed username.
+
+        Preserve reported spelling; this does not select a handler, verify
+        the bot target, validate command arguments or grant permission.
+        Invalid or oversized text returns None; captions are not consulted.
+        """
+        return _bounded_command_target(self.text)
+
+    @property
+    def caption_command_target(self) -> tuple[str, str | None] | None:
+        """Inspect the caption's bounded slash command target, not message text.
+
+        Return its exact name and optional addressed username, or None for
+        absent/malformed/oversized caption. No registration or bot identity
+        is inferred, and command arguments are not validated.
+        """
+        return _bounded_command_target(self.caption)
 
     @property
     def caption_command_args(self) -> str:

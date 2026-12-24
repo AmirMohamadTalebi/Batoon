@@ -13,6 +13,8 @@ async def use_handlers(
     assert_type(app.parse_update({"update_id": 1}), bt.Update)
     assert_type(message.command_int_arg(minimum=1, maximum=100), int | None)
     assert_type(message.caption_command_int_arg(minimum=1, maximum=100), int | None)
+    assert_type(message.command_target, tuple[str, str | None] | None)
+    assert_type(message.caption_command_target, tuple[str, str | None] | None)
     message.command_int_arg(minimum="1")  # type: ignore[arg-type]
     assert_type(message.choose_photo(max_width=320), bt.PhotoSize | None)
     assert_type(message.choose_photo(), bt.PhotoSize | None)
