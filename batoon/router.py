@@ -871,7 +871,9 @@ async def _poll_loop(
     username = _polling_username(await bot.get_me())
     offset = await load() if load is not None else None
     if offset is not None:
-        offset = _check_next_offset(offset)
+        # A custom load() can still be paired with the built-in SQLite writer.
+        # Do not let an unrepresentable resume cursor acknowledge queued updates.
+        offset = (_check_sqlite_offset if sqlite_writer else _check_next_offset)(offset)
     failures = 0
 
     while True:

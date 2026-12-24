@@ -99,6 +99,37 @@ class OffsetValidationTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(await store.load(), maximum)
                 self.assertEqual(bot.call.await_args_list[-1].kwargs["offset"], maximum)
 
+    async def test_loaded_offset_must_fit_the_selected_sqlite_writer_before_polling(self):
+        too_large = 1 << 63
+
+        class CustomLoader(bt.SQLiteOffsetStore):
+            async def load(self):
+                return too_large
+
+        class WideWriter(CustomLoader):
+            async def advance(self, next_offset):
+                raise AssertionError("This fixture never receives a batch.")
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "cursor.db"
+            bot = AsyncMock(spec=bt.Bot)
+            bot.get_me.return_value = {}
+            router = AsyncMock(spec=bt.Router)
+            bot.call.side_effect = [{"url": ""}, AssertionError("No getUpdates for an invalid cursor.")]
+            with self.assertRaisesRegex(ValueError, "SQLite integer range"):
+                await bt.start_polling(bot, router, offset_store=CustomLoader(path))
+            bot.call.assert_awaited_once_with("getWebhookInfo")
+            router.dispatch.assert_not_awaited()
+            self.assertFalse(path.exists())
+
+            bot.call.side_effect = [{"url": ""}, RuntimeError("end synthetic polling")]
+            with self.assertRaisesRegex(RuntimeError, "end synthetic polling"):
+                await bt.start_polling(bot, router, offset_store=WideWriter(path))
+            self.assertEqual(bot.call.await_args_list[-1].args, ("getUpdates",))
+            self.assertEqual(bot.call.await_args_list[-1].kwargs["offset"], too_large)
+            router.dispatch.assert_not_awaited()
+            self.assertFalse(path.exists())
+
     async def test_polling_does_not_impose_sqlite_limits_on_custom_writer(self):
         class CustomStore(bt.SQLiteOffsetStore):
             async def advance(self, next_offset):
