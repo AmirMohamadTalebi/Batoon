@@ -19,7 +19,8 @@ _MAX_TOKENS = 32
 class CommandTokens:
     """Complete immutable tokens or neutral failure; repr never shows argument text.
 
-    Only Message.command_tokens() parses message syntax. Direct construction
+    Message.command_tokens() and Message.caption_command_tokens() parse the
+    respective message fields. Direct construction
     checks result consistency, not origin, command targeting, or permissions.
     """
 

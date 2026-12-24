@@ -698,6 +698,26 @@ class Message:
         parts = self.text.split(maxsplit=1)
         return _tokenize(parts[1] if len(parts) == 2 else "")
 
+    def caption_command_tokens(self) -> CommandTokens:
+        """Parse bounded quoted caption arguments, without selecting a handler.
+
+        Use the same non-shell grammar and limits as command_tokens(), but
+        read only the caption. This parses addressed syntax without checking
+        bot identity, registration or permissions. caption_command_args
+        remains the separate stripped raw remainder.
+        """
+        caption = self.caption
+        problem = _text_problem(caption)
+        if problem is not None:
+            return CommandTokens(None, problem)
+        from .filters import _command_target_parts_from_parts
+
+        assert type(caption) is str
+        if _command_target_parts_from_parts(_command_text_parts(caption)) is None:
+            return CommandTokens(None, "not_command")
+        parts = caption.split(maxsplit=1)
+        return _tokenize(parts[1] if len(parts) == 2 else "")
+
     def command_int_arg(self, *, minimum: int | None = None, maximum: int | None = None) -> int | None:
         """Parse one decimal argument (up to 64 digits) from command-like text.
 

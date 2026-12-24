@@ -551,3 +551,7 @@ def use_ordered_form_issues() -> None:
         assert_type(issue.reason, FormReason | None)
     assert_type(report.ok, bool)
     assert_type(report.results, dict[str, bt.FormResult[int] | bt.FormResult[str]])
+
+
+def use_caption_command_tokens(message: bt.Message) -> None:
+    assert_type(message.caption_command_tokens(), bt.CommandTokens)
