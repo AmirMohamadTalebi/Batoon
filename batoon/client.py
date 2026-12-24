@@ -390,6 +390,14 @@ class Bot:
                                             or 0x7F <= ord(char) <= 0x9F for char in token)):
             raise ValueError("Bot token must be a single path value, not a URL or text with control characters.")
 
+        if (issubclass(type(http_client), httpx.Client)
+                or (isinstance(http_client, type) and issubclass(http_client, httpx.Client))
+                or (isinstance(http_client, type) and issubclass(http_client, httpx.AsyncClient))):
+            # A synchronous HTTPX client can perform the real POST before
+            # awaiting its non-awaitable result fails. Reject known mistakes
+            # at setup, while retaining structural asynchronous adapters.
+            raise TypeError("http_client must be an httpx.AsyncClient instance, not a synchronous client or class.")
+
         self._token_path = quote(token, safe=":")
         self._api_url = f"{API_BASE_URL}/bot{self._token_path}"
         self._token = token

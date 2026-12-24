@@ -42,6 +42,36 @@ class TypedTokenAndEnvelopeTests(unittest.IsolatedAsyncioTestCase):
         factory.assert_not_called()
         self.assertEqual(self.calls, [])
 
+    async def test_sync_httpx_client_and_unconstructed_classes_are_rejected_at_setup(self):
+        class SyncSubclass(httpx.Client):
+            pass
+
+        class AsyncSubclass(httpx.AsyncClient):
+            pass
+
+        token = "synthetic-private-token"
+        with httpx.Client(transport=httpx.MockTransport(
+            lambda request: self.fail("Setup must not contact the network.")
+        )) as sync_client, patch.object(sync_client, "post") as post:
+            for client in (sync_client, httpx.Client, SyncSubclass, httpx.AsyncClient, AsyncSubclass):
+                with self.subTest(client_type=type(client)), self.assertRaisesRegex(
+                    TypeError, "httpx.AsyncClient instance"
+                ) as caught:
+                    bt.Bot(token, http_client=client)
+                self.assertNotIn(token, str(caught.exception))
+                self.assertIsNone(caught.exception.__context__)
+            post.assert_not_called()
+        self.assertEqual(self.calls, [])
+
+        # Existing injectable async HTTPX clients remain usable.
+        self.reply = lambda request: httpx.Response(200, json={
+            "ok": True, "result": {"id": 17, "is_bot": True, "first_name": "نام"},
+        })
+        bot = bt.Bot(token, http_client=self.http)
+        profile = await bot.get_me_user()
+        self.assertEqual(profile.id, 17)
+        self.assertEqual(len(self.calls), 1)
+
     async def test_trimmed_legacy_style_tokens_and_non_ascii_token_values_stay_in_one_path(self):
         for token in ("123:legacy_ABC-9", "opaqué%+value"):
             self.assertEqual(await bt.Bot(f" \t{token}\n", http_client=self.http).get_me(), {"id": 17})
