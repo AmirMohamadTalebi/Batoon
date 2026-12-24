@@ -343,6 +343,12 @@ def use_passive_payment_filters(app: bt.App) -> None:
     app.on_message(bt.filters.successful_payment)
 
 
+def use_same_thread_reply_filter() -> None:
+    assert_type(bt.filters.reply_to(bt.filters.text, same_thread=True), bt.filters.MessageFilter)
+    assert_type(bt.filters.reply_to(bt.filters.photo, same_chat=True), bt.filters.MessageFilter)
+    bt.filters.reply_to(bt.filters.text, same_thread=1)  # type: ignore[arg-type]
+
+
 def use_command_route_explanation(app: bt.App, router: bt.Router, message: bt.Message) -> None:
     report = assert_type(app.explain_command_route(message, username="MyBot"), bt.CommandRouteExplanation)
     assert_type(router.explain_command_route(message, edited=True), bt.CommandRouteExplanation)

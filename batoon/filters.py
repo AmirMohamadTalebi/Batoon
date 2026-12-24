@@ -514,20 +514,34 @@ def forwarded_from(
     return MessageFilter(matches)
 
 
-def reply_to(condition: MessageFilter, *, same_chat: bool = False) -> MessageFilter:
-    """Match the attached reply; optionally require it to belong to the current chat."""
+def reply_to(
+    condition: MessageFilter, *, same_chat: bool = False, same_thread: bool = False,
+) -> MessageFilter:
+    """Match the attached reply, optionally in the same chat and topic.
+
+    same_thread=True requires an equal numeric destination chat and a present
+    equal integer message_thread_id on both messages. Absent or malformed
+    topic fields do not match. This compares reported metadata only; it is
+    not a permission or authorization check.
+    """
     if not _has_message_matcher(condition):
         raise TypeError("reply_to() requires a message filter with matches(message). Call filter factories first.")
     if type(same_chat) is not bool:
         raise TypeError("reply_to() same_chat must be a boolean.")
+    if type(same_thread) is not bool:
+        raise TypeError("reply_to() same_thread must be a boolean.")
 
     def matches(message: Message) -> bool:
         original = message.reply_to_message
         if original is None:
             return False
-        if same_chat:
+        if same_chat or same_thread:
             chat_id = message.chat_id
             if chat_id is None or original.chat_id != chat_id:
+                return False
+        if same_thread:
+            thread_id = message.message_thread_id
+            if thread_id is None or original.message_thread_id != thread_id:
                 return False
         return _matches_sync(condition, original)
 
