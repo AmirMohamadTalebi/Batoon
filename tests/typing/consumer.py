@@ -994,3 +994,7 @@ def use_form_rewind(draft: bt.FormDraft) -> None:
 
 def use_album_take_items(buffer: bt.MediaGroupBuffer) -> None:
     assert_type(buffer.take_items(1, 2, chat_id=42, media_group_id="album"), tuple[bt.MediaGroupItem, ...])
+
+
+def use_update_admission(gate: bt.MessageRateGate, update: bt.Update) -> None:
+    assert_type(gate.admit_update(update), bt.MessageRateDecision)

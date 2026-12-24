@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from time import monotonic_ns
 from typing import Literal
 
-from .models import CallbackQuery, Chat, Message
+from .models import CallbackQuery, Chat, Message, Update
 
 _AdmissionStatus = Literal["permitted", "limited", "no_current_actor", "capacity"]
 _SECOND = 1_000_000_000
@@ -167,6 +167,39 @@ class MessageRateGate:
             return MessageRateDecision._create("no_current_actor")
         chat_id = message.chat_id
         if type(chat_id) is not int or not -(2**63) <= chat_id < 2**63:
+            return MessageRateDecision._create("no_current_actor")
+        return MessageRateGate._admit_key(self, chat_id, user_id)
+
+    def admit_update(self, update: Update) -> MessageRateDecision:
+        """Consume the same local actor/chat budget from a native Update."""
+        if type(update) is not Update:
+            raise TypeError("A native Update is required.")
+        context = Update.context(update)
+        if context is None or context.kind not in ("message", "edited_message", "callback_query"):
+            return MessageRateDecision._create("no_current_actor")
+        chat_id, user_id = context.chat_id, context.sender_id
+        if (
+            type(chat_id) is not int or not -(2**63) <= chat_id < 2**63
+            or type(user_id) is not int or not -(2**63) <= user_id < 2**63
+            or context.sender_chat_id is not None
+        ):
+            return MessageRateDecision._create("no_current_actor")
+        event: Message | CallbackQuery | None
+        if context.kind == "callback_query":
+            event = update.callback_query
+        else:
+            event = update.message if context.kind == "message" else update.edited_message
+        if event is None or type(event.raw) is not dict:
+            return MessageRateDecision._create("no_current_actor")
+        raw = event.raw
+        sender = raw.get("from")
+        if type(sender) is not dict or type(sender.get("id")) is not int or sender["id"] != user_id:
+            return MessageRateDecision._create("no_current_actor")
+        if context.kind == "callback_query":
+            attached = raw.get("message")
+            if type(attached) is not dict or type(attached.get("chat")) is not dict:
+                return MessageRateDecision._create("no_current_actor")
+        elif raw.get("sender_chat") is not None:
             return MessageRateDecision._create("no_current_actor")
         return MessageRateGate._admit_key(self, chat_id, user_id)
 
