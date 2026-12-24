@@ -16,8 +16,8 @@ from zipfile import ZipFile, ZipInfo
 from build_offline_bundle import LockedWheel, main as build_main, zip_bundle
 from offline_bundle_smoke import main as smoke_main, retain_verified_zip, verify_bundle
 from test_build_offline_bundle import data_for, wheel
-from wheel_smoke import (INSTALL_WITHOUT_NETWORK, NETWORK_GUARD, clean_environment, offline_install_args,
-                         verify_generated_project_layout)
+from wheel_smoke import (INSTALL_WITHOUT_NETWORK, NETWORK_GUARD, clean_environment, main as wheel_main,
+                         offline_install_args, verify_generated_project_layout)
 
 
 class OfflineBundleSmokeTests(unittest.TestCase):
@@ -135,6 +135,28 @@ class OfflineBundleSmokeTests(unittest.TestCase):
                 self.assertNotIn("synthetic-private", errors.getvalue())
         self.assertFalse(output.exists())
         self.assertFalse(missing.exists())
+        self.assertEqual(not_directory.read_bytes(), b"keep")
+
+    def test_wheel_smoke_rejects_bad_local_wheelhouse_before_allocating_scratch(self):
+        missing = self.root / "synthetic-private-missing-wheelhouse"
+        not_directory = self.root / "synthetic-private-file-wheelhouse"
+        not_directory.write_bytes(b"keep")
+        paths = [missing, not_directory]
+        if os.name != "nt":
+            loop = self.root / "synthetic-private-wheelhouse-loop"
+            loop.symlink_to(loop.name)
+            paths.append(loop)
+        for wheelhouse in paths:
+            with (
+                self.subTest(wheelhouse=wheelhouse.name),
+                redirect_stderr(StringIO()) as errors,
+                patch("wheel_smoke.tempfile.TemporaryDirectory",
+                      side_effect=AssertionError("must not allocate scratch")),
+                patch("wheel_smoke.smoke", side_effect=AssertionError("must not start smoke")),
+            ):
+                self.assertEqual(wheel_main(["--wheelhouse", str(wheelhouse)]), 1)
+                self.assertIn("Choose an existing, accessible directory for --wheelhouse.", errors.getvalue())
+                self.assertNotIn("synthetic-private", errors.getvalue())
         self.assertEqual(not_directory.read_bytes(), b"keep")
 
     def test_failed_builder_keeps_stderr_visible_without_echoing_command_paths(self):

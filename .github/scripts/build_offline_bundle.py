@@ -23,7 +23,7 @@ from packaging.tags import Tag
 from packaging.utils import canonicalize_name, parse_wheel_filename
 from packaging.version import Version
 
-from wheel_smoke import verify_batoon_wheel_license, verify_wheel_artifact
+from wheel_smoke import require_wheelhouse_directory, verify_batoon_wheel_license, verify_wheel_artifact
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -398,17 +398,6 @@ def require_regular_wheel(path):
     """Reject nonfiles before a local read, including FIFOs and leaf symlinks."""
     if path.is_symlink() or not path.is_file():
         raise ValueError("Choose a regular, non-symlink input wheel file.")
-
-
-def require_wheelhouse_directory(path):
-    """Diagnose a bad local wheelhouse before inspecting any candidate wheel."""
-    if path is not None:
-        try:
-            if path.is_dir():
-                return
-        except OSError:
-            pass
-        raise ValueError("Choose an existing, accessible directory for --wheelhouse.")
 
 
 def main(argv=None):

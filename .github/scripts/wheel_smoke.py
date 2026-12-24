@@ -82,6 +82,17 @@ def clean_environment():
     return env
 
 
+def require_wheelhouse_directory(path):
+    """Diagnose a bad local wheelhouse before inspecting any candidate wheel."""
+    if path is not None:
+        try:
+            if path.is_dir():
+                return
+        except OSError:
+            pass
+        raise ValueError("Choose an existing, accessible directory for --wheelhouse.")
+
+
 def select_wheel(wheelhouse, expected_version):
     wheels = list(wheelhouse.glob("batoon-*.whl"))
     if len(wheels) != 1:
@@ -428,8 +439,11 @@ def main(argv=None):
     parser.add_argument("--offline-bundle-smoke", action="store_true",
                         help="also smoke-test a transfer ZIP from the exact built wheel")
     args = parser.parse_args(argv)
-    wheelhouse = args.wheelhouse.resolve() if args.wheelhouse is not None else None
     try:
+        require_wheelhouse_directory(args.wheelhouse)
+        # Pass an absolute path to the smoke subprocesses without needing to
+        # resolve symlinks before the wheelhouse diagnostics can run.
+        wheelhouse = args.wheelhouse.absolute() if args.wheelhouse is not None else None
         with tempfile.TemporaryDirectory(prefix="Batoon wheel smoke ") as directory:
             smoke(Path(directory), wheelhouse, args.installed_full_suite, args.type_smoke, args.offline_bundle_smoke)
     except (OSError, ValueError, BadZipFile, subprocess.SubprocessError) as error:
