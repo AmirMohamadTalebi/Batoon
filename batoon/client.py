@@ -847,7 +847,7 @@ class Bot:
         message = Message._from_optional_dict(self, result)
         if message is None:
             raise ResponseError("sendInvoice did not return a valid message.")
-        if type(chat_id) is int and message.chat.id != chat_id:
+        if not _matches_media_destination(chat_id, message.chat.id):
             raise ResponseError("sendInvoice did not return a message from the requested destination.")
         _check_sent_topic("sendInvoice", message.raw, message_thread_id)
         return message
@@ -1318,7 +1318,7 @@ class Bot:
         forwarded = Message._from_optional_dict(self, result)
         if forwarded is None:
             raise ResponseError("forwardMessage did not return a message.")
-        if type(chat_id) is int and forwarded.chat.id != chat_id:
+        if not _matches_media_destination(chat_id, forwarded.chat.id):
             raise ResponseError("forwardMessage did not return a message from the requested destination.")
         return forwarded
 
@@ -1367,7 +1367,7 @@ class Bot:
         """Send text once and return the sent Message instead of the raw dictionary.
 
         Optional reply_to_message_id and message_thread_id must be integers or None.
-        For an integer destination, the returned message must belong to that chat.
+        For an integer or ASCII numeric-string destination, the returned message must belong to that chat.
         """
         self._validate_chat_id(chat_id)
         if not isinstance(text, str):
@@ -1380,7 +1380,7 @@ class Bot:
         sent = Message._from_optional_dict(self, result)
         if sent is None:
             raise ResponseError("sendMessage did not return a message.")
-        if type(chat_id) is int and sent.chat.id != chat_id:
+        if not _matches_media_destination(chat_id, sent.chat.id):
             raise ResponseError("sendMessage did not return a message from the requested destination.")
         _check_sent_topic("sendMessage", sent.raw, params.get("message_thread_id"))
         return sent
