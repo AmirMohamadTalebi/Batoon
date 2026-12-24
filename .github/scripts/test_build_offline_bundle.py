@@ -8,7 +8,7 @@ import stat
 import tempfile
 import unittest
 from unittest.mock import patch
-from zipfile import ZipFile, ZipInfo
+from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 from build_offline_bundle import (
     LOCK, load_locked_wheels, inspect_wheel, parse_lock, validate_targets, verify_source_dependencies, write_bundle, zip_bundle,
@@ -92,6 +92,19 @@ class OfflineBundleTests(unittest.TestCase):
             self.assertEqual(sums.keys(), entries - {"SHA256SUMS"})
             for filename, digest in sums.items():
                 self.assertEqual(digest, sha256(bundle.read(filename)).hexdigest())
+
+    def test_zip_uses_stable_metadata_for_identical_wheel_inputs(self):
+        root = wheel("batoon", requirements=("sample>=1",))
+        dependency = wheel("sample")
+        packed = zip_bundle([root, dependency])
+        self.assertEqual(packed, zip_bundle([dependency, root]))
+        with ZipFile(BytesIO(packed)) as bundle:
+            for entry in bundle.infolist():
+                with self.subTest(entry=entry.filename):
+                    self.assertEqual(entry.date_time, (1980, 1, 1, 0, 0, 0))
+                    self.assertEqual(entry.create_system, 3)
+                    self.assertEqual(entry.external_attr >> 16, stat.S_IFREG | 0o644)
+                    self.assertEqual(entry.compress_type, ZIP_DEFLATED)
 
     def test_interrupted_local_write_cleans_partial_zip_without_replacing_existing(self):
         real_open = Path.open

@@ -16,7 +16,7 @@ import tomllib
 import unicodedata
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, build_opener
-from zipfile import BadZipFile, ZIP_DEFLATED, ZipFile
+from zipfile import BadZipFile, ZIP_DEFLATED, ZipFile, ZipInfo
 
 from packaging.requirements import InvalidRequirement, Requirement
 from packaging.specifiers import SpecifierSet
@@ -365,7 +365,11 @@ def zip_bundle(wheels):
     output = BytesIO()
     with ZipFile(output, "w", ZIP_DEFLATED) as archive:
         for name, content in sorted(files.items()):
-            archive.writestr(name, content)
+            # Keep the ZIP hash independent of builder time, timezone and host permissions.
+            member = ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
+            member.create_system = 3  # Interpret the documented permission bits as Unix modes.
+            member.external_attr = (stat.S_IFREG | 0o644) << 16
+            archive.writestr(member, content, compress_type=ZIP_DEFLATED)
     return output.getvalue()
 
 
