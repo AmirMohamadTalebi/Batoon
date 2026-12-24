@@ -1002,3 +1002,7 @@ def use_update_admission(gate: bt.MessageRateGate, update: bt.Update) -> None:
 
 async def use_message_handle_reply(handle: bt.MessageHandle) -> None:
     assert_type(await handle.reply_text("sample", reply_markup=bt.ReplyKeyboardMarkup(["next"])), bt.Message)
+
+
+def use_state_for_update(app: bt.App, update: bt.Update) -> None:
+    assert_type(app.state_for_update(update), bt.BoundState)

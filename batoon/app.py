@@ -30,6 +30,7 @@ from .state import BoundState, MemoryStateStore, StateStore, _state_key
 from .webhook_receipts import SQLiteWebhookReceiptStore, WebhookClaim, WebhookDispatchOutcome
 
 
+_NATIVE_CALLBACK_MESSAGE = CallbackQuery.message
 _NATIVE_POLLING_DISPATCH = Router.dispatch
 _NATIVE_POLLING_LEASE = Bot._polling_lease
 _NATIVE_OFFSET_METHODS = (
@@ -183,6 +184,35 @@ class App:
     def state_for_ids(self, chat_id: int, user_id: int) -> BoundState:
         """Bind state for known chat/user IDs; no storage or permissions check occurs here."""
         return BoundState(self.state, _state_key(chat_id, user_id))
+
+    def state_for_update(self, update: Update) -> BoundState:
+        """Bind existing chat/user state from one consistent native update."""
+        if type(update) is not Update:
+            raise TypeError("state_for_update expects a native Update.")
+        events = tuple(
+            event for event in (update.message, update.edited_message, update.callback_query)
+            if event is not None
+        )
+        if len(events) != 1:
+            raise ValueError("Update does not provide a usable conversation event.")
+        event = events[0]
+        if type(event) not in (Message, CallbackQuery):
+            raise ValueError("Update does not provide a native conversation event.")
+        if event._bot is not self.bot:
+            raise ValueError("This Update belongs to a different Bot instance.")
+        if type(event) is CallbackQuery and getattr_static(event, "message", None) is not _NATIVE_CALLBACK_MESSAGE:
+            raise ValueError("Callback state requires the native attached Message accessor.")
+        context = Update.context(update)
+        if (
+            context is None or context.kind not in ("message", "edited_message", "callback_query")
+            or context.sender_chat_id is not None or type(context.chat_id) is not int
+            or type(context.sender_id) is not int
+        ):
+            raise ValueError("Update does not provide usable conversation identifiers.")
+        bound = App.state_for(self, event)
+        if bound._key != (context.chat_id, context.sender_id):
+            raise ValueError("Update conversation identifiers disagree.")
+        return bound
 
     def include_router(self, router: Router) -> None:
         """Copy a configured section into this App's Router."""
