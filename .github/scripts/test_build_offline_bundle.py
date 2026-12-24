@@ -219,17 +219,24 @@ class OfflineBundleTests(unittest.TestCase):
         filename, data = data_for("sample")
         digest = sha256(data).hexdigest()
         locks = parse_lock(f"{filename} {digest} https://files.pythonhosted.org/packages/{filename}")
-        with tempfile.TemporaryDirectory() as directory, patch(
+        with tempfile.TemporaryDirectory(prefix="synthetic-private-wheel-cache-") as directory, patch(
             "build_offline_bundle.build_opener", side_effect=AssertionError("no network")
         ):
             root = Path(directory)
             expected = root / filename
             (root / "unrelated-private-file.txt").write_text("synthetic only", encoding="utf-8")
-            with self.assertRaisesRegex(ValueError, "missing"):
+            with self.assertRaisesRegex(ValueError, "missing") as missing:
                 load_locked_wheels(locks, root)
             expected.write_bytes(b"tampered")
-            with self.assertRaisesRegex(ValueError, "SHA-256"):
+            with self.assertRaisesRegex(ValueError, "SHA-256") as mismatched:
                 load_locked_wheels(locks, root)
+            with (patch.object(Path, "read_bytes", side_effect=PermissionError("synthetic-private-read")),
+                  self.assertRaisesRegex(ValueError, "Could not read") as unreadable):
+                load_locked_wheels(locks, root)
+            for problem in (missing, mismatched, unreadable):
+                self.assertIn(filename, str(problem.exception))
+                self.assertNotIn("synthetic-private", str(problem.exception))
+                self.assertIsNone(problem.exception.__context__)
             expected.write_bytes(data)
             self.assertEqual([item.filename for item in load_locked_wheels(locks, root)], [filename])
 

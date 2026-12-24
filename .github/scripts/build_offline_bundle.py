@@ -334,18 +334,28 @@ def load_locked_wheels(locks, wheelhouse=None):
     opener = build_opener(ProxyHandler({}), NoRedirect()) if wheelhouse is None else None
     wheels = []
     for lock in locks:
-        if wheelhouse is None:
-            assert opener is not None
-            with opener.open(lock.url, timeout=30) as stream:
-                data = stream.read()
-        else:
-            path = wheelhouse / lock.filename
-            if path.is_symlink() or not path.is_file():
-                raise ValueError("Local wheelhouse is missing an expected runtime wheel.")
-            data = path.read_bytes()
+        filename = lock.filename
+        if not WHEEL_FILENAME.fullmatch(filename):
+            raise ValueError("Invalid locked runtime wheel filename.")
+        try:
+            if wheelhouse is None:
+                assert opener is not None
+                with opener.open(lock.url, timeout=30) as stream:
+                    data = stream.read()
+            else:
+                path = wheelhouse / filename
+                if path.is_symlink() or not path.is_file():
+                    raise ValueError(f"Local wheelhouse is missing a regular runtime wheel: {filename}.")
+                data = path.read_bytes()
+        except OSError:
+            # Identify the public lock entry, not the local path, URL, or nested error.
+            data = None
+        if data is None:
+            action = "download" if wheelhouse is None else "read"
+            raise ValueError(f"Could not {action} the locked runtime wheel: {filename}.")
         if sha256(data).hexdigest() != lock.digest:
-            raise ValueError("Runtime wheel failed its pinned SHA-256 check.")
-        wheels.append(inspect_wheel(lock.filename, data))
+            raise ValueError(f"Runtime wheel failed its pinned SHA-256 check: {filename}.")
+        wheels.append(inspect_wheel(filename, data))
     return wheels
 
 
