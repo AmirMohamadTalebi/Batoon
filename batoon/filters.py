@@ -8,7 +8,7 @@ from typing import Any, Literal, TypeGuard, cast, get_args
 
 from ._persian_letters import _fold_persian_letters
 from .locale import _normalized_tag
-from .models import Chat, Message, User, WebAppData, _MediaKind, _command_text_parts, _media_size, _valid_wire_identifier
+from .models import Chat, Message, User, WebAppData, _MediaKind, _bounded_command_target, _command_text_parts, _media_size, _valid_wire_identifier
 
 
 def _sync_filter_result(result: object) -> bool:
@@ -418,6 +418,30 @@ def caption_command(name: str, *, username: str | None = None) -> MessageFilter:
         return command.casefold() == key and (
             target is None or (known_username is not None and target.casefold() == known_username)
         )
+
+    return MessageFilter(matches)
+
+
+def command_for(username: str, *, include_unaddressed: bool = True) -> MessageFilter:
+    """Match bounded text commands addressed to a caller-supplied bot username.
+
+    An unaddressed command matches only when explicitly allowed. No caption
+    fallback, routing registration, identity discovery or authorization.
+    """
+    if type(username) is not str:
+        raise TypeError("Command username must be a plain string.")
+    if type(include_unaddressed) is not bool:
+        raise TypeError("include_unaddressed must be a boolean.")
+    if _bounded_sender_label(username) is None or not _is_bare_username(username):
+        raise ValueError("Command username must be a valid bounded bare username.")
+    key = username.casefold()
+
+    def matches(message: Message) -> bool:
+        parts = _bounded_command_target(message.text)
+        if parts is None:
+            return False
+        _, target = parts
+        return include_unaddressed if target is None else target.casefold() == key
 
     return MessageFilter(matches)
 

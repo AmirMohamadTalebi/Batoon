@@ -43,7 +43,7 @@ _PARTIAL_PLACEHOLDER = getattr(functools, "Placeholder", None)
 _MESSAGE_FILTER_FACTORIES = (
     MessageFilter, _filters.Regex, _filters.all_of, _filters.any_of, _filters.chat_id, _filters.chat_ids,
     _filters.chat_threads, _filters.chat_type, _filters.emoji, _filters.entity, _filters.forwarded_from,
-    _filters.caption_command, _filters.media_group_id, _filters.media_types,
+    _filters.caption_command, _filters.command_for, _filters.media_group_id, _filters.media_types,
     _filters.joined_member_ids, _filters.left_member_ids,
     _filters.regex, _filters.reply_to, _filters.reply_to_id, _filters.reply_to_current_sender,
     _filters.sender_chat_id, _filters.sender_chat_ids,

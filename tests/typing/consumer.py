@@ -980,3 +980,9 @@ async def use_form_draft(schema: bt.FormSchema, state: bt.BoundState) -> None:
     assert_type(step.draft, bt.FormDraft | None)
     if step.draft is not None:
         await state.update_data(step.draft.values, expected="collect")
+
+
+def use_command_for_filter(message: bt.Message) -> None:
+    condition = assert_type(bt.filters.command_for("MyBot", include_unaddressed=False), bt.filters.MessageFilter)
+    assert_type(condition.matches(message), bool)
+    bt.filters.command_for("MyBot", include_unaddressed=1)  # type: ignore[arg-type]
