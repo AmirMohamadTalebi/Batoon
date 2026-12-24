@@ -6,6 +6,7 @@ from inspect import CO_VARARGS, CORO_CREATED, getcoroutinestate, isawaitable
 from types import AsyncGeneratorType, CoroutineType, FunctionType, GeneratorType, MethodType
 from typing import Any, Literal, TypeGuard, cast
 
+from .locale import _normalized_tag
 from .models import Message, _media_size
 
 
@@ -409,6 +410,36 @@ def sender_is_bot(value: bool) -> MessageFilter:
     def matches(message: Message) -> bool:
         sender = message.sender
         return sender is not None and sender.is_bot is value
+
+    return MessageFilter(matches)
+
+
+def sender_language(tag: str, *, primary: bool = False) -> MessageFilter:
+    """Match the current user's explicit language hint, not an inferred identity.
+
+    Uses the same narrow, ASCII language[-Script][-REGION] syntax as
+    LocaleCatalog; case-insensitive exact tags match by default. With
+    primary=True, compare only both primary language subtags: a configured
+    fa-IR then matches fa or fa-AF, for example. It does not choose a fallback
+    language, infer nationality or permission, or inspect a forwarded sender,
+    sender chat or destination. Missing or invalid current sender hints do
+    not match; a bot sender's valid hint is treated the same as any other.
+    """
+    if type(tag) is not str:
+        raise TypeError("Sender language tag must be a plain string.")
+    if type(primary) is not bool:
+        raise TypeError("Sender language primary must be a boolean.")
+    normalized = _normalized_tag(tag)
+    if normalized is None:
+        raise ValueError("Sender language requires a valid ASCII language, script, or region tag.")
+    configured = normalized.split("-", 1)[0] if primary else normalized
+
+    def matches(message: Message) -> bool:
+        sender = message.sender
+        actual = _normalized_tag(sender.language_code) if sender is not None else None
+        if actual is None:
+            return False
+        return (actual.split("-", 1)[0] if primary else actual) == configured
 
     return MessageFilter(matches)
 

@@ -321,3 +321,17 @@ def use_split_text() -> None:
     assert_type("".join(parts), str)
     bt.split_text("text", max_chars="3")  # type: ignore[arg-type]
     bt.split_text("text", 3)  # type: ignore[misc]
+
+
+def use_sender_language_filter(router: bt.Router, message: bt.Message) -> None:
+    exact = assert_type(bt.filters.sender_language("fa-IR"), bt.filters.MessageFilter)
+    primary = assert_type(bt.filters.sender_language("fa", primary=True), bt.filters.MessageFilter)
+    assert_type(exact.matches(message), bool)
+    assert_type(primary & bt.filters.private, bt.filters.MessageFilter)
+
+    @router.on_message(primary)
+    async def selected(event: bt.Message) -> None:
+        await event.reply("سلام")
+
+    bt.filters.sender_language(None)  # type: ignore[arg-type]
+    bt.filters.sender_language("fa", primary="yes")  # type: ignore[arg-type]
