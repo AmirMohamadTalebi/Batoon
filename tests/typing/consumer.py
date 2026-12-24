@@ -569,3 +569,7 @@ def use_callback_group_helpers(callback: bt.CallbackQuery) -> None:
     assert_type(callback.message_thread_id, int | None)
     assert_type(callback.is_for_message(71, chat_id=42, thread_id=7), bool)
     assert_type(callback.group_int("cat", minimum=1, maximum=3), int | None)
+
+
+def use_rename_callbacks(menu: bt.InlineKeyboard, labels: dict[str, str]) -> None:
+    assert_type(menu.rename_callbacks(labels), bt.InlineKeyboard)

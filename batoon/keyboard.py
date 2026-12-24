@@ -339,6 +339,46 @@ class InlineKeyboard:
             for row in self._rows
         ))
 
+    def rename_callbacks(self, labels: dict[str, str]) -> Self:
+        """Return a new layout with selected literal callbacks relabeled.
+
+        Keep the original callback data and style. This does not edit a
+        remote message, authorize clicks, or invalidate earlier deliveries.
+        """
+        if type(labels) is not dict:
+            raise TypeError("Inline callback labels must be a plain dictionary.")
+        if len(labels) > 256:
+            raise ValueError("An inline keyboard accepts at most 256 callback labels.")
+        selected: dict[str, str] = {}
+        total_bytes = 0
+        for data, label in labels.items():
+            if type(data) is not str or type(label) is not str:
+                raise TypeError("Inline callback keys and labels must be plain strings.")
+            _check_callback_data(data)
+            if len(label) > 4096:
+                raise ValueError("An inline callback label exceeds the text limit.")
+            _check_button_text(label, "Inline callback label")
+            total_bytes += len(data.encode("utf-8")) + len(label.encode("utf-8"))
+            if total_bytes > 512 * 1024:
+                raise ValueError("Inline callback labels exceed the total text limit.")
+            selected[data] = label
+        if not selected:
+            return self.copy()
+
+        def rename(button: InlineButton) -> InlineButton:
+            callback = button.callback_data
+            if callback is None:
+                return button
+            key = str.__str__(callback)
+            if key not in selected:
+                return button
+            return InlineButton.callback(selected[key], callback, style=button.style)
+
+        return type(self)(*(
+            InlineRow(*(rename(button) for button in row.buttons))
+            for row in self._rows
+        ))
+
     def row(self, *buttons: InlineButton) -> Self:
         self._rows.append(InlineRow(*buttons))
         return self
