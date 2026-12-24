@@ -4,7 +4,7 @@ from enum import StrEnum
 from unittest.mock import AsyncMock
 
 import batoon as bt
-from batoon.keyboard import callback_value
+from batoon.keyboard import callback_int, callback_value
 
 
 class GroupedCallbackPayloadTests(unittest.IsolatedAsyncioTestCase):
@@ -32,6 +32,61 @@ class GroupedCallbackPayloadTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIsNone(callback_value(data, namespace="catalog"))
         self.assertEqual(callback_value("catalog: ", namespace="catalog"), " ")
         self.assertEqual(callback_value("catalog::second", namespace="catalog"), ":second")
+
+    def test_callback_int_decodes_real_generated_ids_with_inclusive_bounds(self):
+        for number in (-17, 0, 17, 10**55):
+            button = bt.InlineButton.callback_group("کالا", "catalog", number)
+            self.assertEqual(callback_int(button.callback_data, namespace="catalog",
+                                          minimum=number, maximum=number), number)
+            self.assertIsNone(callback_int(button.callback_data, namespace="catalog",
+                                           minimum=number + 1, maximum=number + 2))
+        button = bt.InlineButton.callback_group("کالا", "ش" * 31, 1)
+        self.assertEqual(callback_int(button.callback_data, namespace="ش" * 31,
+                                      minimum=1, maximum=1), 1)
+
+    def test_callback_int_rejects_noncanonical_untrusted_numbers_without_changing_text_helper(self):
+        for data in (
+            None, 17, True, b"catalog:1", "other:1", "catalog:", "catalog:01", "catalog:-0",
+            "catalog:-01", "catalog:+1", "catalog: 1", "catalog:1 ", "catalog:1:2",
+            "catalog:1.0", "catalog:١", "catalog:۱", "catalog:1_0", "catalog:1\n",
+            "catalog:\ud800", "catalog:" + "9" * 57, "catalog:101", "catalog:-101",
+        ):
+            with self.subTest(data=data):
+                self.assertIsNone(callback_int(data, namespace="catalog", minimum=-100, maximum=100))
+        self.assertEqual(callback_value("catalog:01", namespace="catalog"), "01")
+
+    def test_callback_int_invalid_bounds_are_explicit_programmer_errors(self):
+        class Deceptive(int):
+            pass
+
+        for minimum, maximum, error in (
+            (True, 1, TypeError), (0, False, TypeError), (None, 1, TypeError),
+            (0, 1.5, TypeError), (Deceptive(0), 1, TypeError), (2, 1, ValueError),
+        ):
+            with self.subTest(minimum=minimum, maximum=maximum), self.assertRaises(error):
+                callback_int("catalog:1", namespace="catalog", minimum=minimum, maximum=maximum)
+        with self.assertRaisesRegex(ValueError, "namespace"):
+            callback_int("catalog:1", namespace="bad:scope", minimum=1, maximum=10)
+
+    async def test_real_catalog_navigation_reads_current_page_without_network(self):
+        buttons = [bt.InlineButton.callback_group("کالا", "catalog-item", n) for n in range(1, 6)]
+        menu = bt.InlineKeyboard.paginate(buttons, namespace="catalog-page", page=2, page_size=2)
+        arrows = menu.to_dict()["inline_keyboard"][-1]
+        bot = AsyncMock(spec=bt.Bot)
+        app = bt.App(bot)
+        pages = []
+
+        @app.callback_group("catalog-page")
+        async def change_page(callback, value):
+            # Real applications must still check sender/chat/message ownership.
+            pages.append(callback_int(callback.data, namespace="catalog-page", minimum=1, maximum=3))
+
+        for update_id, data in enumerate(
+            [arrows[0]["callback_data"], arrows[1]["callback_data"], "catalog-page:4", "catalog-page:02"], 1,
+        ):
+            await app.dispatch({"update_id": update_id, "callback_query": {"id": "test", "data": data}})
+        self.assertEqual(pages, [1, 3, None, None])
+        self.assertFalse(bot.mock_calls)
 
     def test_valid_utf8_boundary_uses_bytes_and_bad_values_do_not_echo_data(self):
         namespace = "ش" * 31

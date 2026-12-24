@@ -72,6 +72,31 @@ def callback_value(data: object, *, namespace: str) -> str | None:
     return None
 
 
+def callback_int(data: object, *, namespace: str, minimum: int, maximum: int) -> int | None:
+    """Parse a grouped callback's canonical decimal value within inclusive bounds.
+
+    Match the spelling produced by callback_group(..., value=int) and pagination.
+    Invalid incoming data returns None. This does not authorize the click or
+    establish that the referenced page/item is still available.
+    """
+    if type(minimum) is not int or type(maximum) is not int:
+        raise TypeError("Callback integer bounds must be integers.")
+    if minimum > maximum:
+        raise ValueError("Callback integer minimum must not exceed maximum.")
+    value = callback_value(data, namespace=namespace)
+    if value is None:
+        return None
+    negative = value.startswith("-")
+    digits = value[1:] if negative else value
+    if not digits.isascii() or not digits.isdecimal():
+        return None
+    if digits.startswith("0") and (negative or len(digits) > 1):
+        return None
+    # callback_value has bounded the complete UTF-8 data to 64 bytes.
+    number = int(value)
+    return number if minimum <= number <= maximum else None
+
+
 def _check_button_text(value: object, label: str) -> None:
     if not isinstance(value, str):
         raise TypeError(f"{label} must be a string.")
