@@ -1060,3 +1060,12 @@ def use_reply_choice_correlated(menu: bt.ReplyChoiceMenu, message: bt.Message, b
 
 def use_rate_gate_inspection(gate: bt.MessageRateGate) -> None:
     assert_type(gate.inspect(chat_id=42, user_id=7), bt.MessageRateDecision)
+
+
+def use_inline_multi_select(menu: bt.InlineMultiSelect) -> None:
+    assert_type(menu.labels, dict[int, str])
+    assert_type(menu.selected, tuple[int, ...])
+    assert_type(menu.ready, bool)
+    assert_type(menu.keyboard(), bt.InlineKeyboard)
+    step = assert_type(menu.toggle("choose:1:5", next_revision=2), bt.InlineMultiSelectStep)
+    assert_type(step.menu, bt.InlineMultiSelect | None)

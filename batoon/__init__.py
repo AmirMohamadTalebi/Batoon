@@ -10,6 +10,7 @@ from .workflow_spec import WorkflowCaseReport, WorkflowSpec
 from .app import App
 from .command_menu_diff import CommandMenuDiff
 from .callback_revision import CallbackRevision, CallbackRevisionResult
+from .inline_multi_select import InlineMultiSelect, InlineMultiSelectStep
 from .inline_menu_binding import InlineMenuBinding, InlineMenuResult
 from .prompt_binding import PromptBinding, PromptResult
 from .callback_acknowledgement import CallbackAcknowledgement, CallbackAcknowledgementPhase
@@ -60,7 +61,7 @@ __all__ = [
     "FileDownloadBatch", "FileDownloadBatchPhase", "FileDownloadReceipt",
     "ProjectStores",
     "PollingRetryDecision", "explain_polling_retry",
-    "CallbackRevision", "CallbackRevisionResult", "InlineMenuBinding", "InlineMenuResult", "PromptBinding", "PromptResult",
+    "CallbackRevision", "CallbackRevisionResult", "InlineMultiSelect", "InlineMultiSelectStep", "InlineMenuBinding", "InlineMenuResult", "PromptBinding", "PromptResult",
     "CallbackAcknowledgement", "CallbackAcknowledgementPhase",
     "WebAppJSONResult",
     "FormField", "FormResult",
