@@ -77,7 +77,7 @@ def _require_message_handler(handler: object, decorator: str) -> None:
         )
     if not callable(handler):
         raise TypeError(f"{decorator} expects a callable message handler.")
-    _require_handler_arity(handler, decorator, ("message",))
+    _require_awaitable_signature(handler, f"{decorator} handler", ("message",))
 
 
 def _require_callback_handler(handler: object, decorator: str, *, grouped: bool = False) -> None:
@@ -85,10 +85,12 @@ def _require_callback_handler(handler: object, decorator: str, *, grouped: bool 
         raise TypeError(f"{decorator} does not accept message filters. Register an async callback handler instead.")
     if not callable(handler):
         raise TypeError(f"{decorator} expects an async handler.")
-    _require_handler_arity(handler, decorator, ("callback", "value") if grouped else ("callback",))
+    _require_awaitable_signature(
+        handler, f"{decorator} handler", ("callback", "value") if grouped else ("callback",),
+    )
 
 
-def _require_handler_arity(handler: object, decorator: str, arguments: tuple[str, ...]) -> None:
+def _require_awaitable_signature(handler: object, label: str, arguments: tuple[str, ...]) -> None:
     # An exact partial does not change the result type of its underlying function.
     # Do not unwrap subclasses or infer arity through partial argument binding.
     positional = len(arguments)
@@ -103,7 +105,7 @@ def _require_handler_arity(handler: object, decorator: str, arguments: tuple[str
         return
     code = function.__code__
     if code.co_flags & CO_ASYNC_GENERATOR:
-        raise TypeError(f"{decorator} handler must be awaitable, not an async generator. Use return instead of yield.")
+        raise TypeError(f"{label} must be awaitable, not an async generator. Use return instead of yield.")
     if is_partial:
         return
     defaults = function.__defaults__
@@ -114,7 +116,7 @@ def _require_handler_arity(handler: object, decorator: str, arguments: tuple[str
             or any(keyword_defaults is None or not dict.__contains__(keyword_defaults, name)
                    for name in keyword_only)):
         expected = ", ".join(arguments)
-        raise TypeError(f"{decorator} handler must accept ({expected}) without other required arguments.")
+        raise TypeError(f"{label} must accept ({expected}) without other required arguments.")
 
 
 @dataclass(frozen=True, slots=True)
@@ -168,6 +170,7 @@ def _polling_writer(store: OffsetStore) -> Callable[[int], Awaitable[None]]:
     persist = getattr(store, method, None)
     if not callable(persist):
         raise TypeError(f"Polling offset store must provide a callable {method}() method.")
+    _require_awaitable_signature(persist, f"Polling offset store {method}()", ("next_offset",))
     return persist
 
 
@@ -184,7 +187,9 @@ def _polling_store_options(store: OffsetStore | None) -> _PollingStoreOptions:
     load = getattr(store, "load", None)
     if not callable(load):
         raise TypeError("Polling offset store must provide a callable load() method.")
-    # Bind the selected writer once before entering the managed client.
+    _require_awaitable_signature(load, "Polling offset store load()", ())
+    # Bind the selected writer once before entering the managed client. An
+    # invalid writer must not fail only after an update has been handled.
     return {"store_methods": (load, _polling_writer(store))}
 
 
@@ -540,7 +545,7 @@ class Router:
                 raise ValueError("Duplicate on_pre_checkout_query handler.")
             if _is_message_filter_factory(pre_checkout_handler):
                 raise TypeError("on_pre_checkout_query does not accept message filters. Register an async pre-checkout handler instead.")
-            _require_handler_arity(pre_checkout_handler, "on_pre_checkout_query", ("query",))
+            _require_awaitable_signature(pre_checkout_handler, "on_pre_checkout_query handler", ("query",))
             self._pre_checkout = pre_checkout_handler
             return pre_checkout_handler
 
@@ -751,7 +756,7 @@ def _validate_polling_error_handler(on_error: PollingErrorHandler | None) -> Non
         raise TypeError("Polling on_error must be callable. Pass the handler itself, not its result.")
     if _is_message_filter_factory(on_error):
         raise TypeError("Polling on_error does not accept message filter factories. Pass an async error reporter.")
-    _require_handler_arity(on_error, "Polling on_error", ("update_id", "error"))
+    _require_awaitable_signature(on_error, "Polling on_error handler", ("update_id", "error"))
 
 
 async def start_polling(

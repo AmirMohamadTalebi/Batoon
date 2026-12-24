@@ -5,6 +5,7 @@ import tempfile
 import threading
 import unittest
 from contextlib import closing
+from functools import partial
 from pathlib import Path
 from unittest.mock import AsyncMock
 
@@ -158,6 +159,56 @@ class AtomicOffsetTests(unittest.IsolatedAsyncioTestCase):
             if method != "load":
                 store.load.assert_not_awaited()
         self.assertEqual(bot.mock_calls, [])
+
+    async def test_invalid_store_signatures_are_rejected_before_polling_lifecycle(self):
+        class Legacy:
+            def __init__(self):
+                self.load = AsyncMock(return_value=None)
+                self.save = AsyncMock()
+
+        class Atomic(Legacy, bt.AdvancingOffsetStore):
+            async def advance(self, next_offset):
+                raise AssertionError("Unexpected call")
+
+        async def requires_extra_argument(*, missing):
+            self.fail("An invalid store method must not run")
+
+        async def wrong_arity():
+            self.fail("An invalid store writer must not run")
+
+        generator_body = AsyncMock()
+
+        async def generator(*args):
+            await generator_body()
+            yield 1
+
+        bot = AsyncMock(spec=bt.Bot)
+        app = bt.App(bot)
+        for cls, method, incompatible in (
+            (Legacy, "load", requires_extra_argument),
+            (Legacy, "save", wrong_arity),
+            (Atomic, "advance", wrong_arity),
+        ):
+            for replacement, reason in (
+                (incompatible, "must accept"),
+                (generator, "not an async generator"),
+                (partial(generator), "not an async generator"),
+            ):
+                store = cls()
+                setattr(store, method, replacement)
+                for entry in (
+                    app.start,
+                    lambda **kw: bt.start_polling(bot, app.router, **kw),
+                    lambda **kw: asyncio.to_thread(bt.run_polling, bot, app.router, **kw),
+                    lambda **kw: asyncio.to_thread(app.run, **kw),
+                ):
+                    with self.subTest(method=method, reason=reason):
+                        with self.assertRaisesRegex(TypeError, rf"offset store {method}\(\).*{reason}"):
+                            await entry(offset_store=store)
+                if method != "load":
+                    store.load.assert_not_called()
+        self.assertEqual(bot.mock_calls, [])
+        generator_body.assert_not_called()
 
     async def test_polling_respects_legacy_sqlite_save_overrides_until_advance_is_overridden(self):
         class Legacy(bt.SQLiteOffsetStore):
