@@ -265,3 +265,31 @@ class AtomicOffsetTests(unittest.IsolatedAsyncioTestCase):
                         await bt.App(bt.Bot("TEST", http_client=http)).start(offset_store=store)
                 self.assertEqual(calls, expected)
                 self.assertEqual(await other.load(), ending)
+
+    async def test_polling_respects_instance_save_hook_until_advance_is_also_replaced(self):
+        for explicit_advance in (False, True):
+            with self.subTest(explicit_advance=explicit_advance), tempfile.TemporaryDirectory() as temp:
+                path = Path(temp) / "cursor.db"
+                store = bt.SQLiteOffsetStore(path)
+                save, advance = AsyncMock(), AsyncMock()
+                store.save = save
+                if explicit_advance:
+                    store.advance = advance
+                bot = AsyncMock(spec=bt.Bot)
+                bot.get_me.return_value = {}
+                bot.call.side_effect = [
+                    {"url": ""}, [{"update_id": 4}], RuntimeError("end synthetic polling"),
+                ]
+                router = AsyncMock(spec=bt.Router)
+
+                with self.assertRaisesRegex(RuntimeError, "end synthetic polling"):
+                    await bt.start_polling(bot, router, offset_store=store)
+
+                router.dispatch.assert_awaited_once()
+                if explicit_advance:
+                    advance.assert_awaited_once_with(5)
+                    save.assert_not_called()
+                else:
+                    save.assert_awaited_once_with(5)
+                    advance.assert_not_called()
+                self.assertIsNone(await bt.SQLiteOffsetStore(path).load())

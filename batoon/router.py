@@ -200,10 +200,12 @@ def _polling_writer(store: OffsetStore) -> Callable[[int], Awaitable[None]]:
     method = "save"
     if isinstance(store, AdvancingOffsetStore):
         cls = type(store)
-        # Existing SQLite subclasses may use save() for their own persistence or hooks.
-        # Resolve inherited overrides as well; only a custom advance() supersedes them.
-        if not (issubclass(cls, SQLiteOffsetStore) and cls.save is not SQLiteOffsetStore.save
-                and cls.advance is SQLiteOffsetStore.advance):
+        # Honor legacy save() hooks on either the class or this particular store
+        # unless the caller also provided a custom advance(). Inspect without
+        # invoking a descriptor for the method that will not be used.
+        if not (issubclass(cls, SQLiteOffsetStore)
+                and getattr_static(store, "save", None) is not SQLiteOffsetStore.save
+                and getattr_static(store, "advance", None) is SQLiteOffsetStore.advance):
             method = "advance"
     persist = getattr(store, method, None)
     if not callable(persist):
