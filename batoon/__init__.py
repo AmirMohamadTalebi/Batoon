@@ -26,6 +26,7 @@ from .models import (
 )
 from .invoices import LabeledPrice
 from .locale import LocaleCatalog
+from .webhook_body import parse_webhook_body
 from .message_revision_tracker import MessageRevisionObservation, MessageRevisionTracker
 from .reply_choice_menu import ReplyChoiceMenu
 from .message_rate_gate import MessageRateDecision, MessageRateGate
@@ -54,6 +55,7 @@ __all__ = [
     "WorkflowSpec", "ActionSpec", "FilterSpec", "CallbackLane", "CommandRoute", "CommandRouteExplanation", "MessageLane", "RouteManifest", "RouteSummary",
     "LabeledPrice",
     "LocaleCatalog",
+    "parse_webhook_body",
     "MessageRevisionObservation", "MessageRevisionTracker",
     "ReplyChoiceMenu",
     "MessageRateDecision", "MessageRateGate",

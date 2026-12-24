@@ -640,3 +640,11 @@ async def use_file_download_batch(bot: bt.Bot, destination: Path) -> None:
         assert_type(receipt.file_index, int)
         assert_type(receipt.path, Path)
         assert_type(receipt.reserved_max_size, int)
+
+
+def use_webhook_body(app: bt.App, body: bytes) -> bt.Update:
+    from typing import Any
+
+    payload = assert_type(bt.parse_webhook_body(body, max_bytes=65536), dict[str, Any])
+    assert_type(app.validate_update_payload(payload), int)
+    return assert_type(app.parse_update(payload), bt.Update)
