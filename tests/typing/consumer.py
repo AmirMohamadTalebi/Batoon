@@ -875,3 +875,11 @@ def use_chat_permission_report(member: bt.ChatMember) -> None:
     assert_type(report.denied, tuple[bt.ChatPermissionName, ...])
     assert_type(report.unknown, tuple[bt.ChatPermissionName, ...])
     assert_type(report.all_granted, bool)
+
+
+def use_command_menu_diff(app: bt.App, current: list[bt.BotCommand]) -> None:
+    report = assert_type(app.command_menu_diff(current), bt.CommandMenuDiff)
+    assert_type(report.added, tuple[str, ...])
+    assert_type(report.changed, tuple[str, ...])
+    assert_type(report.order_changed, bool)
+    assert_type(report.has_changes, bool)

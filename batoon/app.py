@@ -7,6 +7,7 @@ import httpx
 
 from .client import Bot, ResponseError, _add_cleanup_note
 from .filters import MessageFilter
+from .command_menu_diff import CommandMenuDiff, _snapshot as _command_menu_snapshot
 from .models import (
     BotCommand, CallbackQuery, Chat, Message, Update, User,
     _raw_update_problem, _valid_callback_fields,
@@ -210,6 +211,19 @@ class App:
     def command_menu(self) -> list[BotCommand]:
         """Return the Router's local preview; the caller decides whether to publish it."""
         return self.router.command_menu()
+
+    def command_menu_diff(self, current: list[BotCommand]) -> CommandMenuDiff:
+        """Compare a caller-supplied snapshot with the local intended menu.
+
+        Each plain list is capped at 256 entries. No fetching, publishing or
+        freshness/authorization check occurs. An empty intended menu reports
+        removals but does not change the existing explicit clear policy.
+        """
+        if type(self) is not App or type(self.router) is not Router:
+            raise TypeError("Command menu comparison requires a native App and Router.")
+        snapshot = _command_menu_snapshot(current)
+        desired = _command_menu_snapshot(Router.command_menu(self.router))
+        return CommandMenuDiff._create(snapshot, desired)
 
     async def publish_command_menu(self, *, clear_if_empty: bool = False) -> bool:
         """Replace the bot's menu explicitly; an empty preview normally sends nothing."""

@@ -7,6 +7,7 @@ from .form_schema import FormIssue, FormSchema, FormSchemaResult
 from .date_range import DateRangeResult, validate_date_range
 from .workflow_spec import WorkflowCaseReport, WorkflowSpec
 from .app import App
+from .command_menu_diff import CommandMenuDiff
 from .callback_revision import CallbackRevision, CallbackRevisionResult
 from .inline_menu_binding import InlineMenuBinding, InlineMenuResult
 from .prompt_binding import PromptBinding, PromptResult
@@ -74,7 +75,7 @@ __all__ = [
     "MessageRateDecision", "MessageRateGate",
     "split_text",
     "TextMetrics", "measure_text",
-    "CommandTokens", "CommandOptions", "CommandOptionsResult",
+    "CommandMenuDiff", "CommandTokens", "CommandOptions", "CommandOptionsResult",
     "AlbumPhoto", "AlbumVideo",
     "APIError", "App", "BatoonError", "Bot", "BotCommand", "ButtonStyle", "CallbackQuery", "Chat", "ChatAction",
     "ChatFullInfo", "ChatMember", "ChatPermissionName", "ChatPermissionReport", "ChatPhoto", "Document", "InlineButton",
