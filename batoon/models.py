@@ -636,6 +636,35 @@ class Message:
         parts = self._command_parts()
         return parts[1] if parts is not None else ""
 
+    def command_int_arg(self, *, minimum: int | None = None, maximum: int | None = None) -> int | None:
+        """Parse one decimal argument (up to 64 digits) from command-like text.
+
+        Accept an optional ASCII sign and Unicode decimal digits. Return None
+        for absent, malformed, oversized or out-of-range arguments. Bounds are
+        inclusive. This does not select a registered command, verify the target
+        bot, or grant permission to act.
+        """
+        for bound in (minimum, maximum):
+            if bound is not None and type(bound) is not int:
+                raise TypeError("Command argument bounds must be integers or None.")
+        if minimum is not None and maximum is not None and minimum > maximum:
+            raise ValueError("Command argument minimum cannot exceed maximum.")
+
+        # Use the same local command syntax as Router, without creating an
+        # import cycle at module initialization or matching bot identity.
+        from .filters import _command_target_parts
+
+        if _command_target_parts(self) is None:
+            return None
+        argument = self.command_args
+        digits = argument[1:] if argument.startswith(("+", "-")) else argument
+        if not 1 <= len(digits) <= 64 or not digits.isdecimal():
+            return None
+        value = int(argument)
+        if (minimum is not None and value < minimum) or (maximum is not None and value > maximum):
+            return None
+        return value
+
     @property
     def message_thread_id(self) -> int | None:
         thread_id = self.raw.get("message_thread_id")

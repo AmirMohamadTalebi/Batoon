@@ -11,6 +11,8 @@ async def use_handlers(
     app: bt.App, router: bt.Router, message: bt.Message, callback: bt.CallbackQuery,
 ) -> None:
     assert_type(app.parse_update({"update_id": 1}), bt.Update)
+    assert_type(message.command_int_arg(minimum=1, maximum=100), int | None)
+    message.command_int_arg(minimum="1")  # type: ignore[arg-type]
     assert_type(message.choose_photo(max_width=320), bt.PhotoSize | None)
     assert_type(message.choose_photo(), bt.PhotoSize | None)
     assert_type(message.text_or_caption, str | None)
