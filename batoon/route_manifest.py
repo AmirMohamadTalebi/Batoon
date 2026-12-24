@@ -1,6 +1,6 @@
 """Read-only descriptions of configured routes, without executable objects."""
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Literal
 
 
 @dataclass(frozen=True, slots=True)
@@ -9,6 +9,25 @@ class CommandRoute:
     name: str
     alias_of: str | None
     has_filter: bool
+
+
+@dataclass(frozen=True, slots=True)
+class CommandRouteExplanation:
+    """Configured command priority and message lane, without evaluating predicates.
+
+    A registered command is a candidate, not an authorization decision. A
+    conditional command may fall through to ordinary filters and fallback.
+    Lane counts describe configuration even when an unconditional command
+    takes priority. No raw message text, arguments, or target are retained.
+    """
+
+    reason: Literal[
+        "not_command", "malformed_command", "target_unknown", "target_mismatch",
+        "unregistered", "registered", "edited_message",
+    ]
+    command: CommandRoute | None = field(default=None, repr=False)
+    message_filter_count: int = 0
+    has_message_fallback: bool = False
 
 
 @dataclass(frozen=True, slots=True)

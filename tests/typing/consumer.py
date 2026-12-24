@@ -268,3 +268,15 @@ def use_callback_revision(query: bt.CallbackQuery) -> None:
     result = assert_type(codec.decode(query.data), bt.CallbackRevisionResult)
     assert_type(result.ok, bool)
     assert_type(result.value, int | None)
+
+
+def use_command_route_explanation(app: bt.App, router: bt.Router, message: bt.Message) -> None:
+    report = assert_type(app.explain_command_route(message, username="MyBot"), bt.CommandRouteExplanation)
+    assert_type(router.explain_command_route(message, edited=True), bt.CommandRouteExplanation)
+    assert_type(report.command, bt.CommandRoute | None)
+    assert_type(report.message_filter_count, int)
+    assert_type(report.has_message_fallback, bool)
+    if report.command is not None:
+        assert_type(report.command.has_filter, bool)
+    app.explain_command_route(message, edited="true")  # type: ignore[arg-type]
+    router.explain_command_route(message, username=3)  # type: ignore[arg-type]

@@ -27,7 +27,7 @@ from .invoices import LabeledPrice
 from .locale import LocaleCatalog
 from .offset_store import AdvancingOffsetStore, OffsetCheckpoint, SQLiteOffsetStore
 from .project_stores import ProjectStores
-from .route_manifest import CallbackLane, CommandRoute, MessageLane, RouteManifest, RouteSummary
+from .route_manifest import CallbackLane, CommandRoute, CommandRouteExplanation, MessageLane, RouteManifest, RouteSummary
 from .router import MessageRoute, OffsetStore, Router, RouterIncludeConflict, run_polling, start_polling
 from .sqlite_state import SQLiteStateStore
 from .state import BoundState, ConversationState, InspectingStateStore, ConditionalClearStateStore, MergingTransitionStateStore, RemovingStateStore, UpdatingStateStore, MemoryStateStore, StateStore, TransitionStateStore
@@ -40,7 +40,7 @@ __all__ = [
     "FormField", "FormResult",
     "FormSchema", "FormSchemaResult",
     "SQLiteWebhookReceiptStore", "WebhookClaim", "WebhookReceiptCounts", "WebhookReceiptHandle", "WebhookReceiptStatus",
-    "WorkflowSpec", "ActionSpec", "FilterSpec", "CallbackLane", "CommandRoute", "MessageLane", "RouteManifest", "RouteSummary",
+    "WorkflowSpec", "ActionSpec", "FilterSpec", "CallbackLane", "CommandRoute", "CommandRouteExplanation", "MessageLane", "RouteManifest", "RouteSummary",
     "LabeledPrice",
     "LocaleCatalog",
     "AlbumPhoto", "AlbumVideo",

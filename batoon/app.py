@@ -11,7 +11,7 @@ from .models import (
     _raw_update_problem, _valid_callback_fields,
 )
 from .offset_store import SQLiteOffsetStore
-from .route_manifest import CommandRoute, RouteManifest, RouteSummary
+from .route_manifest import CommandRoute, CommandRouteExplanation, RouteManifest, RouteSummary
 from .router import (
     CallbackGroupHandler as CallbackGroupHandler, CallbackHandler as CallbackHandler,
     PreCheckoutHandler as PreCheckoutHandler,
@@ -156,6 +156,14 @@ class App:
     def command_route_for(self, message: Message, *, username: str | None = None) -> CommandRoute | None:
         """Inspect the Router's candidate command without checking its filter or calling the bot."""
         return self.router.command_route_for(message, username=username)
+
+    def explain_command_route(
+        self, message: Message, *, username: str | None = None, edited: bool = False,
+    ) -> CommandRouteExplanation:
+        """Explain configured command targeting and lane without evaluating predicates."""
+        if isinstance(message, Message) and message._bot is not self.bot:
+            raise ValueError("This Message belongs to a different Bot instance.")
+        return self.router.explain_command_route(message, username=username, edited=edited)
 
     def message_route_for(
         self, message: Message, *, username: str | None = None, edited: bool = False,

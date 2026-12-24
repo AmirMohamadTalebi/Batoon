@@ -19,7 +19,7 @@ from .models import (BotCommand, CallbackQuery, Chat, Message, PreCheckoutQuery,
                      _raw_event_problem, _raw_update_problem, _valid_typed_callback, _valid_typed_message, _valid_update_id)
 from .offset_store import AdvancingOffsetStore, SQLiteOffsetStore, _check_next_offset, _check_sqlite_offset
 from .project_stores import ProjectStores
-from .route_manifest import CallbackLane, CommandRoute, MessageLane, RouteManifest, RouteSummary
+from .route_manifest import CallbackLane, CommandRoute, CommandRouteExplanation, MessageLane, RouteManifest, RouteSummary
 from .sqlite_state import SQLiteStateStore
 from .state import MemoryStateStore
 from .webhook_receipts import SQLiteWebhookReceiptStore
@@ -430,6 +430,56 @@ class Router:
         if registration is None:
             return None
         return CommandRoute(key, self._command_alias_of.get(key), registration[1] is not None)
+
+    def explain_command_route(
+        self, message: Message, *, username: str | None = None, edited: bool = False,
+    ) -> CommandRouteExplanation:
+        """Explain command targeting and configured fallback without running predicates.
+
+        The username is the caller's known bare bot username, not inferred from
+        the message. An invalid or absent username is unknown for addressed
+        commands; a different valid username is a mismatch. Neither prevents
+        ordinary message filters from handling the text.
+        """
+        if not isinstance(message, Message):
+            raise TypeError("explain_command_route expects a Message.")
+        if type(edited) is not bool:
+            raise TypeError("edited must be a boolean.")
+        _require_message_shape(message, operation="preview")
+
+        filters, fallback = ((self._filtered_edited_messages, self._edited_message) if edited else
+                             (self._filtered_messages, self._message))
+        count, has_fallback = len(filters), fallback is not None
+        if edited:
+            return CommandRouteExplanation("edited_message", message_filter_count=count,
+                                           has_message_fallback=has_fallback)
+
+        # Match dispatch's exact command parser and casefold comparison; do
+        # not use the narrower stock is_command filter as a routing proxy.
+        parts = _command_target_parts(message)
+        reason: Literal[
+            "not_command", "malformed_command", "target_unknown", "target_mismatch",
+            "unregistered", "registered",
+        ]
+        command = None
+        if parts is None:
+            reason = ("malformed_command" if isinstance(message.text, str) and message.text.startswith("/")
+                      else "not_command")
+        else:
+            name, target = parts
+            if target is not None and not _is_bare_username(username):
+                reason = "target_unknown"
+            elif target is not None and isinstance(username, str) and target.casefold() != username.casefold():
+                reason = "target_mismatch"
+            else:
+                key = name.casefold()
+                registration = self._commands.get(key)
+                if registration is None:
+                    reason = "unregistered"
+                else:
+                    reason = "registered"
+                    command = CommandRoute(key, self._command_alias_of.get(key), registration[1] is not None)
+        return CommandRouteExplanation(reason, command, count, has_fallback)
 
     def message_route_for(
         self, message: Message, *, username: str | None = None, edited: bool = False,
