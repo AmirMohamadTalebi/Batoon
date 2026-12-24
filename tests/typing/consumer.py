@@ -720,3 +720,13 @@ def use_inline_keyboard_restore(record: bt.ConversationState) -> None:
     keyboard = assert_type(bt.InlineKeyboard.from_dict(record.data.get("markup")), bt.InlineKeyboard)
     custom = assert_type(CustomKeyboard.from_dict(keyboard.to_dict()), CustomKeyboard)
     assert_type(custom.row(bt.InlineButton.disabled("done")), CustomKeyboard)
+
+
+def use_reply_keyboard_restore(record: bt.ConversationState) -> None:
+    class CustomKeyboard(bt.ReplyKeyboardMarkup):
+        pass
+
+    keyboard = assert_type(bt.ReplyKeyboardMarkup.from_dict(record.data.get("keyboard")), bt.ReplyKeyboardMarkup)
+    custom = assert_type(CustomKeyboard.from_dict(keyboard.to_dict()), CustomKeyboard)
+    assert_type(custom.row(bt.KeyboardButton.contact("contact")), CustomKeyboard)
+    assert_type(CustomKeyboard.compose(custom, keyboard), CustomKeyboard)

@@ -474,6 +474,20 @@ class ReplyKeyboardMarkup:
             self.row(*row)
 
     @classmethod
+    def from_dict(cls, payload: object) -> Self:
+        """Restore the supported typed reply keyboard to_dict() shape.
+
+        Plain text and typed buttons stay distinct. Accept only the known
+        contact/location/web-app actions and optional styles; validate 1..64
+        rows, 1..64 buttons per row, 256 total buttons, 4096 code points/16 KiB
+        per text value and 512 KiB total UTF-8 text. This is a local typed
+        restoration limit, not a promise of service capacity or authorization.
+        """
+        from .reply_keyboard_snapshot import _parse_reply_rows
+
+        return cls(*_parse_reply_rows(payload))
+
+    @classmethod
     def from_buttons(cls, buttons: Sequence[_ReplyButton], *, columns: int = 2) -> Self:
         """Group a nonempty flat sequence into rows, preserving input order."""
         if type(columns) is not int:

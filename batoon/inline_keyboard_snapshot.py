@@ -13,63 +13,71 @@ _BUTTON_FIELDS = _ACTIONS | {"text", "style"}
 _STYLES = frozenset({"primary", "success", "danger"})
 
 
-def _record(raw: object, *, allowed: frozenset[str], maximum: int) -> dict[str, object]:
+def _record(
+    raw: object, *, allowed: frozenset[str], maximum: int, label: str = "Inline keyboard snapshot",
+) -> dict[str, object]:
     if type(raw) is not dict:
-        raise TypeError("Inline keyboard snapshot objects must be plain dictionaries.")
+        raise TypeError(f"{label} objects must be plain dictionaries.")
     if len(raw) > maximum:
-        raise ValueError("Inline keyboard snapshot contains unsupported fields.")
+        raise ValueError(f"{label} contains unsupported fields.")
     result: dict[str, object] = {}
     # Inspect the stored keys before looking up values: a custom colliding
     # key is invalid and must not be used by a raw dictionary lookup.
     for key, value in raw.items():
         if type(key) is not str:
-            raise TypeError("Inline keyboard snapshot keys must be plain strings.")
+            raise TypeError(f"{label} keys must be plain strings.")
         if len(key) > 32 or key not in allowed or len(result) >= maximum:
-            raise ValueError("Inline keyboard snapshot contains unsupported fields.")
+            raise ValueError(f"{label} contains unsupported fields.")
         result[key] = value
     return result
 
 
-def _single(raw: object, key: str) -> object:
-    record = _record(raw, allowed=frozenset({key}), maximum=1)
+def _single(raw: object, key: str, *, label: str = "Inline keyboard snapshot") -> object:
+    record = _record(raw, allowed=frozenset({key}), maximum=1, label=label)
     if key not in record:
-        raise ValueError("Inline keyboard snapshot is missing a required field.")
+        raise ValueError(f"{label} is missing a required field.")
     return record[key]
 
 
-class _Parser:
-    def __init__(self) -> None:
+class _TextParser:
+    def __init__(self, label: str = "Inline keyboard snapshot") -> None:
         self.total_bytes = 0
+        self.label = label
 
     def text(self, value: object) -> str:
         if type(value) is not str:
-            raise TypeError("Inline keyboard snapshot text fields must be plain strings.")
+            raise TypeError(f"{self.label} text fields must be plain strings.")
         if len(value) > _MAX_STRING_CHARS:
-            raise ValueError("Inline keyboard snapshot text exceeds its size limit.")
+            raise ValueError(f"{self.label} text exceeds its size limit.")
         size: int | None = None
         try:
             size = len(value.encode("utf-8"))
         except UnicodeError:
             pass
         if size is None or size > _MAX_STRING_BYTES:
-            raise ValueError("Inline keyboard snapshot text requires bounded, valid UTF-8.")
+            raise ValueError(f"{self.label} text requires bounded, valid UTF-8.")
         self.total_bytes += size
         if self.total_bytes > _MAX_TOTAL_BYTES:
-            raise ValueError("Inline keyboard snapshot exceeds its total UTF-8 text limit.")
+            raise ValueError(f"{self.label} exceeds its total UTF-8 text limit.")
         return value
 
+    def style(self, record: dict[str, object]) -> ButtonStyle | None:
+        if "style" not in record:
+            return None
+        candidate = self.text(record["style"])
+        if candidate not in _STYLES:
+            raise ValueError(f"{self.label} contains an unsupported button style.")
+        return cast(ButtonStyle, candidate)
+
+
+class _Parser(_TextParser):
     def button(self, raw: object) -> InlineButton:
         record = _record(raw, allowed=_BUTTON_FIELDS, maximum=3)
         actions = record.keys() & _ACTIONS
         if "text" not in record or len(actions) != 1:
             raise ValueError("Inline keyboard snapshot requires text and exactly one supported action per button.")
         text = self.text(record["text"])
-        style: ButtonStyle | None = None
-        if "style" in record:
-            candidate = self.text(record["style"])
-            if candidate not in _STYLES:
-                raise ValueError("Inline keyboard snapshot contains an unsupported button style.")
-            style = cast(ButtonStyle, candidate)
+        style = self.style(record)
         action = next(iter(actions))
         value = record[action]
         if action == "callback_data":
