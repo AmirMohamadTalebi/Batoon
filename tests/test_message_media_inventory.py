@@ -133,6 +133,26 @@ class MessageMediaInventoryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await message.download_photo(destination, max_height=320), destination)
         self.bot.download_file.assert_awaited_once_with("wide", destination, max_size=None)
 
+    def test_photo_chooser_uses_known_size_only_when_a_byte_bound_is_given(self):
+        message = self.message(photo=[
+            attachment("largest-unknown", width=1200, height=800),
+            attachment("large", width=800, height=600, file_size=450),
+            attachment("square-first", width=320, height=320, file_size=200),
+            attachment("square-second", width=320, height=320, file_size=195),
+            attachment("wide", width=400, height=200, file_size=140),
+            attachment("zero-byte", width=160, height=120, file_size=0),
+            attachment("negative-size", width=900, height=700, file_size=-1),
+        ])
+        self.assertEqual(message.choose_photo().file_id, "largest-unknown")
+        self.assertEqual(message.choose_photo(max_size=200).file_id, "square-first")
+        self.assertEqual(message.choose_photo(max_size=200, max_height=240).file_id, "wide")
+        self.assertEqual(message.choose_photo(max_size=0).file_id, "zero-byte")
+        self.assertIsNone(self.message(photo=[attachment(width=300, height=300)]).choose_photo(max_size=200))
+        for bad, error in ((True, TypeError), (2.0, TypeError), (-1, ValueError)):
+            with self.subTest(bad=bad), self.assertRaisesRegex(error, "max_size"):
+                message.choose_photo(max_size=bad)
+        self.assertFalse(self.bot.mock_calls)
+
     async def test_download_photo_out_of_range_or_invalid_bounds_do_not_use_bot(self):
         message = self.message(photo=[attachment("small", width=160, height=120)])
         for name in ("max_width", "max_height"):

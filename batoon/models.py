@@ -699,10 +699,13 @@ class Message:
 
     def choose_photo(
         self, *, max_width: int | None = None, max_height: int | None = None,
+        max_size: int | None = None,
     ) -> PhotoSize | None:
-        """Choose a supplied photo variant by pixel dimensions, without I/O.
+        """Choose a supplied photo variant within optional metadata limits, without I/O.
 
         Prefer the largest pixel area, preserving message order on ties.
+        When max_size is set, exclude variants without a known byte size.
+        The advertised size does not replace a download limit.
         """
         for name, limit in (("max_width", max_width), ("max_height", max_height)):
             if limit is not None:
@@ -710,10 +713,16 @@ class Message:
                     raise TypeError(f"{name} must be an integer or None.")
                 if limit <= 0:
                     raise ValueError(f"{name} must be positive.")
+        if max_size is not None:
+            if type(max_size) is not int:
+                raise TypeError("max_size must be an integer or None.")
+            if max_size < 0:
+                raise ValueError("max_size must be non-negative.")
         return max(
             (size for size in self.photo
              if (max_width is None or size.width <= max_width)
-             and (max_height is None or size.height <= max_height)),
+             and (max_height is None or size.height <= max_height)
+             and (max_size is None or (size.file_size is not None and size.file_size <= max_size))),
             key=lambda size: size.width * size.height,
             default=None,
         )
