@@ -273,6 +273,13 @@ class InlineKeyboard:
             rows.append(InlineRow(*navigation))
         return cls(*rows)
 
+    @classmethod
+    def compose(cls, *sections: "InlineKeyboard") -> Self:
+        """Combine separately built inline menus in order without changing them."""
+        if any(not isinstance(section, InlineKeyboard) for section in sections):
+            raise TypeError("Inline keyboard sections must be InlineKeyboard objects.")
+        return cls(*(row for section in sections for row in section._rows))
+
     def copy(self) -> Self:
         """Make an independent row layout for adding per-conversation buttons."""
         return type(self)(*self._rows)
@@ -368,6 +375,13 @@ class ReplyKeyboardMarkup:
         if not flat:
             raise ValueError("A reply keyboard needs at least one button.")
         return cls(*(flat[index:index + columns] for index in range(0, len(flat), columns)))
+
+    @classmethod
+    def compose(cls, *sections: "ReplyKeyboardMarkup") -> Self:
+        """Combine separately built reply menus in order without changing them."""
+        if any(not isinstance(section, ReplyKeyboardMarkup) for section in sections):
+            raise TypeError("Reply keyboard sections must be ReplyKeyboardMarkup objects.")
+        return cls(*(row for section in sections for row in section._rows))
 
     def copy(self) -> Self:
         """Make an independent row layout for adding per-conversation buttons."""

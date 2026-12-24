@@ -53,6 +53,27 @@ class InlineKeyboardLayoutTests(unittest.TestCase):
         ]})
         self.assertEqual(bt.InlineKeyboard().copy().to_dict(), {"inline_keyboard": []})
 
+    def test_compose_keeps_sections_and_independent_rows(self):
+        class Menu(bt.InlineKeyboard):
+            pass
+
+        first = bt.InlineKeyboard().row(bt.InlineButton.callback("Help", "help"))
+        second = bt.InlineKeyboard().row(bt.InlineButton.link("Site", "https://example.invalid/"))
+        original_first, original_second = first.to_dict(), second.to_dict()
+        combined = Menu.compose(first, bt.InlineKeyboard(), second, first)
+        self.assertIs(type(combined), Menu)
+        self.assertEqual(combined.to_dict()["inline_keyboard"],
+                         original_first["inline_keyboard"] + original_second["inline_keyboard"]
+                         + original_first["inline_keyboard"])
+        combined.row(bt.InlineButton.callback("Back", "back"))
+        first.row(bt.InlineButton.callback("Other", "other"))
+        self.assertEqual(combined.to_dict()["inline_keyboard"][0], original_first["inline_keyboard"][0])
+        self.assertEqual(second.to_dict(), original_second)
+        self.assertEqual(Menu.compose().to_dict(), {"inline_keyboard": []})
+        with self.assertRaises(TypeError):
+            Menu.compose(second, bt.ReplyKeyboardMarkup(["Help"]))
+        self.assertEqual(second.to_dict(), original_second)
+
     def test_invalid_columns_and_flat_items_are_rejected(self):
         button = bt.InlineButton.callback("ok", "yes")
         cases = (

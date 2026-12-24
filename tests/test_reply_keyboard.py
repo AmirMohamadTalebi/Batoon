@@ -40,6 +40,24 @@ class ReplyKeyboardValidationTests(unittest.TestCase):
         keyboard.to_dict()["keyboard"][0].clear()
         self.assertEqual(keyboard.to_dict(), expected)
 
+    def test_compose_keeps_separate_reply_menus(self):
+        class Menu(bt.ReplyKeyboardMarkup):
+            pass
+
+        common = bt.ReplyKeyboardMarkup(["Help"])
+        contact = bt.ReplyKeyboardMarkup([bt.KeyboardButton.contact("Contact")])
+        combined = Menu.compose(common, bt.ReplyKeyboardMarkup(), contact)
+        self.assertIs(type(combined), Menu)
+        expected = {"keyboard": [["Help"], [{"text": "Contact", "request_contact": True}]]}
+        self.assertEqual(combined.to_dict(), expected)
+        common.row("Other")
+        self.assertEqual(combined.to_dict(), expected)
+        combined.row("Cancel")
+        self.assertEqual(contact.to_dict(), {"keyboard": [[{"text": "Contact", "request_contact": True}]]})
+        self.assertEqual(Menu.compose().row("Start").to_dict(), {"keyboard": [["Start"]]})
+        with self.assertRaises(TypeError):
+            Menu.compose(common, bt.InlineKeyboard())
+
     def test_copy_preserves_template_and_mixed_button_types(self):
         base = bt.ReplyKeyboardMarkup(["Help", bt.KeyboardButton.contact("Contact")])
         original = base.to_dict()
