@@ -259,3 +259,12 @@ def use_predeclared_form_schema_mappings() -> None:
     assert_type(bt.FormSchema(mixed_fields).validate(mixed_values), bt.FormSchemaResult)
     invalid_fields: dict[str, int] = {"quantity": 3}
     bt.FormSchema(invalid_fields)  # type: ignore[type-var]
+
+
+def use_callback_revision(query: bt.CallbackQuery) -> None:
+    codec = bt.CallbackRevision("catalog", revision=2, minimum=1, maximum=10)
+    data = assert_type(codec.encode(1), str)
+    assert_type(bt.InlineButton.callback("one", data), bt.InlineButton)
+    result = assert_type(codec.decode(query.data), bt.CallbackRevisionResult)
+    assert_type(result.ok, bool)
+    assert_type(result.value, int | None)

@@ -6,6 +6,7 @@ from .forms import FormField, FormResult
 from .form_schema import FormSchema, FormSchemaResult
 from .workflow_spec import WorkflowSpec
 from .app import App
+from .callback_revision import CallbackRevision, CallbackRevisionResult
 from .client import (
     APIError, BatoonError, Bot, ChatAction, FileTooLargeError, FileUnavailableError,
     NetworkError, ResponseError,
@@ -35,6 +36,7 @@ from .webhook_receipts import SQLiteWebhookReceiptStore, WebhookClaim, WebhookRe
 
 __all__ = [
     "ProjectStores",
+    "CallbackRevision", "CallbackRevisionResult",
     "FormField", "FormResult",
     "FormSchema", "FormSchemaResult",
     "SQLiteWebhookReceiptStore", "WebhookClaim", "WebhookReceiptCounts", "WebhookReceiptHandle", "WebhookReceiptStatus",
