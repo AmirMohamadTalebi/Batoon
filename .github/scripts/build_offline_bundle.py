@@ -70,21 +70,23 @@ empty .venv. Commands below use Python 3.12 as an example; select your
 preinstalled 3.11 or 3.13 explicitly if needed. If python3.12 is not named
 that way on your Linux system, first verify your python3 version. No venv
 activation is needed. PIP_CONFIG_FILE excludes ambient pip configuration
-for this terminal; close the terminal when done.
+for this terminal; close the terminal when done. Python's -I keeps these
+commands on the selected interpreter's packages, ignoring PYTHONPATH and
+modules in the current folder.
 
 Windows PowerShell:
-py -3.12 -m venv .venv
+py -3.12 -I -m venv .venv
 $env:PIP_CONFIG_FILE = 'nul'
-& '.\.venv\Scripts\python.exe' -m pip --isolated install --disable-pip-version-check --no-cache-dir --no-index --only-binary=:all: --require-hashes --find-links wheelhouse -r requirements-offline.txt
-& '.\.venv\Scripts\python.exe' -m batoon --version
-& '.\.venv\Scripts\python.exe' -m batoon doctor --environment-only
+& '.\.venv\Scripts\python.exe' -I -m pip --isolated install --disable-pip-version-check --no-cache-dir --no-index --only-binary=:all: --require-hashes --find-links wheelhouse -r requirements-offline.txt
+& '.\.venv\Scripts\python.exe' -I -m batoon --version
+& '.\.venv\Scripts\python.exe' -I -m batoon doctor --environment-only
 
 Linux Bash:
-python3.12 -m venv .venv
+python3.12 -I -m venv .venv
 export PIP_CONFIG_FILE=/dev/null
-./.venv/bin/python -m pip --isolated install --disable-pip-version-check --no-cache-dir --no-index --only-binary=:all: --require-hashes --find-links wheelhouse -r requirements-offline.txt
-./.venv/bin/python -m batoon --version
-./.venv/bin/python -m batoon doctor --environment-only
+./.venv/bin/python -I -m pip --isolated install --disable-pip-version-check --no-cache-dir --no-index --only-binary=:all: --require-hashes --find-links wheelhouse -r requirements-offline.txt
+./.venv/bin/python -I -m batoon --version
+./.venv/bin/python -I -m batoon doctor --environment-only
 
 The environment-only doctor checks installed package metadata and Python
 without looking up a token; exit 0 means those local metadata checks passed.
@@ -96,17 +98,19 @@ Optional: create and test a first bot while still offline. From the same
 extracted folder, choose a new project directory (offline-bot must not yet
 exist), then run its synthetic starter test. No token, Internet or different
 Python environment is needed.
-Enter each line separately; stop if a command fails.
+Enter each line separately; stop if a command fails. The local exercise uses
+-E instead of -I so it can import the project from the current folder while
+still ignoring PYTHONPATH.
 
 Windows PowerShell:
-& '.\.venv\Scripts\python.exe' -m batoon init offline-bot --with-test
+& '.\.venv\Scripts\python.exe' -I -m batoon init offline-bot --with-test
 Set-Location offline-bot
-& '..\.venv\Scripts\python.exe' -m unittest -v test_bot
+& '..\.venv\Scripts\python.exe' -E -m unittest -v test_bot
 
 Linux Bash:
-./.venv/bin/python -m batoon init offline-bot --with-test
+./.venv/bin/python -I -m batoon init offline-bot --with-test
 cd offline-bot
-../.venv/bin/python -m unittest -v test_bot
+../.venv/bin/python -E -m unittest -v test_bot
 
 OK means the synthetic /start exercise passed, not that Bale was contacted.
 See the generated bot.py and README.md to continue learning offline.
@@ -116,7 +120,7 @@ See the generated bot.py and README.md to continue learning offline.
 این بسته برای ویندوز و لینوکس با معماری x86-64 و CPython نسخهٔ 3.11، 3.12 یا 3.13 تهیه می‌شود. نصب بودن پایتون همراه venv و pip از قبل لازم است؛ خود پایتون و توکن بله در ZIP نیستند.
 ۱. پیش از استخراج، SHA-256 خود ZIP را با مقدار دریافتی از منبع مورداعتماد مقایسه کنید. SHA256SUMS فقط برای بررسی فایل‌های استخراج‌شده است و امضای دیجیتال نیست. ترمینال را در پوشهٔ خود ZIP باز کنید و فرمان Get-FileHash (ویندوز) یا sha256sum (لینوکس) در بخش Before extracting بالا را با نام واقعی فایل اجرا کنید. هر ۶۴ رقم هگزادسیمال را با هش مورداعتماد همان فایل مقایسه کنید؛ حروف بزرگ و کوچک تفاوتی ندارند. اگر هش ندارید، یکسان نیست یا فرمان خطا داد، ادامه ندهید.
 ۲. ZIP را در پوشه‌ای تازه استخراج کنید و ترمینال جدیدی در همان پوشه باز کنید. دستورهای بخش Windows PowerShell یا Linux Bash در بالا را به‌ترتیب وارد کنید. نمونه از پایتون 3.12 استفاده می‌کند؛ اگر 3.11 یا 3.13 دارید، همان نسخه را صریحاً انتخاب کنید. اگر در لینوکس python3.12 وجود ندارد اول نسخهٔ python3 را بررسی کنید.
-۳. دستور اول یک محیط مجازی تازه به نام .venv می‌سازد. خط تنظیم PIP_CONFIG_FILE را نیز اجرا کنید تا تنظیمات نصب قبلی وارد این نصب نشوند. دستور طولانی pip همهٔ وابستگی‌ها را از wheelhouse با بررسی هش نصب می‌کند؛ نیازی به فعال‌سازی محیط یا اینترنت نیست.
+۳. دستور اول یک محیط مجازی تازه به نام .venv می‌سازد. خط تنظیم PIP_CONFIG_FILE را نیز اجرا کنید تا تنظیمات نصب قبلی وارد این نصب نشوند. دستور طولانی pip همهٔ وابستگی‌ها را از wheelhouse با بررسی هش نصب می‌کند؛ نیازی به فعال‌سازی محیط یا اینترنت نیست. گزینهٔ -I مانع استفاده از PYTHONPATH و ماژول‌های پوشهٔ جاری در دستورهای نصب و بررسی می‌شود؛ آزمون پروژه از -E استفاده می‌کند تا بتواند فایل‌های همان پوشه را بخواند.
 ۴. دستور --version نسخهٔ نصب‌شده را نشان می‌دهد. doctor --environment-only نسخهٔ پایتون و فرادادهٔ نصب را بدون خواندن توکن بررسی می‌کند؛ کد خروج صفر یعنی همین بررسی محلی موفق بوده، نه اینکه ارتباط با بله بررسی شده است. برای اجرای واقعی بازو، توکن بله و دسترسی شبکه لازم خواهد بود.
 ۵. برای ساخت و آزمون اولین بازو بدون توکن یا اینترنت، دستورهای بخش Optional بالا را از همان پوشهٔ استخراج‌شده اجرا کنید. نام offline-bot نباید قبلاً وجود داشته باشد. دستورها را جداگانه وارد کنید و اگر خطایی دیدید ادامه ندهید. نتیجهٔ OK یعنی تمرین ساختگی /start موفق بوده، نه اینکه اتصال به بله بررسی شده است. سپس فایل‌های bot.py و README.md همان پروژه را بخوانید؛ اجرای واقعی بازو برای این تمرین لازم نیست. پس از پایان کار ترمینال را ببندید.
 فایل LICENSE مجوز Batoon است و هر بستهٔ وابسته مجوز مستقل خودش را دارد.

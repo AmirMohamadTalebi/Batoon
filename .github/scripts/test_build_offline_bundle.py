@@ -74,15 +74,18 @@ class OfflineBundleTests(unittest.TestCase):
             self.assertIn("Compare all 64 hexadecimal digits (case does not matter)", readme)
             self.assertIn("اگر هش ندارید، یکسان نیست یا فرمان خطا داد، ادامه ندهید.", readme)
             self.assertIn("--no-index --only-binary=:all: --require-hashes", readme)
-            self.assertEqual(readme.count("-m batoon doctor --environment-only"), 2)
+            self.assertEqual(readme.count("-I -m batoon doctor --environment-only"), 2)
+            self.assertEqual(readme.count("-I -m batoon --version"), 2)
+            self.assertEqual(readme.count("-I -m pip --isolated install"), 2)
+            self.assertEqual(readme.count("-I -m venv .venv"), 2)
             self.assertIn(
-                "& '.\\.venv\\Scripts\\python.exe' -m batoon init offline-bot --with-test\n"
+                "& '.\\.venv\\Scripts\\python.exe' -I -m batoon init offline-bot --with-test\n"
                 "Set-Location offline-bot\n"
-                "& '..\\.venv\\Scripts\\python.exe' -m unittest -v test_bot", readme)
+                "& '..\\.venv\\Scripts\\python.exe' -E -m unittest -v test_bot", readme)
             self.assertIn(
-                "./.venv/bin/python -m batoon init offline-bot --with-test\n"
+                "./.venv/bin/python -I -m batoon init offline-bot --with-test\n"
                 "cd offline-bot\n"
-                "../.venv/bin/python -m unittest -v test_bot", readme)
+                "../.venv/bin/python -E -m unittest -v test_bot", readme)
             self.assertIn("نه اینکه اتصال به بله بررسی شده است", readme)
             reqs = bundle.read("requirements-offline.txt").decode().splitlines()
             for item in (root, package):
