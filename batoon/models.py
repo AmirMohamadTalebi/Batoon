@@ -75,6 +75,24 @@ def _wire_string(value: object) -> str | None:
     return value if isinstance(value, str) else None
 
 
+def _display_name_part(value: object) -> str | None:
+    if not isinstance(value, str):
+        return None
+    part = str.strip(value)
+    if not part:
+        return None
+    try:
+        str.encode(part, "utf-8")
+    except UnicodeError:
+        return None
+    return part
+
+
+def _join_name_parts(first: object, last: object) -> str | None:
+    parts = (_display_name_part(first), _display_name_part(last))
+    return " ".join(part for part in parts if part is not None) or None
+
+
 def _wire_bool(value: object) -> bool | None:
     return value if type(value) is bool else None
 
@@ -113,19 +131,7 @@ class User:
     @property
     def full_name(self) -> str | None:
         """Join available nonblank name parts for display; not a verified identity."""
-        parts: list[str] = []
-        for value in (self.first_name, self.last_name):
-            if not isinstance(value, str):
-                continue
-            part = str.strip(value)
-            if not part:
-                continue
-            try:
-                str.encode(part, "utf-8")
-            except UnicodeError:
-                continue
-            parts.append(part)
-        return " ".join(parts) or None
+        return _join_name_parts(self.first_name, self.last_name)
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> Self:
@@ -206,6 +212,11 @@ class Chat:
     username: str | None = field(default=None, repr=False)
     first_name: str | None = field(default=None, repr=False)
     last_name: str | None = field(default=None, repr=False)
+
+    @property
+    def display_name(self) -> str | None:
+        """Prefer the reported chat title, otherwise available name parts."""
+        return _display_name_part(self.title) or _join_name_parts(self.first_name, self.last_name)
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> Self:

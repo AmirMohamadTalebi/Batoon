@@ -81,6 +81,22 @@ class ForwardOriginPrivacyTests(unittest.TestCase):
                 self.assertNotIn("private-user", repr(user))
         self.assertIsNone(bt.User(42).full_name)
 
+    def test_chat_display_name_prefers_title_and_uses_names_without_guessing(self):
+        for fields, expected in (
+            ({"type": "group", "title": " گروه تمرین ", "first_name": "Other"}, "گروه تمرین"),
+            ({"type": "private", "first_name": "  مریم ", "last_name": "رضایی"}, "مریم رضایی"),
+            ({"title": " ", "first_name": "مریم"}, "مریم"),
+            ({"title": "\ud800", "last_name": "رضایی"}, "رضایی"),
+            ({"title": [], "first_name": " "}, None),
+            ({}, None),
+        ):
+            with self.subTest(fields=fields):
+                raw = {"id": 17, "username": "private-chat", **fields}
+                for model in (bt.Chat.from_dict(raw), bt.ChatFullInfo.from_dict(raw)):
+                    self.assertEqual(model.display_name, expected)
+                    self.assertNotIn("private-chat", repr(model))
+        self.assertIsNone(bt.Chat(42).display_name)
+
     def test_user_optional_values_are_not_coerced_and_contact_sharing_does_not_set_sender(self):
         raw = {"id": 10123, "first_name": "", "last_name": ["malformed"], "username": "@opaque",
                "is_bot": 0, "language_code": 1, "has_topics_enabled": False, "can_join_groups": "false"}
