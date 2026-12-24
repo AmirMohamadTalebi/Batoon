@@ -201,14 +201,17 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("wheel", type=Path, help="exact Batoon wheel already built by this CI job")
     parser.add_argument("--wheelhouse", type=Path, help="use verified local runtime files instead of public downloads")
-    parser.add_argument("--keep-zip", type=Path, help="keep the same verified ZIP only after successful smoke")
+    parser.add_argument("--keep-zip", type=Path,
+                        help="keep the verified ZIP in an existing directory only after successful smoke")
     args = parser.parse_args(argv)
     try:
+        if args.keep_zip is not None:
+            if args.keep_zip.suffix != ".zip" or args.keep_zip.exists() or args.keep_zip.is_symlink():
+                raise ValueError("Choose a new --keep-zip filename ending in .zip.")
+            if not args.keep_zip.parent.is_dir():
+                raise ValueError("Choose an existing directory for --keep-zip.")
         builder.require_regular_wheel(args.wheel)
         with tempfile.TemporaryDirectory(prefix="Batoon offline ZIP smoke ") as directory:
-            if args.keep_zip is not None and (args.keep_zip.suffix != ".zip" or args.keep_zip.exists()
-                                              or args.keep_zip.is_symlink()):
-                raise ValueError("Choose a new --keep-zip filename ending in .zip.")
             archive, digest = smoke(Path(directory), args.wheel.absolute(),
                                     args.wheelhouse.resolve() if args.wheelhouse else None)
             if args.keep_zip is not None:

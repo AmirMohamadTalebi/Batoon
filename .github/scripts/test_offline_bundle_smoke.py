@@ -89,6 +89,27 @@ class OfflineBundleSmokeTests(unittest.TestCase):
                 self.assertIn("regular, non-symlink input wheel file", errors.getvalue())
                 self.assertFalse(target.exists())
 
+    def test_invalid_retention_folder_stops_before_starting_smoke(self):
+        missing = self.root / "synthetic-private-missing"
+        not_directory = self.root / "synthetic-private-file"
+        not_directory.write_bytes(b"keep")
+        for parent in (missing, not_directory):
+            with (
+                self.subTest(parent=parent.name),
+                redirect_stderr(StringIO()) as errors,
+                patch("offline_bundle_smoke.builder.require_regular_wheel",
+                      side_effect=AssertionError("must reject before inspecting wheel")),
+                patch("offline_bundle_smoke.tempfile.TemporaryDirectory",
+                      side_effect=AssertionError("must reject before allocating scratch")),
+                patch("offline_bundle_smoke.smoke", side_effect=AssertionError("must reject before smoke")),
+            ):
+                target = str(parent / "finished.zip")
+                self.assertEqual(smoke_main([str(self.wheel_path), "--keep-zip", target]), 1)
+                self.assertIn("Choose an existing directory for --keep-zip.", errors.getvalue())
+                self.assertNotIn("synthetic-private", errors.getvalue())
+        self.assertFalse(missing.exists())
+        self.assertEqual(not_directory.read_bytes(), b"keep")
+
     def test_rejects_changed_internal_hash_exact_runtime_wheel_or_requirements(self):
         changed = {**self.bundle, f"wheelhouse/{self.sample.filename}": b"tampered"}
         with self.assertRaisesRegex(ValueError, "internal SHA256SUMS"):
