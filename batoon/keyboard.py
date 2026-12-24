@@ -13,6 +13,9 @@ def _check_web_app_url(value: str) -> None:
     if not isinstance(value, str):
         raise TypeError("A mini app URL must be a string.")
     try:
+        # URL parsing alone accepts some invalid Unicode in path/query fields.
+        # Reject it here rather than failing later during request serialization.
+        str.encode(value, "utf-8")
         url = urlsplit(value)
         valid = (
             url.scheme == "https" and bool(url.hostname)

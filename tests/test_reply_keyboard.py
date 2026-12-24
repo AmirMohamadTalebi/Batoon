@@ -107,6 +107,8 @@ class MiniAppButtonParityTests(unittest.TestCase):
             "https://example.invalid:-1/synthetic-secret", "https://example.invalid/a synthetic-secret",
             "https://example.invalid/synthetic-secret\t", "https://example.invalid/synthetic-secret\x00",
             "https://example.invalid/قبل\u00a0synthetic-secret",
+            "https://example.invalid/synthetic-secret\ud800",
+            "https://example.invalid/form?synthetic-secret=\udfff",
         )
         with patch("socket.getaddrinfo", side_effect=AssertionError("no network lookup")):
             for model in (bt.InlineButton, bt.KeyboardButton):
