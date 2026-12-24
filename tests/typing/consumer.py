@@ -1045,3 +1045,8 @@ def use_keyboard_route_inspection(router: bt.Router, app: bt.App, keyboard: bt.I
         assert_type(issue.row, int)
         assert_type(issue.column, int)
         assert_type(issue.route, Literal["fallback"] | None)
+
+
+def use_media_download_plan(message: bt.Message, path: Path) -> None:
+    assert_type(message.prepare_media_downloads({"photo": (path, 8), "document": ("doc", 10)},
+                                               max_total_size=18), bt.FileDownloadBatch)

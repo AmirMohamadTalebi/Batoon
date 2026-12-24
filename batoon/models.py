@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 import json
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal, Self, get_args
+from typing import TYPE_CHECKING, Any, Literal, Self, TypeVar, get_args
 
 from .album import AlbumPhoto, AlbumVideo
 from .command_tokens import CommandTokens, _text_problem, _tokenize
@@ -14,10 +14,12 @@ from .web_app_json import WebAppJSONResult, _parse_web_app_json
 
 if TYPE_CHECKING:
     from .client import Bot, ChatAction
+    from .file_download_batch import FileDownloadBatch
 
 
 _SendMarkup = InlineKeyboard | ReplyKeyboardMarkup | ReplyKeyboardRemove | dict[str, Any]
 _MediaKind = Literal["photo", "video", "document", "audio", "voice", "animation", "sticker"]
+_MediaDownloadTargetT = TypeVar("_MediaDownloadTargetT", bound=tuple[Path | str, int])
 
 
 @dataclass(frozen=True, slots=True, init=False)
@@ -1541,6 +1543,33 @@ class Message:
             file_size = size if type(size) is int and size >= 0 else None
             result.append(MediaAttachmentInfo._create(kind, str.__str__(file_id), unique_id, file_size))
         return tuple(result)
+
+    def prepare_media_downloads(
+        self, targets: dict[_MediaKind, _MediaDownloadTargetT], *, max_total_size: int,
+    ) -> FileDownloadBatch:
+        """Prepare explicitly selected media kinds for a later native download attempt."""
+        from .file_download_batch import FileDownloadBatch
+
+        if type(targets) is not dict:
+            raise TypeError("Media download targets must be a plain dictionary.")
+        if not 1 <= len(targets) <= len(get_args(_MediaKind)):
+            raise ValueError("Media download targets require one to seven selected kinds.")
+        checked: dict[_MediaKind, tuple[Path | str, int]] = {}
+        for kind, target in targets.items():
+            if type(kind) is not str or kind not in get_args(_MediaKind):
+                raise ValueError("Media download target kind must be supported.")
+            if type(target) is not tuple or len(target) != 2:
+                raise TypeError("Media download targets must be plain (destination, max_size) tuples.")
+            checked[kind] = target
+        inventory = Message.inspect_media(self)
+        if not checked.keys() <= {item.kind for item in inventory}:
+            raise ValueError("This message has no usable media of a selected type.")
+        plan: list[tuple[str, Path | str, int]] = []
+        for item in inventory:
+            if item.kind in checked:
+                destination, limit = checked[item.kind]
+                plan.append((item.file_id, destination, limit))
+        return FileDownloadBatch(self._bot, plan, max_total_size=max_total_size)
 
     async def download_media(
         self, destination: Path | str, *, max_size: int | None = None,
