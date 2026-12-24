@@ -955,7 +955,9 @@ class Bot:
         )
 
     @asynccontextmanager
-    async def _stream_whole_file(self, url: str) -> AsyncIterator[httpx.Response]:
+    async def _stream_whole_file(
+        self, url: str, translated_error_notes: list[str],
+    ) -> AsyncIterator[httpx.Response]:
         original_error: BaseException | None = None
         try:
             async with self._open_whole_file(url) as response:
@@ -969,7 +971,10 @@ class Bot:
                 raise
             # A failed response close must not replace the error from processing
             # the download. Never attach the close exception (it may hold the URL).
-            _add_cleanup_note(original_error, "Could not close the file download response.")
+            note = "Could not close the file download response."
+            _add_cleanup_note(original_error, note)
+            # Download translates HTTPX errors to fresh, URL-free errors.
+            translated_error_notes.append(note)
         if original_error is not None:
             raise original_error
 
@@ -1058,12 +1063,12 @@ class Bot:
         network_failed = False
         rejected_status = None
         original_error: BaseException | None = None
-        cleanup_failed = False
+        translated_error_notes: list[str] = []
         try:
             # Prefer comparing the declared length with unencoded file bytes.
             # Servers may still return an encoded representation; keep the
             # existing decoding and wire-length checks for those responses.
-            async with self._stream_whole_file(url) as response:
+            async with self._stream_whole_file(url, translated_error_notes) as response:
                 _check_file_download_status(response.status_code)
                 if "Content-Range" in response.headers:
                     raise ResponseError("A complete file download must not include Content-Range.")
@@ -1118,7 +1123,7 @@ class Bot:
                     if original_error is not None:
                         _add_cleanup_note(original_error, "Could not remove the temporary download file.")
                     elif rejected_status is not None or network_failed:
-                        cleanup_failed = True
+                        translated_error_notes.append("Could not remove the temporary download file.")
                     else:
                         raise
         try:
@@ -1129,8 +1134,8 @@ class Bot:
             if network_failed:
                 raise NetworkError("Network error while downloading a Bale file.")
         except BatoonError as error:
-            if cleanup_failed:
-                _add_cleanup_note(error, "Could not remove the temporary download file.")
+            for note in translated_error_notes:
+                _add_cleanup_note(error, note)
             raise
         return target
 
