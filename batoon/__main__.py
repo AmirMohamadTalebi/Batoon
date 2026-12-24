@@ -300,7 +300,8 @@ def _init_project(
         readme += "\n" + _WEBHOOK_GUIDE
         if with_test:
             readme += "\n" + _WEBHOOK_TEST_GUIDE
-    readme += "\n" + _PROJECT_CHECK_GUIDE.format(options=" --with-test" if with_test else "")
+    check_options = (" --with-test" if with_test else "") + (" --with-webhook-example" if with_webhook_example else "")
+    readme += "\n" + _PROJECT_CHECK_GUIDE.format(options=check_options)
     files: tuple[tuple[str, str], ...] = (
         ("bot.py", starter),
         (".gitignore", _GITIGNORE),
@@ -381,10 +382,16 @@ def _import_shadowing(path: Path, directory: str) -> _ShadowReport:
 
 def _project_check(
     path: Path, *, require_test: bool, as_json: bool, check_import_shadowing: bool = False,
+    require_webhook_example: bool = False,
 ) -> int:
     directory = _layout_status(path, directory=True)
-    names = ("bot.py", "README.md", ".gitignore", "test_bot.py")
-    required = names if require_test else names[:-1]
+    names: tuple[str, ...] = ("bot.py", "README.md", ".gitignore", "test_bot.py")
+    required: tuple[str, ...] = names if require_test else names[:-1]
+    if require_webhook_example:
+        names += ("webhook_example.py", "test_webhook_example.py")
+        required += ("webhook_example.py",)
+        if require_test:
+            required += ("test_webhook_example.py",)
     files = {
         name: _layout_status(path / name) if directory == "present" else "not_checked"
         for name in names
@@ -392,6 +399,8 @@ def _project_check(
     # Missing optional tests are normal, but a broken test file is still actionable.
     layout_ok = (directory == "present" and all(files[name] == "present" for name in required)
                  and files["test_bot.py"] in {"present", "missing"})
+    if require_webhook_example:
+        layout_ok = layout_ok and files["test_webhook_example.py"] in {"present", "missing"}
     shadow = _import_shadowing(path, directory) if check_import_shadowing else None
     if as_json:
         report: dict[str, object] = {
@@ -609,6 +618,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     project_check.add_argument("directory", nargs="?", default=".", metavar="DIRECTORY",
                                help="starter project directory (default: current directory)")
     project_check.add_argument("--with-test", action="store_true", help="require a starter test file")
+    project_check.add_argument("--with-webhook-example", action="store_true", help="require the opt-in webhook example layout")
     project_check.add_argument("--check-import-shadowing", action="store_true",
                                help="inspect two known Batoon-named entries without importing them")
     project_check.add_argument("--json", action="store_true", help="print machine-readable layout status only")
@@ -669,6 +679,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command == "project-check":
         if not args.directory.strip() or "\0" in args.directory:
             project_check.error("supply a valid project directory")
+        if args.with_webhook_example:
+            return _project_check(Path(args.directory), require_test=args.with_test, as_json=args.json,
+                                  check_import_shadowing=args.check_import_shadowing, require_webhook_example=True)
         return _project_check(Path(args.directory), require_test=args.with_test, as_json=args.json,
                               check_import_shadowing=args.check_import_shadowing)
     if args.command == "inspect-update":

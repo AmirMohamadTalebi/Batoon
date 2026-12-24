@@ -718,6 +718,39 @@ class CLITests(unittest.TestCase):
         self.assertEqual(shadow_report["import_shadowing"]["candidates"]["batoon.py"], "potential")
         self.assertFalse(shadow_report["project_code_executed"])
 
+    def test_project_check_opt_in_webhook_layout(self):
+        project = self.root / "webhook"
+        code, output, errors = self.call_local("init", str(project), "--with-webhook-example")
+        self.assertEqual(code, 0, errors)
+        self.assertIn("project-check --with-webhook-example", (project / "README.md").read_text(encoding="utf-8"))
+        args = ("project-check", str(project), "--json")
+        code, output, errors = self.call_local(*args)
+        self.assertEqual(code, 0, errors)
+        baseline = json.loads(output)
+        self.assertNotIn("webhook_example.py", baseline["files"])
+        code, output, errors = self.call_local(*args, "--with-webhook-example")
+        self.assertEqual(code, 0, errors)
+        report = json.loads(output)
+        self.assertEqual(report["files"]["webhook_example.py"], "present")
+        self.assertEqual(report["files"]["test_webhook_example.py"], "missing")
+        self.assertFalse(report["project_code_executed"])
+        test_bot = project / "test_bot.py"
+        test_bot.write_text("# synthetic", encoding="utf-8")
+        self.assertEqual(self.call_local(*args, "--with-webhook-example", "--with-test")[0], 1)
+        test_webhook = project / "test_webhook_example.py"
+        test_webhook.touch()
+        self.assertEqual(self.call_local(*args, "--with-webhook-example")[0], 1)
+        test_webhook.write_text("# synthetic", encoding="utf-8")
+        self.assertEqual(self.call_local(*args, "--with-webhook-example", "--with-test")[0], 0)
+        (project / "webhook_example.py").unlink()
+        self.assertEqual(self.call_local(*args, "--with-webhook-example")[0], 1)
+        test_bot.unlink()
+        self.assertEqual(json.loads(self.call_local(*args)[1]), baseline)
+        code, output, errors = self.call_local("project-check", str(self.root / "missing"),
+                                               "--with-webhook-example", "--json")
+        self.assertEqual(code, 1)
+        self.assertEqual(set(json.loads(output)["files"].values()), {"not_checked"})
+
     def test_project_check_reports_layout_without_opening_source_or_env(self):
         project = self.root / "synthetic-private-path"
         self.assertEqual(self.call_local("init", str(project))[0], 0)
