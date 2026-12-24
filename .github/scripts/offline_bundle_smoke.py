@@ -13,32 +13,7 @@ import tempfile
 from zipfile import BadZipFile, ZipFile
 
 import build_offline_bundle as builder
-from wheel_smoke import clean_environment, readme_command
-
-
-NETWORK_GUARD = """\
-import sys
-
-def deny_network_or_child(event, arguments):
-    message = "Network and child processes are disabled during the offline ZIP install."
-    if event == "subprocess.Popen":
-        # pip probes optional OS tools. Report them as unavailable without executing any child.
-        raise FileNotFoundError(message)
-    if event == "socket.gethostname":
-        # Windows pip truststore reads the local hostname via platform.uname(); no DNS.
-        return
-    if event.startswith("socket.") or event in {"os.system", "os.exec", "os.posix_spawn", "os.spawn"}:
-        raise RuntimeError(message)
-
-sys.addaudithook(deny_network_or_child)
-"""
-
-INSTALL_WITHOUT_NETWORK = NETWORK_GUARD + """\
-import runpy
-
-sys.argv[0] = "pip"
-runpy.run_module("pip", run_name="__main__")
-"""
+from wheel_smoke import clean_environment, offline_install_args, readme_command
 
 
 def verify_bundle(archive_path, digest, wheel_path, locks, expected_license=None):
@@ -125,9 +100,8 @@ def smoke(scratch, wheel_path, wheelhouse):
                               cwd=unpacked, env=env, check=check, timeout=90,
                               capture_output=capture, text=True, encoding="utf-8")
 
-    run("-c", INSTALL_WITHOUT_NETWORK, "--isolated", "install", "--disable-pip-version-check",
-        "--no-cache-dir", "--no-index", "--only-binary=:all:", "--require-hashes",
-        "--find-links", "wheelhouse", "-r", "requirements-offline.txt")
+    run(*offline_install_args("--require-hashes", "--find-links", "wheelhouse", "-r",
+                              "requirements-offline.txt"))
     run("-m", "pip", "--isolated", "check", "--disable-pip-version-check")
     version = builder.inspect_wheel(wheel_path.name, files[f"wheelhouse/{wheel_path.name}"]).version
     if run("-m", "batoon", "--version", capture=True).stdout.strip() != f"Batoon {version}":

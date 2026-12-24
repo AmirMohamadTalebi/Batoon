@@ -13,9 +13,9 @@ from unittest.mock import patch
 from zipfile import ZipFile, ZipInfo
 
 from build_offline_bundle import LockedWheel, main as build_main, zip_bundle
-from offline_bundle_smoke import NETWORK_GUARD, main as smoke_main, retain_verified_zip, verify_bundle
+from offline_bundle_smoke import main as smoke_main, retain_verified_zip, verify_bundle
 from test_build_offline_bundle import data_for, wheel
-from wheel_smoke import clean_environment
+from wheel_smoke import INSTALL_WITHOUT_NETWORK, NETWORK_GUARD, clean_environment, offline_install_args
 
 
 class OfflineBundleSmokeTests(unittest.TestCase):
@@ -225,6 +225,16 @@ class OfflineBundleSmokeTests(unittest.TestCase):
         self.assertEqual(caught.exception.__notes__, ["Could not remove the temporary offline ZIP file."])
         self.assertIsNone(caught.exception.__context__)
         self.assertNotIn("synthetic-private-cleanup-path", str(caught.exception))
+
+    def test_exact_offline_install_arguments_preserve_paths_and_hash_policy(self):
+        trailing = ("--find-links", "wheel house", "--require-hashes", "-r", "requirements offline.txt")
+        args = offline_install_args(*trailing)
+        self.assertEqual(args[:4], ("-c", INSTALL_WITHOUT_NETWORK, "--isolated", "install"))
+        self.assertIn("sys.addaudithook", args[1])
+        self.assertIn("--no-index", args)
+        self.assertIn("--no-cache-dir", args)
+        self.assertIn("--only-binary=:all:", args)
+        self.assertEqual(args[-len(trailing):], trailing)
 
     @staticmethod
     def run_guard_probe(probe):

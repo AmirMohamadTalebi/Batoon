@@ -40,6 +40,38 @@ if version("batoon") != sys.argv[1]:
 """
 
 
+NETWORK_GUARD = """\
+import sys
+
+def deny_network_or_child(event, arguments):
+    message = "Network and child processes are disabled during the offline package install."
+    if event == "subprocess.Popen":
+        # pip probes optional OS tools. Report them as unavailable without executing any child.
+        raise FileNotFoundError(message)
+    if event == "socket.gethostname":
+        # Windows pip truststore reads the local hostname via platform.uname(); no DNS.
+        return
+    if event.startswith("socket.") or event in {"os.system", "os.exec", "os.posix_spawn", "os.spawn"}:
+        raise RuntimeError(message)
+
+sys.addaudithook(deny_network_or_child)
+"""
+
+INSTALL_WITHOUT_NETWORK = NETWORK_GUARD + """\
+import runpy
+
+sys.argv[0] = "pip"
+runpy.run_module("pip", run_name="__main__")
+"""
+
+
+def offline_install_args(*arguments):
+    # Pip's --no-index disables index lookup, but a direct URL requirement may
+    # still trigger a fetch. Run local installation under the existing guard.
+    return ("-c", INSTALL_WITHOUT_NETWORK, "--isolated", "install", "--disable-pip-version-check",
+            "--no-cache-dir", "--no-index", "--only-binary=:all:", *arguments)
+
+
 def clean_environment():
     env = {name: value for name, value in os.environ.items()
            if not name.upper().startswith(("PYTHON", "PIP_", "MYPY"))
@@ -293,8 +325,7 @@ def smoke(scratch, wheelhouse, with_installed_full_suite, with_type_smoke, with_
                               cwd=cwd, env=env, check=True, timeout=timeout,
                               capture_output=capture, text=True, encoding="utf-8")
 
-    run("-m", "pip", "install", "--disable-pip-version-check", "--no-index", "--only-binary=:all:",
-        "--find-links", str(wheelhouse), str(wheel))
+    run(*offline_install_args("--find-links", str(wheelhouse), str(wheel)))
     run("-m", "pip", "check", "--disable-pip-version-check")
     run("-c", PROBE, expected_version)
     shown_version = run("-m", "batoon", "--version", capture=True).stdout.strip()
@@ -336,8 +367,8 @@ def smoke(scratch, wheelhouse, with_installed_full_suite, with_type_smoke, with_
             raise ValueError("The installed-wheel documentation exercise did not run exactly one test.")
 
     if with_type_smoke:
-        run("-m", "pip", "install", "--disable-pip-version-check", "--no-index", "--only-binary=:all:",
-            "--find-links", str(wheelhouse), "--requirement", str(REPO / "requirements-types.txt"))
+        run(*offline_install_args("--find-links", str(wheelhouse), "--requirement",
+                                  str(REPO / "requirements-types.txt")))
         consumer = scratch / "typing consumer"
         consumer.mkdir()
         shutil.copyfile(REPO / "tests" / "typing" / "consumer.py", consumer / "consumer.py")
