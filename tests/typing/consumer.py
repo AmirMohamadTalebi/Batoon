@@ -696,3 +696,10 @@ async def use_webhook_orchestration(app: bt.App, receipts: bt.SQLiteWebhookRecei
     report = await app.dispatch_with_receipt({"update_id": 1}, receipts=receipts)
     assert_type(report, bt.WebhookDispatchOutcome)
     await app.dispatch_with_receipt({}, receipts="wrong")  # type: ignore[arg-type]
+
+
+async def use_callback_acknowledgement(callback: bt.CallbackQuery) -> None:
+    tracker = bt.CallbackAcknowledgement(callback)
+    assert_type(tracker.phase, bt.CallbackAcknowledgementPhase)
+    assert_type(await tracker.answer("ok", show_alert=True), bool)
+    await tracker.answer(show_alert=1)  # type: ignore[arg-type]

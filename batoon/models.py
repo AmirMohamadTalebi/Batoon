@@ -1905,23 +1905,33 @@ class CallbackQuery:
         return cls(data["id"], data.get("data"), data, bot, update_id=update_id)
 
     async def answer(self, text: str | None = None, *, show_alert: bool = False) -> bool:
-        _validate_wire_text(self.id, "Callback ID")
-        if not str.strip(self.id):
-            raise ValueError("Callback ID must not be blank.")
-        if type(show_alert) is not bool:
-            raise TypeError("show_alert must be a boolean.")
-        params: dict[str, Any] = {"callback_query_id": self.id}
-        if text is not None:
-            _validate_wire_text(text, "text")
-            params["text"] = text
-        if show_alert:
-            params["show_alert"] = True
-        result = await self._bot.call("answerCallbackQuery", **params)
-        if not isinstance(result, bool):
-            from .client import ResponseError
+        params = _callback_answer_params(self.id, text, show_alert)
+        return await _answer_callback(self._bot, params)
 
-            raise ResponseError("answerCallbackQuery did not return a boolean result.")
-        return result
+
+def _callback_answer_params(callback_id: str, text: str | None, show_alert: bool) -> dict[str, Any]:
+    """Build the existing acknowledgement request without performing I/O."""
+    _validate_wire_text(callback_id, "Callback ID")
+    if not str.strip(callback_id):
+        raise ValueError("Callback ID must not be blank.")
+    if type(show_alert) is not bool:
+        raise TypeError("show_alert must be a boolean.")
+    params: dict[str, Any] = {"callback_query_id": callback_id}
+    if text is not None:
+        _validate_wire_text(text, "text")
+        params["text"] = text
+    if show_alert:
+        params["show_alert"] = True
+    return params
+
+
+async def _answer_callback(bot: Bot, params: dict[str, Any]) -> bool:
+    result = await bot.call("answerCallbackQuery", **params)
+    if not isinstance(result, bool):
+        from .client import ResponseError
+
+        raise ResponseError("answerCallbackQuery did not return a boolean result.")
+    return result
 
 
 UpdateKind = Literal["message", "edited_message", "callback_query", "pre_checkout_query", "unknown", "invalid"]

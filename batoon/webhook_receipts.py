@@ -104,7 +104,8 @@ class SQLiteWebhookReceiptStore:
         return h
 
     async def _finish(self, h: WebhookReceiptHandle, target: WebhookReceiptStatus) -> None:
-        await asyncio.to_thread(self._transition, SQLiteWebhookReceiptStore._validate_handle(self, h), target)
+        validated = SQLiteWebhookReceiptStore._validate_handle(self, h)
+        await asyncio.to_thread(self._transition, validated, target)
 
     @staticmethod
     def _table(db: sqlite3.Connection, *, create: bool) -> bool:
