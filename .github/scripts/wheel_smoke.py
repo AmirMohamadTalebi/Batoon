@@ -208,11 +208,11 @@ def readme_command(project):
     readme = (project / "README.md").read_text(encoding="utf-8")
     if os.name == "nt":
         language = "powershell"
-        expected = r"& '..\.venv\Scripts\python.exe' -m unittest -v test_bot"
+        expected = r"& '..\.venv\Scripts\python.exe' -E -m unittest -v test_bot"
         shell = shutil.which("pwsh") or shutil.which("powershell")
     else:
         language = "bash"
-        expected = "'../.venv/bin/python' -m unittest -v test_bot"
+        expected = "'../.venv/bin/python' -E -m unittest -v test_bot"
         shell = shutil.which("bash")
     block = readme.partition(f"```{language}\n")[2].partition("```")[0].strip()
     if not shell:
@@ -312,9 +312,11 @@ def smoke(scratch, wheelhouse, with_installed_full_suite, with_type_smoke, with_
     command = readme_command(project)
     no_default_python = scratch / "empty PATH"
     no_default_python.mkdir()
-    # The README invokes the explicit parent venv, not a Python found in PATH.
-    # Do not add -I to this exact command: unittest must import generated bot.py.
-    tested = subprocess.run(command, cwd=project, env={**env, "PATH": str(no_default_python)},
+    # Verify both the explicit interpreter and -E: an inherited PYTHONHOME
+    # must not override its standard library. -I would hide generated bot.py.
+    starter_env = {**env, "PATH": str(no_default_python),
+                   "PYTHONHOME": str(scratch / "nonexistent Python home")}
+    tested = subprocess.run(command, cwd=project, env=starter_env,
                             capture_output=True, text=True, encoding="utf-8", errors="replace",
                             timeout=45)
     report = tested.stdout + tested.stderr

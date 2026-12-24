@@ -408,7 +408,7 @@ class CLITests(unittest.TestCase):
         readme = (project / "README.md").read_text(encoding="utf-8")
         powershell_block = readme.split("```powershell\n", 1)[1].split("```", 1)[0]
         run_line = powershell_block.strip()
-        self.assertEqual(run_line, r"& '..\.venv\Scripts\python.exe' -m unittest -v test_bot")
+        self.assertEqual(run_line, r"& '..\.venv\Scripts\python.exe' -E -m unittest -v test_bot")
 
         # Reuse local packages already available to this test runner in a fresh
         # unactivated venv. This is not a dependency installation or network test.
@@ -418,10 +418,20 @@ class CLITests(unittest.TestCase):
             sysconfig.get_path("purelib"),
             sysconfig.get_path("platlib"),
         ))
+        # Make the runner's packages available via the venv, not PYTHONPATH:
+        # the generated command must ignore even a conflicting inherited path.
+        site_packages = checkout / ".venv" / "Lib" / "site-packages"
+        (site_packages / "synthetic-runner-packages.pth").write_text(
+            "import sys; sys.path.extend(" + ascii(list(package_paths)) + ")\n", encoding="ascii",
+        )
+        wrong_packages = self.root / "wrong Python packages"
+        wrong_packages.mkdir()
+        (wrong_packages / "batoon.py").write_text(
+            'raise AssertionError("PYTHONPATH package must not be used")\n', encoding="utf-8",
+        )
         empty_path = self.root / "no default python"
         empty_path.mkdir()
-        env = {**os.environ, "PATH": str(empty_path), "PYTHONUTF8": "1",
-               "PYTHONPATH": os.pathsep.join(package_paths), "PYTHONDONTWRITEBYTECODE": "1"}
+        env = {**os.environ, "PATH": str(empty_path), "PYTHONPATH": str(wrong_packages)}
         for name in ("BALE_BOT_TOKEN", "VIRTUAL_ENV", "PYTHONHOME"):
             env.pop(name, None)
         tested = subprocess.run(
@@ -671,8 +681,8 @@ class CLITests(unittest.TestCase):
 
         guide = (project / "README.md").read_text(encoding="utf-8")
         lines = guide.splitlines()
-        powershell = r"& '..\.venv\Scripts\python.exe' -m unittest -v test_bot"
-        bash = "'../.venv/bin/python' -m unittest -v test_bot"
+        powershell = r"& '..\.venv\Scripts\python.exe' -E -m unittest -v test_bot"
+        bash = "'../.venv/bin/python' -E -m unittest -v test_bot"
         for line in (powershell, bash):
             self.assertLess(lines.index(line), guide[:guide.index("Read-Host")].count("\n"))
         self.assertNotRegex(guide, r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
