@@ -4,6 +4,7 @@ import gc
 import json
 import unittest
 import warnings
+from contextlib import nullcontext
 from functools import partial
 from unittest.mock import AsyncMock, patch
 
@@ -85,6 +86,44 @@ class PollingLifecycleTests(unittest.IsolatedAsyncioTestCase):
                     await start(offset_store=store, on_error=reporter)
         self.assertEqual(bot.mock_calls, [])
         self.assertEqual(store.mock_calls, [])
+
+    async def test_invalid_direct_polling_bot_explains_how_to_supply_an_instance(self):
+        class CustomBot(bt.Bot):
+            pass
+
+        class MissingLease:
+            _polling_lease = False
+
+        router = AsyncMock(spec=bt.Router)
+        store = AsyncMock(spec=bt.OffsetStore)
+        for bot in (bt.Bot, CustomBot, None, "synthetic-private-token", b"synthetic-private-token",
+                    {}, MissingLease()):
+            for start in (bt.start_polling, lambda *args, **kw: asyncio.to_thread(bt.run_polling, *args, **kw)):
+                with self.subTest(kind=type(bot).__name__):
+                    with self.assertRaisesRegex(TypeError, r"Bot instance.*Bot\.from_env") as caught:
+                        await start(bot, router, offset_store=store)
+                    self.assertNotIn("synthetic-private-token", str(caught.exception))
+        self.assertEqual(router.mock_calls, [])
+        self.assertEqual(store.mock_calls, [])
+
+    async def test_direct_polling_preserves_structural_bot_adapters(self):
+        class Adapter:
+            def _polling_lease(self):
+                return nullcontext()
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *exc):
+                return None
+
+        bot = Adapter()
+        router = bt.Router()
+        with patch("batoon.router._poll_loop", new_callable=AsyncMock) as loop:
+            await bt.start_polling(bot, router)
+            await asyncio.to_thread(bt.run_polling, bot, router)
+        self.assertEqual(loop.await_count, 2)
+        self.assertTrue(all(call.args[0] is bot for call in loop.await_args_list))
 
     async def test_invalid_direct_polling_router_fails_before_network_or_lease(self):
         class CustomRouter(bt.Router):

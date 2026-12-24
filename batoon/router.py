@@ -1,12 +1,13 @@
 import asyncio
 import functools
 from collections.abc import Awaitable, Callable, Iterable, Iterator
+from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from enum import Enum
 from functools import partial
 from inspect import CO_ASYNC_GENERATOR, CO_GENERATOR, CO_ITERABLE_COROUTINE, CO_VARARGS, CO_VARKEYWORDS, getattr_static
 from types import FunctionType, MethodType
-from typing import Any, Literal, Protocol, TypedDict, TypeVar, overload
+from typing import Any, Literal, Protocol, TypedDict, TypeVar, cast, overload
 
 from . import filters as _filters
 from .client import (APIError, Bot, NetworkError, ResponseError, _add_cleanup_note,
@@ -774,6 +775,15 @@ def _polling_retry_delay(
     return (1 << failures) if 500 <= error.status_code < 600 else None
 
 
+def _polling_lease_for(bot: object) -> Callable[[], AbstractContextManager[None]]:
+    # Preserve structural adapters and mocks rather than requiring exact Bot
+    # identity. A class exposes the unbound method, so reject it explicitly.
+    lease: object = None if isinstance(bot, type) else getattr(bot, "_polling_lease", None)
+    if not callable(lease):
+        raise TypeError("Polling requires a Bot instance. Pass Bot.from_env(), not a class or token.")
+    return cast(Callable[[], AbstractContextManager[None]], lease)
+
+
 def _validate_polling_router(router: Router) -> None:
     # A bad router should fail before requesting webhook status or receiving
     # updates. Keep custom dispatch adapters compatible with direct polling.
@@ -803,7 +813,7 @@ async def start_polling(
     _validate_polling_router(router)
     _validate_polling_error_handler(on_error)
     store_options = _polling_store_options(offset_store)
-    with bot._polling_lease():
+    with _polling_lease_for(bot)():
         await _poll_loop(
             bot, router, offset_store=offset_store, timeout=timeout, on_error=on_error,
             **rate_limit, **store_options,
@@ -820,7 +830,7 @@ async def _managed_polling(
     _validate_polling_router(router)
     _validate_polling_error_handler(on_error)
     store_options = _polling_store_options(offset_store)
-    with bot._polling_lease():
+    with _polling_lease_for(bot)():
         async with bot:
             await _poll_loop(
                 bot, router, offset_store=offset_store, timeout=timeout, on_error=on_error,
