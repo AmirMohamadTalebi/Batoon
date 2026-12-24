@@ -1,5 +1,6 @@
 """Synthetic album metadata/files only; invalid resources never reach HTTP."""
 
+import errno
 import json
 from pathlib import Path
 import stat
@@ -85,8 +86,28 @@ class AlbumPreflightSafetyTests(unittest.IsolatedAsyncioTestCase):
                 await self.bot.send_media_group(42, [bt.AlbumPhoto(self.photo), bt.AlbumVideo(self.video)])
         self.assertEqual(len(opened), 1)
         self.assertTrue(opened[0].closed)
+        self.assertEqual(caught.exception.errno, errno.ENOENT)
+        self.assertIsNone(caught.exception.filename)
         self.assertNotIn("private-video", str(caught.exception))
         self.assertIsNone(caught.exception.__context__)
+        self.assertEqual(self.calls, [])
+
+    async def test_native_album_error_retains_errno_without_exposing_path(self):
+        private_path = str(self.video)
+        for error, expected, code in (
+            (NotADirectoryError, FileNotFoundError, errno.ENOTDIR),
+            (PermissionError, PermissionError, errno.EACCES),
+            (OSError, OSError, errno.EMFILE),
+        ):
+            failure = error(code, "private-native-message", private_path)
+            with (self.subTest(errno=code),
+                  patch("batoon.album._open_upload_stream", side_effect=failure),
+                  self.assertRaisesRegex(expected, "Album item 1 media") as caught):
+                await self.bot.send_media_group(42, [bt.AlbumVideo(self.video)])
+            self.assertEqual(caught.exception.errno, code)
+            self.assertIsNone(caught.exception.filename)
+            self.assertIsNone(caught.exception.__context__)
+            self.assertNotIn("private-", str(caught.exception))
         self.assertEqual(self.calls, [])
 
     async def test_valid_zero_video_metadata_and_1024_character_caption_are_preserved(self):

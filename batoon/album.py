@@ -35,19 +35,21 @@ def _wire_text(value: str, label: str) -> None:
 
 
 def _local_io(operation: Callable[[], _T], label: str) -> _T:
-    # Path errors can contain private directory names. Preserve meaningful error
-    # types, but use an item/field label and do not retain the original exception.
+    # Preserve the error type and errno for recovery decisions, but not the
+    # filename or native message, which can include a private directory.
     error: Exception
     try:
         return operation()
-    except (FileNotFoundError, NotADirectoryError):
-        error = FileNotFoundError(f"{label} file was not found.")
-    except IsADirectoryError:
-        error = IsADirectoryError(f"{label} must be a regular file, not a directory.")
-    except PermissionError:
-        error = PermissionError(f"{label} file cannot be accessed.")
-    except OSError:
-        error = OSError(f"{label} file could not be inspected or opened.")
+    except (FileNotFoundError, NotADirectoryError) as native:
+        # Keep the existing FileNotFoundError contract for a missing leaf or
+        # a non-directory ancestor; callers can now distinguish them by errno.
+        error = FileNotFoundError(native.errno, f"{label} file was not found.")
+    except IsADirectoryError as native:
+        error = IsADirectoryError(native.errno, f"{label} must be a regular file, not a directory.")
+    except PermissionError as native:
+        error = PermissionError(native.errno, f"{label} file cannot be accessed.")
+    except OSError as native:
+        error = OSError(native.errno, f"{label} file could not be inspected or opened.")
     except ValueError:
         error = ValueError(f"{label} requires a valid local path.")
     raise error
