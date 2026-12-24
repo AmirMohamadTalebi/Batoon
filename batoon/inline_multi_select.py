@@ -2,13 +2,14 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Literal, NoReturn
+from typing import Literal, NoReturn, Self
 
 from .callback_revision import CallbackRevision
 from .client import Bot
 from .inline_menu_binding import InlineMenuBinding
 from .keyboard import InlineButton, InlineKeyboard, _check_button_text
 from .models import CallbackQuery
+from .state import _JSONValue
 
 _Reason = Literal["malformed", "stale", "out_of_range", "unknown_item", "selection_limit"]
 _CallbackReason = _Reason | Literal["wrong_target", "wrong_actor"]
@@ -188,6 +189,76 @@ class InlineMultiSelect:
     @property
     def labels(self) -> dict[int, str]:
         return dict(self._options)
+
+    def to_dict(self) -> dict[str, _JSONValue]:
+        """Return the explicit versioned selection and configuration as JSON-compatible data."""
+        items: list[_JSONValue] = []
+        for item_id, label in self._options:
+            pair: list[_JSONValue] = [item_id, label]
+            items.append(pair)
+        selected: list[_JSONValue] = list(self._selected)
+        return {
+            "schema_version": 1, "items": items, "selected": selected,
+            "namespace": self._codec.namespace, "revision": self._codec.revision,
+            "minimum": self._minimum, "maximum": self._maximum, "columns": self._columns,
+        }
+
+    @classmethod
+    def from_dict(cls, payload: object) -> Self:
+        """Restore the exact supported version-1 multi-selection snapshot."""
+        allowed = {"schema_version", "items", "selected", "namespace", "revision", "minimum", "maximum", "columns"}
+        if type(payload) is not dict:
+            raise TypeError("Multi-select snapshot must be a plain dictionary.")
+        if len(payload) != len(allowed):
+            raise ValueError("Multi-select snapshot requires exactly its supported fields.")
+        record: dict[str, object] = {}
+        for key, value in payload.items():
+            if type(key) is not str:
+                raise TypeError("Multi-select snapshot keys must be plain strings.")
+            if len(key) > 32 or key not in allowed or len(record) >= len(allowed):
+                raise ValueError("Multi-select snapshot requires exactly its supported fields.")
+            record[key] = value
+        if record.keys() != allowed:
+            raise ValueError("Multi-select snapshot requires exactly its supported fields.")
+        version, revision, low, high, columns = (
+            record["schema_version"], record["revision"], record["minimum"], record["maximum"], record["columns"]
+        )
+        namespace = record["namespace"]
+        if (
+            type(version) is not int or type(revision) is not int or type(low) is not int
+            or type(high) is not int or type(columns) is not int or type(namespace) is not str
+        ):
+            raise TypeError("Multi-select snapshot configuration has invalid types.")
+        if version != 1:
+            raise ValueError("Unsupported multi-select snapshot version.")
+        raw_items, raw_selected = record["items"], record["selected"]
+        if type(raw_items) is not list or type(raw_selected) is not list:
+            raise TypeError("Multi-select snapshot items and selected IDs must be plain lists.")
+        if not 1 <= len(raw_items) <= 64 or len(raw_selected) > 64:
+            raise ValueError("Multi-select snapshot exceeds its item or selection limit.")
+        rows = tuple(raw_items[:65])
+        selected = tuple(raw_selected[:65])
+        if not 1 <= len(rows) <= 64 or len(selected) > 64:
+            raise ValueError("Multi-select snapshot exceeds its item or selection limit.")
+        items: dict[int, str] = {}
+        for row in rows:
+            if type(row) is not list:
+                raise TypeError("Multi-select snapshot item pairs must be plain lists.")
+            if len(row) != 2:
+                raise ValueError("Multi-select snapshot item pairs need exactly two entries.")
+            pair = tuple(row[:3])
+            if len(pair) != 2:
+                raise ValueError("Multi-select snapshot item pairs need exactly two entries.")
+            item_id = _item_id(pair[0])
+            label = pair[1]
+            if type(label) is not str:
+                raise TypeError("Multi-select labels must be plain strings.")
+            if item_id in items:
+                raise ValueError("Multi-select snapshot item IDs must be unique.")
+            items[item_id] = label
+        selected_ids = tuple(_item_id(item) for item in selected)
+        return cls(items, namespace=namespace, revision=revision, selected=selected_ids,
+                   minimum=low, maximum=high, columns=columns)
 
     @property
     def selected(self) -> tuple[int, ...]:

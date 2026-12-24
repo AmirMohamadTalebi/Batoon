@@ -1086,3 +1086,9 @@ def use_multi_select_callback(menu: bt.InlineMultiSelect, callback: bt.CallbackQ
 async def use_saved_album_reply(handle: bt.MessageHandle) -> None:
     assert_type(await handle.reply_media_group([bt.AlbumPhoto("file_id"), bt.AlbumVideo("video_id")]),
                 list[bt.Message])
+
+
+def use_multi_select_snapshot(menu: bt.InlineMultiSelect, record: bt.ConversationState) -> None:
+    from batoon.state import _JSONValue
+    assert_type(menu.to_dict(), dict[str, _JSONValue])
+    assert_type(bt.InlineMultiSelect.from_dict(record.data.get("menu")), bt.InlineMultiSelect)
