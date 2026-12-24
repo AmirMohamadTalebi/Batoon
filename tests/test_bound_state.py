@@ -135,6 +135,31 @@ class BoundStateTests(unittest.IsolatedAsyncioTestCase):
         store.set.assert_not_awaited()
         store.clear.assert_not_awaited()
 
+    async def test_malformed_typed_state_receipts_are_not_treated_as_missing(self):
+        store = AsyncMock(spec=bt.MemoryStateStore)
+        state = bt.App(self.bot, state_store=store).state_for_ids(-42, 7)
+        invalid = (
+            bt.ConversationState("", {}),
+            bt.ConversationState("waiting", ["not-a-json-object"]),
+            bt.ConversationState("waiting", {"private": float("inf")}),
+            bt.ConversationState("waiting", {"private": "private-value\ud800"}),
+        )
+        for operation, invoke in (
+            ("get", lambda: state.has_data_key("optional")),
+            ("update_data", lambda: state.update_data({"x": 1})),
+            ("remove_data", lambda: state.remove_data("x")),
+        ):
+            method = getattr(store, operation)
+            for record in invalid:
+                method.reset_mock()
+                method.return_value = record
+                with self.assertRaisesRegex(ValueError, "invalid ConversationState") as caught:
+                    await invoke()
+                self.assertNotIn("private-value", str(caught.exception))
+                self.assertIsNone(caught.exception.__context__)
+                self.assertEqual(method.await_count, 1)
+        store.set.assert_not_awaited()
+
     async def test_mutation_receipts_require_real_booleans_from_custom_store(self):
         store = AsyncMock(spec=bt.MemoryStateStore)
         state = bt.App(self.bot, state_store=store).state_for(inbound(self.bot))

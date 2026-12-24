@@ -94,9 +94,22 @@ def _bool_state_result(result: object, operation: str) -> bool:
 
 
 def _optional_state_result(result: object, operation: str) -> ConversationState | None:
-    if result is None or isinstance(result, ConversationState):
+    if result is None:
+        return None
+    if not isinstance(result, ConversationState):
+        raise TypeError(f"State store {operation}() must return a ConversationState or None.")
+    # An adapter can return the annotated model with invalid runtime fields.
+    # Validate its contents before a read helper mistakes corruption for absence.
+    try:
+        _validate_state_name(result.state)
+        if type(result.data) is not dict:
+            raise TypeError
+        _validate_json(result.data, set())
+    except (TypeError, ValueError, RecursionError):
+        pass
+    else:
         return result
-    raise TypeError(f"State store {operation}() must return a ConversationState or None.")
+    raise ValueError(f"State store {operation}() returned an invalid ConversationState.")
 
 
 @dataclass(frozen=True, slots=True)
