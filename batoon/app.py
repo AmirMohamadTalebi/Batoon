@@ -1,5 +1,6 @@
 from collections.abc import Callable, Iterable
 import math
+from inspect import getattr_static
 from types import TracebackType
 from typing import Any, Literal, Self, overload
 
@@ -19,12 +20,22 @@ from .router import (
     PreCheckoutHandler as PreCheckoutHandler, UnknownUpdateHandler,
     MessageHandler, MessageRoute, OffsetStore, PollingErrorHandler, Router, RouterIncludeConflict,
     _CallbackGroupHandlerT, _CallbackHandlerT, _MessageDecorator, _MessageHandlerT,
+    _validate_polling_timeout, _validate_polling_router, _validate_polling_error_handler,
+    _polling_store_options, _polling_lease_for,
     _PreCheckoutHandlerT, _UnknownUpdateHandlerT, _OmittedHandler, _CallbackDecorator, _PreCheckoutDecorator, _UnknownUpdateDecorator, _managed_polling, _rate_limit_options, _require_no_running_loop, run_polling,
 )
 from .sqlite_state import SQLiteStateStore
 from .project_stores import ProjectStores
 from .state import BoundState, MemoryStateStore, StateStore, _state_key
 from .webhook_receipts import SQLiteWebhookReceiptStore, WebhookClaim, WebhookDispatchOutcome
+
+
+_NATIVE_POLLING_DISPATCH = Router.dispatch
+_NATIVE_POLLING_LEASE = Bot._polling_lease
+_NATIVE_OFFSET_METHODS = (
+    ("load", SQLiteOffsetStore.load), ("save", SQLiteOffsetStore.save),
+    ("advance", SQLiteOffsetStore.advance),
+)
 
 
 def _snapshot_webhook_payload(payload: object) -> dict[str, Any]:
@@ -438,6 +449,34 @@ class App:
         # overwrite the receipt with uncertainty or return local success.
         await receipts.complete(handle)
         return "dispatched"
+
+    def validate_polling_configuration(
+        self, *, offset_store: SQLiteOffsetStore | None = None, timeout: int = 20,
+        on_error: PollingErrorHandler | None = None, max_rate_limit_wait: int | None = None,
+    ) -> None:
+        """Check local native polling settings without starting or acquiring a lease."""
+        if type(self) is not App:
+            raise TypeError("Polling configuration check requires a native App.")
+        bot = getattr_static(self, "bot", None)
+        router = getattr_static(self, "router", None)
+        if (
+            type(bot) is not Bot or type(router) is not Router
+            or getattr_static(bot, "_polling_lease", None) is not _NATIVE_POLLING_LEASE
+            or getattr_static(router, "dispatch", None) is not _NATIVE_POLLING_DISPATCH
+        ):
+            raise TypeError("Polling configuration check requires native Bot and Router methods.")
+        _validate_polling_timeout(timeout)
+        _rate_limit_options(max_rate_limit_wait)
+        _validate_polling_router(router)
+        _validate_polling_error_handler(on_error)
+        if offset_store is not None:
+            if type(offset_store) is not SQLiteOffsetStore or any(
+                getattr_static(offset_store, name, None) is not method
+                for name, method in _NATIVE_OFFSET_METHODS
+            ):
+                raise TypeError("Polling configuration check requires a native SQLiteOffsetStore or None.")
+        _polling_store_options(offset_store)
+        _polling_lease_for(bot)
 
     def run(
         self, *, offset_store: OffsetStore | None = None, timeout: int = 20,

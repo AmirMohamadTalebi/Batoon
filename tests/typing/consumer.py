@@ -920,3 +920,10 @@ def use_revisioned_pagination(items: list[bt.InlineButton], codec: bt.CallbackRe
     class CustomKeyboard(bt.InlineKeyboard):
         pass
     assert_type(CustomKeyboard.paginate_revisioned(tuple(items), codec=codec), CustomKeyboard)
+
+
+def use_polling_configuration(app: bt.App, store: bt.SQLiteOffsetStore) -> None:
+    async def report(update_id: int, error: Exception) -> None:
+        pass
+    app.validate_polling_configuration()
+    app.validate_polling_configuration(offset_store=store, timeout=30, on_error=report, max_rate_limit_wait=15)
