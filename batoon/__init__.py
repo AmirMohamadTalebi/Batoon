@@ -21,6 +21,7 @@ from .models import (
     ForumTopic, ForumTopicCreated, Message, PhotoSize, Update, User, Video, WebhookInfo,
 )
 from .invoices import LabeledPrice
+from .locale import LocaleCatalog
 from .offset_store import AdvancingOffsetStore, OffsetCheckpoint, SQLiteOffsetStore
 from .project_stores import ProjectStores
 from .route_manifest import CallbackLane, CommandRoute, MessageLane, RouteManifest, RouteSummary
@@ -35,6 +36,7 @@ __all__ = [
     "SQLiteWebhookReceiptStore", "WebhookClaim", "WebhookReceiptCounts", "WebhookReceiptHandle", "WebhookReceiptStatus",
     "WorkflowSpec", "ActionSpec", "FilterSpec", "CallbackLane", "CommandRoute", "MessageLane", "RouteManifest", "RouteSummary",
     "LabeledPrice",
+    "LocaleCatalog",
     "AlbumPhoto", "AlbumVideo",
     "APIError", "App", "BatoonError", "Bot", "BotCommand", "ButtonStyle", "CallbackQuery", "Chat", "ChatAction",
     "ChatFullInfo", "ChatMember", "ChatPhoto", "Document", "InlineButton",

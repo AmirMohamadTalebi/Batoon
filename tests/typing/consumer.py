@@ -208,3 +208,10 @@ async def use_project_ergonomics(
     bt.filters.regex("x", fullmatch="true")  # type: ignore[arg-type]
     bt.filters.regex("x", source="file")  # type: ignore[arg-type]
     await message.get_chat_member("7")  # type: ignore[arg-type]
+
+
+def use_locale_catalog(user: bt.User) -> None:
+    catalog = bt.LocaleCatalog({"en": {"welcome": "Hi"}, "fa": {"welcome": "سلام"}}, default="en")
+    assert_type(catalog.default, str)
+    assert_type(catalog.text("welcome", language_code=user.language_code), str)
+    assert_type(catalog.text("welcome"), str)
