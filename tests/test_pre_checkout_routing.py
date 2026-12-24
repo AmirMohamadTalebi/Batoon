@@ -71,6 +71,78 @@ class PreCheckoutRoutingTests(unittest.IsolatedAsyncioTestCase):
             handler.assert_not_awaited()
         self.assertFalse(self.bot.mock_calls)
 
+    async def test_malformed_wire_identifier_rejected_at_every_dispatch_boundary(self):
+        handler = AsyncMock()
+        self.app.on_pre_checkout_query(handler)
+        for bad_id in ("", " \t", "PRIVATE-MARKER\ud800", "PRIVATE-MARKER\udfff"):
+            raw = precheckout()
+            raw["pre_checkout_query"]["id"] = bad_id
+            # Passive inspection still preserves provider data; routing is stricter.
+            typed = bt.Update.from_dict(self.bot, raw)
+            self.assertEqual(typed.pre_checkout_query.id, bad_id)
+            self.assertEqual(typed.kind, "invalid")
+            for validate in (self.app.validate_update_payload, self.app.parse_update):
+                with self.assertRaisesRegex(ValueError, "^Cannot parse an invalid pre-checkout query") as caught:
+                    validate(raw)
+                self.assertNotIn("PRIVATE-MARKER", str(caught.exception))
+                self.assertIsNone(caught.exception.__context__)
+            for update, error in ((raw, "^Cannot dispatch an invalid pre-checkout query"),
+                                  (typed, "^Malformed pre-checkout event")):
+                with self.assertRaisesRegex(ValueError, error) as caught:
+                    await self.app.dispatch(update)
+                self.assertNotIn("PRIVATE-MARKER", str(caught.exception))
+                self.assertIsNone(caught.exception.__context__)
+        handler.assert_not_called()
+        raw = precheckout()
+        raw["pre_checkout_query"]["id"] = "شناسه-آزمایشی-😀"
+        self.assertEqual(self.app.validate_update_payload(raw), 17)
+        parsed = self.app.parse_update(raw)
+        self.assertEqual(parsed.kind, "pre_checkout_query")
+        await self.app.dispatch(parsed)
+        handler.assert_awaited_once()
+        self.assertEqual(handler.await_args.args[0].id, raw["pre_checkout_query"]["id"])
+        self.assertFalse(self.bot.mock_calls)
+
+    async def test_invalid_precheckout_identifier_rejects_complete_polled_batch(self):
+        import json
+        import httpx
+
+        valid = {"update_id": 17, "message": {"message_id": 7, "chat": {"id": 8}, "text": "valid-prefix"}}
+        bad = precheckout(18)
+        bad["pre_checkout_query"]["id"] = "PRIVATE-MARKER\ud800"
+        calls = []
+
+        def fake(request):
+            method = request.url.path.rsplit("/", 1)[-1]
+            calls.append(method)
+            if len(calls) > 4:
+                self.fail("Invalid batch must not retry")
+            result = [valid, bad] if method == "getUpdates" else {"url": ""} if method == "getWebhookInfo" else {}
+            # Escaped malformed Unicode reaches the JSON decoder without a
+            # local fixture encoder attempting to emit an invalid UTF-8 scalar.
+            return httpx.Response(200, content=json.dumps(
+                {"ok": True, "result": result}, ensure_ascii=True,
+            ).encode("ascii"))
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(fake)) as http:
+            app = bt.App(bt.Bot("TEST", http_client=http))
+            normal, checkout, hook = AsyncMock(), AsyncMock(), AsyncMock()
+            store = AsyncMock(spec=bt.OffsetStore)
+            store.load.return_value = 17
+            app.on_message(normal)
+            app.on_pre_checkout_query(checkout)
+            with self.assertRaisesRegex(bt.ResponseError, "invalid pre-checkout query") as caught:
+                await app.bot.get_updates()
+            self.assertNotIn("PRIVATE-MARKER", str(caught.exception))
+            self.assertIsNone(caught.exception.__context__)
+            with self.assertRaisesRegex(bt.ResponseError, "invalid pre-checkout query") as caught:
+                await app.start(offset_store=store, on_error=hook)
+            self.assertNotIn("PRIVATE-MARKER", str(caught.exception))
+            self.assertIsNone(caught.exception.__context__)
+            self.assertEqual(calls, ["getUpdates", "getWebhookInfo", "getMe", "getUpdates"])
+            for handler in (normal, checkout, hook, store.save):
+                handler.assert_not_called()
+
     async def test_invalid_signature_is_rejected_before_registration(self):
         async def missing():
             pass

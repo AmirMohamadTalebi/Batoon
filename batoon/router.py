@@ -16,7 +16,8 @@ from .client import (APIError, Bot, NetworkError, ResponseError, _add_cleanup_no
 from .filters import MessageFilter, _command_target_parts, _is_bare_username, _is_local_command_token
 from .keyboard import _check_callback_data
 from .models import (BotCommand, CallbackQuery, Chat, Message, PreCheckoutQuery, Update, _has_mixed_update_types,
-                     _raw_event_problem, _raw_update_problem, _valid_typed_callback, _valid_typed_message, _valid_update_id)
+                     _raw_event_problem, _raw_update_problem, _valid_typed_callback, _valid_typed_message, _valid_update_id,
+                     _valid_wire_identifier)
 from .offset_store import AdvancingOffsetStore, SQLiteOffsetStore, _check_next_offset, _check_sqlite_offset
 from .project_stores import ProjectStores
 from .route_manifest import CallbackLane, CommandRoute, CommandRouteExplanation, MessageLane, RouteManifest, RouteSummary
@@ -802,7 +803,8 @@ class Router:
                     raise ValueError(f"Cannot dispatch {problem}.")
         if update.raw.get("pre_checkout_query") is not None:
             query = update.pre_checkout_query
-            if query is None or not query.id.strip() or type(query.update_id) is not int or query.update_id < 0:
+            if (query is None or not _valid_wire_identifier(query.id)
+                    or type(query.update_id) is not int or query.update_id < 0):
                 raise ValueError("Malformed pre-checkout event.")
             if query.bot is not bot:
                 raise ValueError("Pre-checkout event has no owner or belongs to a different Bot instance.")

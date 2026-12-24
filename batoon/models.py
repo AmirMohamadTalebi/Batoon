@@ -1737,6 +1737,14 @@ def _valid_update_id(value: object) -> bool:
     return type(value) is int and value >= 0
 
 
+def _valid_wire_identifier(value: object) -> bool:
+    """Check a nonblank wire identifier without retaining invalid Unicode."""
+    return (
+        isinstance(value, str) and bool(str.strip(value))
+        and not any(0xD800 <= ord(char) <= 0xDFFF for char in str.__str__(value))
+    )
+
+
 def _valid_callback_fields(callback_id: object, data: object) -> bool:
     return isinstance(callback_id, str) and (data is None or isinstance(data, str))
 
@@ -1778,12 +1786,11 @@ def _raw_event_problem(item: dict[str, Any]) -> str | None:
     if callback is not None and (
         not isinstance(callback, dict)
         or not _valid_callback_fields(callback.get("id"), callback.get("data"))
-        or not str.strip(callback["id"])
-        or any(0xD800 <= ord(char) <= 0xDFFF for char in str.__str__(callback["id"]))
+        or not _valid_wire_identifier(callback["id"])
     ):
         return "an invalid callback query"
     if item.get("pre_checkout_query") is not None:
         query = PreCheckoutQuery._from_optional_dict(item["pre_checkout_query"])
-        if query is None or not query.id.strip():
+        if query is None or not _valid_wire_identifier(query.id):
             return "an invalid pre-checkout query"
     return None
