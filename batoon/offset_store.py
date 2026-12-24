@@ -17,6 +17,11 @@ _KEYED_SCHEMA = f"""CREATE TABLE {_KEYED_TABLE} (
     next_offset INTEGER NOT NULL CHECK (typeof(next_offset) = 'integer' AND next_offset >= 0)
 )"""
 _LEGACY_TABLE = "batoon_polling_offset"
+_LEGACY_UPSERT = """
+    INSERT INTO batoon_polling_offset (slot, next_offset)
+    VALUES (1, ?)
+    ON CONFLICT (slot) DO UPDATE SET next_offset = excluded.next_offset
+"""
 _PROJECT_KEY = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 
 
@@ -142,6 +147,17 @@ class SQLiteOffsetStore(AdvancingOffsetStore):
         if (stored is None or stored[0] != "table" or stored[1] is None
                 or not stored[1].upper().startswith("CREATE TABLE") or trigger is not None):
             raise sqlite3.DatabaseError("Incompatible Batoon legacy offset table.")
+        # Verify the exact writer can be compiled with the existing schema,
+        # without attempting any write. Otherwise a readable table lacking a
+        # UNIQUE slot could fail only after an update handler has run.
+        try:
+            db.execute("EXPLAIN " + _LEGACY_UPSERT, (0,)).close()
+        except sqlite3.OperationalError as error:
+            if getattr(error, "sqlite_errorcode", None) != sqlite3.SQLITE_ERROR:
+                raise
+        else:
+            return
+        raise sqlite3.DatabaseError("Incompatible Batoon legacy offset table.")
 
     @staticmethod
     def _validate_keyed_schema(db: sqlite3.Connection, stored: tuple[str, str | None] | None) -> None:
@@ -211,11 +227,7 @@ class SQLiteOffsetStore(AdvancingOffsetStore):
                 ON CONFLICT (project_key) DO UPDATE SET next_offset = excluded.next_offset
             """, (self._project_key, offset))
             return
-        db.execute("""
-            INSERT INTO batoon_polling_offset (slot, next_offset)
-            VALUES (1, ?)
-            ON CONFLICT (slot) DO UPDATE SET next_offset = excluded.next_offset
-        """, (offset,))
+        db.execute(_LEGACY_UPSERT, (offset,))
 
     def _load(self) -> int | None:
         with self._connect() as db:

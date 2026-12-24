@@ -169,6 +169,34 @@ class OffsetValidationTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(con.execute("SELECT slot,next_offset FROM batoon_polling_offset").fetchall(),
                                      [(1, value)])
 
+    async def test_legacy_table_without_conflict_target_stops_before_first_update(self):
+        for rows in ([], [(1, 7)]):
+            with self.subTest(rows=rows), tempfile.TemporaryDirectory() as directory:
+                db = Path(directory) / "legacy.db"
+                with closing(sqlite3.connect(db)) as con, con:
+                    con.execute("CREATE TABLE batoon_polling_offset (slot INTEGER, next_offset INTEGER)")
+                    con.executemany("INSERT INTO batoon_polling_offset VALUES (?, ?)", rows)
+                snapshot = db.read_bytes()
+                store = bt.SQLiteOffsetStore(db)
+                for read in (store.load, store.inspect_checkpoint):
+                    with self.assertRaisesRegex(sqlite3.DatabaseError, "Incompatible") as caught:
+                        await read()
+                    self.assertIsNone(caught.exception.__context__)
+                await self.assert_rejected_before_poll(store, sqlite3.DatabaseError)
+                self.assertEqual(db.read_bytes(), snapshot)
+
+                # Legacy tables need not use the exact current CREATE TABLE
+                # text: a real unique conflict target is equally usable.
+                with closing(sqlite3.connect(db)) as con, con:
+                    con.execute("CREATE UNIQUE INDEX offset_slot ON batoon_polling_offset(slot)")
+                before = db.read_bytes()
+                expected = 7 if rows else None
+                self.assertEqual(await store.load(), expected)
+                self.assertEqual((await store.inspect_checkpoint()).next_offset, expected)
+                self.assertEqual(db.read_bytes(), before)
+                await store.advance(8)
+                self.assertEqual(await store.load(), 8)
+
     async def test_custom_stores_are_checked_at_polling_boundary(self):
         for value, kind in ((False, TypeError), (True, TypeError), (-100, ValueError),
                             (4.5, TypeError), ("0", TypeError), ({}, TypeError)):
