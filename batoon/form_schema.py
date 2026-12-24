@@ -1,0 +1,221 @@
+"""Pure, bounded completeness validation for ordinary text form fields."""
+from dataclasses import dataclass, field
+from typing import Self, TypeVar
+
+from .forms import FormField, FormResult, _inspect_text, _MAX_CHOICES
+
+_Rule = FormField[int] | FormField[str]
+_Result = FormResult[int] | FormResult[str]
+_RuleT = TypeVar("_RuleT", bound=_Rule)
+_RawT = TypeVar("_RawT")
+_MAX_FIELDS = 32
+_MAX_SUPPLIED = 64
+_MAX_KEY_BYTES = 128
+_MAX_CONFIG_BYTES = 512 * 1024
+_MAX_RAW_BYTES = 128 * 1024
+
+
+def _key(value: object) -> tuple[str, int]:
+    if type(value) is not str:
+        raise TypeError("Form schema keys must be plain strings.")
+    if len(value) > _MAX_KEY_BYTES:
+        raise ValueError("Form schema key exceeds its UTF-8 byte limit.")
+    size: int | None = None
+    try:
+        size = len(value.encode("utf-8"))
+    except UnicodeError:
+        pass
+    if size is None:
+        raise ValueError("Form schema key must contain valid UTF-8 text.")
+    if size > _MAX_KEY_BYTES:
+        raise ValueError("Form schema key exceeds its UTF-8 byte limit.")
+    if not value.strip() or any(ord(char) < 32 or ord(char) == 127 for char in value):
+        raise ValueError("Form schema keys must be nonblank text without ASCII control characters.")
+    return value, size
+
+
+def _copy_rule(rule: _Rule, *, budget: int) -> tuple[_Rule, int]:
+    if type(rule) is not FormField:
+        raise TypeError("Form schema rules must be FormField instances from their factories.")
+
+    # Rebuild through the factories, preserving exact semantics while
+    # detaching rule configuration from the original field object.
+    initialized = True
+    try:
+        kind, minimum, maximum, trim, choices = (
+            rule._kind, rule._minimum, rule._maximum, rule._trim, rule._choices,
+        )
+    except AttributeError:
+        initialized = False
+    if not initialized:
+        raise ValueError("Form schema rule is not initialized.")
+    if type(kind) is not str or type(choices) is not tuple:
+        raise ValueError("Form schema rule has invalid configuration.")
+    if kind == "integer" and not choices:
+        return FormField.integer(minimum=minimum, maximum=maximum, trim=trim), 0
+    if kind == "text" and not choices:
+        return FormField.text(min_length=minimum, max_length=maximum, trim=trim), 0
+    if kind != "choice" or type(minimum) is not int or type(maximum) is not int or minimum != 0 or maximum != 0:
+        raise ValueError("Form schema rule has invalid configuration.")
+
+    if not 1 <= len(choices) <= _MAX_CHOICES:
+        raise ValueError("Form schema choice rule has invalid entry count.")
+    size = 0
+    for choice in choices:
+        reason, count = _inspect_text(choice)
+        if reason is not None:
+            raise ValueError("Form schema choice rule requires bounded, valid text.")
+        size += count
+        if size > budget:
+            raise ValueError("Form schema exceeds its total configuration byte limit.")
+    return FormField.choice(choices, trim=trim), size
+
+
+@dataclass(frozen=True, slots=True, init=False, repr=False)
+class FormSchemaResult:
+    """Immutable aggregate result; default repr contains counts, never keys or values.
+
+    Missing_keys are absent required fields. Invalid_keys are supplied known
+    fields whose FormResult rejected the value (including supplied None).
+    Unknown keys also prevent success. All successful values are available as
+    a fresh detached dictionary only if the entire schema passes.
+    """
+
+    _results: tuple[tuple[str, _Result], ...] = field(repr=False)
+    _missing: tuple[str, ...] = field(repr=False)
+    _unknown: tuple[str, ...] = field(repr=False)
+
+    def __init__(self) -> None:
+        raise TypeError("Use FormSchema.validate() to obtain a form schema result.")
+
+    @classmethod
+    def _create(
+        cls, results: tuple[tuple[str, _Result], ...],
+        missing: tuple[str, ...], unknown: tuple[str, ...],
+    ) -> Self:
+        value = object.__new__(cls)
+        object.__setattr__(value, "_results", results)
+        object.__setattr__(value, "_missing", missing)
+        object.__setattr__(value, "_unknown", unknown)
+        return value
+
+    @property
+    def results(self) -> dict[str, _Result]:
+        """Fresh mapping of supplied known fields, in their configured order."""
+        return dict(self._results)
+
+    @property
+    def missing_keys(self) -> tuple[str, ...]:
+        """Required keys not supplied, in configured order."""
+        return self._missing
+
+    @property
+    def invalid_keys(self) -> tuple[str, ...]:
+        """Supplied known keys that failed their field rule, in configured order."""
+        return tuple(key for key, result in self._results if not result.ok)
+
+    @property
+    def unknown_keys(self) -> tuple[str, ...]:
+        """Bounded unknown names, in supplied dictionary order; no unknown values retained."""
+        return self._unknown
+
+    @property
+    def ok(self) -> bool:
+        return not self._missing and not self._unknown and all(result.ok for _, result in self._results)
+
+    @property
+    def values(self) -> dict[str, int | str]:
+        """Fresh configured-order values only after every required field is valid."""
+        if not self.ok:
+            raise ValueError("The complete form must validate before accessing its values.")
+        values: dict[str, int | str] = {}
+        for key, result in self._results:
+            value = result.value
+            assert value is not None
+            values[key] = value
+        return values
+
+    def __repr__(self) -> str:
+        invalid = len(self.invalid_keys)
+        return (
+            f"FormSchemaResult(ok={self.ok}, valid={len(self._results) - invalid}, "
+            f"invalid={invalid}, missing={len(self._missing)}, unknown={len(self._unknown)})"
+        )
+
+
+@dataclass(frozen=True, slots=True, init=False)
+class FormSchema:
+    """A detached ordered set of 1–32 required FormField rules.
+
+    Keys are exact, case-sensitive nonblank UTF-8 text (up to 128 bytes,
+    excluding ASCII control characters). The configuration budget is 512 KiB
+    across key and choice text bytes. Use the supported FormField factories;
+    no optional fields, defaults, nested rules or user callbacks.
+
+    This is local completeness/validation only, not a workflow, permission
+    check, persistence operation, or guarantee that a message can be sent.
+    """
+
+    _fields: tuple[tuple[str, _Rule], ...] = field(repr=False)
+
+    def __init__(self, fields: dict[str, _RuleT]) -> None:
+        if type(fields) is not dict:
+            raise TypeError("Form schema fields must be a plain dictionary.")
+        if not 1 <= len(fields) <= _MAX_FIELDS:
+            raise ValueError("Form schema requires between 1 and 32 fields.")
+
+        total = 0
+        copied: list[tuple[str, _Rule]] = []
+        for raw_key, rule in fields.items():
+            key, size = _key(raw_key)
+            total += size
+            if total > _MAX_CONFIG_BYTES:
+                raise ValueError("Form schema exceeds its total configuration byte limit.")
+            detached, size = _copy_rule(rule, budget=_MAX_CONFIG_BYTES - total)
+            total += size
+            copied.append((key, detached))
+        object.__setattr__(self, "_fields", tuple(copied))
+
+    def validate(self, values: dict[str, _RawT]) -> FormSchemaResult:
+        """Independently validate supplied known fields in configured order.
+
+        Supply at most 64 entries in a plain dictionary. A 128 KiB processing
+        budget bounds key bytes plus all valid, individually bounded known raw
+        UTF-8 texts before applying field rules. Oversized or invalid text is
+        rejected by its own rule without copying/encoding oversized input;
+        unknown values are never inspected. This is not a bound on total size
+        of arbitrary Python objects already owned by the caller.
+        """
+        if type(values) is not dict:
+            raise TypeError("Form schema values must be a plain dictionary.")
+        if len(values) > _MAX_SUPPLIED:
+            raise ValueError("Form schema input exceeds its entry count limit.")
+
+        configured = dict(self._fields)
+        known: dict[str, object] = {}
+        unknown: list[str] = []
+        total = 0
+        # Exact dict.items() yields the stored key/value pair without looking
+        # the key up again (which could compare against a hostile colliding key
+        # before its own type has been validated).
+        for raw_key, raw in values.items():
+            key, size = _key(raw_key)
+            total += size
+            if key in configured:
+                reason, size = _inspect_text(raw)
+                if reason is None:
+                    total += size
+                known[key] = raw
+            else:
+                unknown.append(key)
+            if total > _MAX_RAW_BYTES:
+                raise ValueError("Form schema input exceeds its total UTF-8 processing limit.")
+
+        results: list[tuple[str, _Result]] = []
+        missing: list[str] = []
+        for key, rule in self._fields:
+            if key in known:
+                results.append((key, rule.parse(known[key])))
+            else:
+                missing.append(key)
+        return FormSchemaResult._create(tuple(results), tuple(missing), tuple(unknown))

@@ -226,3 +226,36 @@ def use_form_inputs(message: bt.Message) -> None:
     assert_type(free_text.parse(message.text).value, str | None)
     choices = assert_type(bt.FormField.choice(("yes", "no")), bt.FormField[str])
     assert_type(choices.parse(message.text), bt.FormResult[str])
+
+
+def use_form_schema() -> None:
+    schema = bt.FormSchema({
+        "quantity": bt.FormField.integer(minimum=0, maximum=10),
+        "note": bt.FormField.text(min_length=0),
+    })
+    result = assert_type(schema.validate({"quantity": "1", "note": ""}), bt.FormSchemaResult)
+    assert_type(result.ok, bool)
+    assert_type(result.results, dict[str, bt.FormResult[int] | bt.FormResult[str]])
+    assert_type(result.missing_keys, tuple[str, ...])
+    assert_type(result.invalid_keys, tuple[str, ...])
+    assert_type(result.unknown_keys, tuple[str, ...])
+    assert_type(result.values, dict[str, int | str])
+
+
+def use_predeclared_form_schema_mappings() -> None:
+    text_fields: dict[str, bt.FormField[str]] = {"note": bt.FormField.text(min_length=0)}
+    integer_fields: dict[str, bt.FormField[int]] = {
+        "quantity": bt.FormField.integer(minimum=0, maximum=10),
+    }
+    mixed_fields: dict[str, bt.FormField[str] | bt.FormField[int]] = {
+        "note": bt.FormField.text(min_length=0),
+        "quantity": bt.FormField.integer(minimum=0, maximum=10),
+    }
+    text_values: dict[str, str] = {"note": ""}
+    integer_values: dict[str, str] = {"quantity": "1"}
+    mixed_values: dict[str, str] = {"note": "", "quantity": "1"}
+    assert_type(bt.FormSchema(text_fields).validate(text_values), bt.FormSchemaResult)
+    assert_type(bt.FormSchema(integer_fields).validate(integer_values), bt.FormSchemaResult)
+    assert_type(bt.FormSchema(mixed_fields).validate(mixed_values), bt.FormSchemaResult)
+    invalid_fields: dict[str, int] = {"quantity": 3}
+    bt.FormSchema(invalid_fields)  # type: ignore[type-var]
