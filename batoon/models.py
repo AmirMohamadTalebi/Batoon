@@ -636,6 +636,24 @@ def _command_text_parts(text: object) -> tuple[str, str] | None:
     return command[1:], args[0].strip() if args else ""
 
 
+def _validate_command_int_bounds(minimum: int | None, maximum: int | None) -> None:
+    for bound in (minimum, maximum):
+        if bound is not None and type(bound) is not int:
+            raise TypeError("Command argument bounds must be integers or None.")
+    if minimum is not None and maximum is not None and minimum > maximum:
+        raise ValueError("Command argument minimum cannot exceed maximum.")
+
+
+def _parse_command_int_argument(argument: str, minimum: int | None, maximum: int | None) -> int | None:
+    digits = argument[1:] if argument.startswith(("+", "-")) else argument
+    if not 1 <= len(digits) <= 64 or not digits.isdecimal():
+        return None
+    value = int(argument)
+    if (minimum is not None and value < minimum) or (maximum is not None and value > maximum):
+        return None
+    return value
+
+
 @dataclass(frozen=True, slots=True)
 class Message:
     message_id: int
@@ -726,11 +744,7 @@ class Message:
         inclusive. This does not select a registered command, verify the target
         bot, or grant permission to act.
         """
-        for bound in (minimum, maximum):
-            if bound is not None and type(bound) is not int:
-                raise TypeError("Command argument bounds must be integers or None.")
-        if minimum is not None and maximum is not None and minimum > maximum:
-            raise ValueError("Command argument minimum cannot exceed maximum.")
+        _validate_command_int_bounds(minimum, maximum)
 
         # Use the same local command syntax as Router, without creating an
         # import cycle at module initialization or matching bot identity.
@@ -738,14 +752,24 @@ class Message:
 
         if _command_target_parts(self) is None:
             return None
-        argument = self.command_args
-        digits = argument[1:] if argument.startswith(("+", "-")) else argument
-        if not 1 <= len(digits) <= 64 or not digits.isdecimal():
+        return _parse_command_int_argument(self.command_args, minimum, maximum)
+
+    def caption_command_int_arg(self, *, minimum: int | None = None, maximum: int | None = None) -> int | None:
+        """Parse one signed Unicode decimal argument from a valid caption command.
+
+        Use the same 64-digit and inclusive bounds as command_int_arg, without
+        consulting message text, matching a bot target or granting permission.
+        """
+        _validate_command_int_bounds(minimum, maximum)
+        from .filters import _command_target_parts_from_parts
+
+        caption = self.caption
+        if type(caption) is not str:
             return None
-        value = int(argument)
-        if (minimum is not None and value < minimum) or (maximum is not None and value > maximum):
+        parts = _command_text_parts(caption)
+        if parts is None or _command_target_parts_from_parts(parts) is None:
             return None
-        return value
+        return _parse_command_int_argument(parts[1], minimum, maximum)
 
     @property
     def date(self) -> int | None:
