@@ -666,6 +666,18 @@ class CLITests(unittest.TestCase):
         report = json.loads(result.stdout)
         self.assertTrue(report["layout_ok"])
         self.assertFalse(report["project_code_executed"])
+        shadow_result = subprocess.run(
+            [python, "-I", "-m", "batoon", "project-check", "--with-test",
+             "--check-import-shadowing", "--json"],
+            cwd=project, env=env, capture_output=True, text=True, encoding="utf-8",
+            timeout=30, check=False,
+        )
+        self.assertEqual(shadow_result.returncode, 1, shadow_result.stderr)
+        self.assertEqual(shadow_result.stderr, "")
+        shadow_report = json.loads(shadow_result.stdout)
+        self.assertTrue(shadow_report["layout_ok"])
+        self.assertEqual(shadow_report["import_shadowing"]["candidates"]["batoon.py"], "potential")
+        self.assertFalse(shadow_report["project_code_executed"])
 
     def test_project_check_reports_layout_without_opening_source_or_env(self):
         project = self.root / "synthetic-private-path"
@@ -685,6 +697,150 @@ class CLITests(unittest.TestCase):
         self.assertFalse(report["project_code_executed"])
         self.assertEqual(report["files"]["test_bot.py"], "missing")
         self.assertNotIn("synthetic", out)
+
+    def test_project_check_opt_in_shadowing_checks_fixed_candidates_only(self):
+        project = self.root / "synthetic-private-shadow-project"
+        self.assertEqual(self.call_local("init", str(project))[0], 0)
+        default_code, default_out, default_err = self.call_local(
+            "project-check", str(project), "--json",
+        )
+        self.assertEqual((default_code, default_err), (0, ""))
+        baseline = json.loads(default_out)
+        self.assertNotIn("import_shadowing", baseline)
+
+        def check():
+            with (
+                patch("gettext.find", return_value=[]),
+                patch.object(Path, "open", side_effect=AssertionError("no file contents read")),
+                patch.object(Path, "iterdir", side_effect=AssertionError("no directory scans")),
+                patch.object(os.environ, "get", side_effect=AssertionError("no env reads")),
+            ):
+                code, out, err = self.call_local(
+                    "project-check", str(project), "--check-import-shadowing", "--json",
+                )
+            self.assertEqual(err, "")
+            self.assertNotIn("synthetic-private", out)
+            report = json.loads(out)
+            shadow = report.pop("import_shadowing")
+            self.assertEqual(report, baseline)
+            return code, shadow
+
+        code, shadow = check()
+        self.assertEqual(code, 0)
+        self.assertEqual(shadow, {
+            "ok": True, "package_directory": "missing",
+            "candidates": {"batoon.py": "missing", "batoon/__init__.py": "missing"},
+        })
+        file = project / "batoon.py"
+        file.touch()
+        code, shadow = check()
+        self.assertEqual(code, 1)
+        self.assertFalse(shadow["ok"])
+        self.assertEqual(shadow["candidates"]["batoon.py"], "potential")
+        file.unlink()
+        package = project / "batoon"
+        package.mkdir()
+        code, shadow = check()
+        self.assertEqual(code, 0)
+        self.assertEqual(shadow["package_directory"], "present")
+        (package / "__init__.py").write_text(
+            'raise RuntimeError("synthetic-private-content-never-executed")\n', encoding="utf-8",
+        )
+        code, shadow = check()
+        self.assertEqual(code, 1)
+        self.assertEqual(shadow["candidates"]["batoon/__init__.py"], "potential")
+        # Default behavior and exit remain exactly unchanged despite candidates.
+        self.assertEqual(self.call_local("project-check", str(project), "--json"),
+                         (default_code, default_out, default_err))
+
+    def test_project_check_shadowing_uncertainty_never_reports_clean(self):
+        project = self.root / "synthetic-private-shadow-uncertainty"
+        self.assertEqual(self.call_local("init", str(project))[0], 0)
+        package = project / "batoon"
+        package.write_text("not a directory", encoding="utf-8")
+        original_lstat = Path.lstat
+        checked = []
+
+        def inspect(path):
+            checked.append(path)
+            if path == project / "batoon.py":
+                raise PermissionError("synthetic-private-path-must-not-leak")
+            if path == package / "__init__.py":
+                raise AssertionError("must not inspect child of non-directory")
+            return original_lstat(path)
+
+        with patch.object(Path, "lstat", inspect):
+            code, out, err = self.call_local(
+                "project-check", str(project), "--check-import-shadowing", "--json",
+            )
+        self.assertEqual((code, err), (1, ""))
+        self.assertNotIn("synthetic-private", out)
+        report = json.loads(out)
+        self.assertTrue(report["layout_ok"])
+        self.assertEqual(report["import_shadowing"], {
+            "ok": False, "package_directory": "not_regular",
+            "candidates": {"batoon.py": "unavailable", "batoon/__init__.py": "not_checked"},
+        })
+        self.assertIn(package, checked)
+        self.assertNotIn(package / "__init__.py", checked)
+        package.unlink()
+        outside = self.root / "outside"
+        outside.mkdir()
+        (outside / "__init__.py").touch()
+        try:
+            package.symlink_to(outside, target_is_directory=True)
+        except (OSError, NotImplementedError):
+            return  # Unprivileged Windows source smoke may not allow links.
+        checked.clear()
+        with patch.object(Path, "lstat", inspect):
+            code, out, err = self.call_local(
+                "project-check", str(project), "--check-import-shadowing", "--json",
+            )
+        self.assertEqual((code, err), (1, ""))
+        shadow = json.loads(out)["import_shadowing"]
+        self.assertFalse(shadow["ok"])
+        self.assertEqual(shadow["package_directory"], "not_regular")
+        self.assertEqual(shadow["candidates"]["batoon/__init__.py"], "not_checked")
+        self.assertNotIn(package / "__init__.py", checked)
+
+    def test_project_check_shadowing_text_and_invalid_root(self):
+        project = self.root / "synthetic-private-shadow-text"
+        self.assertEqual(self.call_local("init", str(project))[0], 0)
+        code, out, err = self.call_local("project-check", str(project), "--check-import-shadowing")
+        self.assertEqual((code, err), (0, ""))
+        self.assertIn("Import shadowing: no checked candidate found", out)
+        module = project / "batoon.py"
+        module.mkdir()
+        code, out, err = self.call_local("project-check", str(project), "--check-import-shadowing")
+        self.assertEqual((code, err), (1, ""))
+        self.assertIn("Import shadowing: needs attention", out)
+        self.assertIn("batoon.py: not_regular", out)
+        self.assertNotIn("synthetic-private-shadow-text", out)
+        module.rmdir()
+        target = self.root / "outside-module"
+        target.touch()
+        try:
+            module.symlink_to(target)
+        except (OSError, NotImplementedError):
+            pass  # Unprivileged Windows source smoke may not allow links.
+        else:
+            code, out, err = self.call_local(
+                "project-check", str(project), "--check-import-shadowing", "--json",
+            )
+            self.assertEqual((code, err), (1, ""))
+            self.assertEqual(json.loads(out)["import_shadowing"]["candidates"]["batoon.py"], "not_regular")
+        missing = self.root / "synthetic-private-shadow-missing-root"
+        code, out, err = self.call_local(
+            "project-check", str(missing), "--check-import-shadowing", "--json",
+        )
+        self.assertEqual((code, err), (1, ""))
+        report = json.loads(out)
+        self.assertFalse(report["layout_ok"])
+        self.assertEqual(report["import_shadowing"], {
+            "ok": False, "package_directory": "not_checked",
+            "candidates": {"batoon.py": "not_checked", "batoon/__init__.py": "not_checked"},
+        })
+        self.assertNotIn("synthetic-private-shadow-missing-root", out)
 
     def test_project_check_flags_empty_missing_and_symlink_without_traversal(self):
         project = self.root / "bad"

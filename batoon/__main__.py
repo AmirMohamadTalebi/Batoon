@@ -8,7 +8,7 @@ from pathlib import Path
 import re
 import stat
 import sys
-from typing import NoReturn
+from typing import NoReturn, TypedDict
 
 
 _STARTER_TOKEN_VARIABLE = re.compile(r"[A-Z][A-Z0-9_]{0,53}_BOT_TOKEN")
@@ -277,7 +277,40 @@ def _layout_status(path: Path, *, directory: bool = False) -> str:
     return "present" if entry.st_size else "empty"
 
 
-def _project_check(path: Path, *, require_test: bool, as_json: bool) -> int:
+class _ShadowReport(TypedDict):
+    ok: bool
+    package_directory: str
+    candidates: dict[str, str]
+
+
+def _shadow_candidate(path: Path) -> str:
+    status = _layout_status(path)
+    # Even an empty Python module can shadow the installed package.
+    return "potential" if status in {"present", "empty"} else status
+
+
+def _import_shadowing(path: Path, directory: str) -> _ShadowReport:
+    package_directory = "not_checked"
+    module = package = "not_checked"
+    if directory == "present":
+        module = _shadow_candidate(path / "batoon.py")
+        package_directory = _layout_status(path / "batoon", directory=True)
+        if package_directory == "present":
+            # Never inspect the child through an observed symlink, junction,
+            # unknown or non-directory parent.
+            package = _shadow_candidate(path / "batoon" / "__init__.py")
+        elif package_directory == "missing":
+            package = "missing"
+    return {
+        "ok": module == package == "missing",
+        "package_directory": package_directory,
+        "candidates": {"batoon.py": module, "batoon/__init__.py": package},
+    }
+
+
+def _project_check(
+    path: Path, *, require_test: bool, as_json: bool, check_import_shadowing: bool = False,
+) -> int:
     directory = _layout_status(path, directory=True)
     names = ("bot.py", "README.md", ".gitignore", "test_bot.py")
     required = names if require_test else names[:-1]
@@ -288,14 +321,18 @@ def _project_check(path: Path, *, require_test: bool, as_json: bool) -> int:
     # Missing optional tests are normal, but a broken test file is still actionable.
     layout_ok = (directory == "present" and all(files[name] == "present" for name in required)
                  and files["test_bot.py"] in {"present", "missing"})
+    shadow = _import_shadowing(path, directory) if check_import_shadowing else None
     if as_json:
-        print(json.dumps({
+        report: dict[str, object] = {
             "schema_version": 1,
             "directory": directory,
             "files": files,
             "layout_ok": layout_ok,
             "project_code_executed": False,
-        }))
+        }
+        if shadow is not None:
+            report["import_shadowing"] = shadow
+        print(json.dumps(report))
     else:
         print("Starter layout: " + ("ok" if layout_ok else "needs attention"))
         print(f"Project directory: {directory}")
@@ -303,14 +340,25 @@ def _project_check(path: Path, *, require_test: bool, as_json: bool) -> int:
             label = " (optional)" if name not in required else ""
             print(f"{name}{label}: {status}")
         print("File layout only. No file contents or credentials were read; no project code was executed.")
+        if shadow is not None:
+            print("Import shadowing: " + ("no checked candidate found" if shadow["ok"] else "needs attention"))
+            print(f"batoon directory: {shadow['package_directory']}")
+            for name, status in shadow["candidates"].items():
+                print(f"{name}: {status}")
+            print("Only these two root-relative candidates were checked; Python import resolution was not tested.")
+            print("Use isolated Python (-I) to run this check without relying on local imports.")
+            if not shadow["ok"]:
+                print("Inspect potential or uncertain Batoon-named entries before running the bot.")
         if directory != "present":
             print("Next: open or select the actual starter directory and check its path and permissions.")
         elif not layout_ok:
             print("Next: restore missing, empty or unavailable files from your backup; check file types and permissions.")
             print("If you need a new starter, use init with a new directory rather than replacing your existing project.")
+        elif shadow is not None and not shadow["ok"]:
+            print("Next: resolve the possible local import collision or check unavailable entry types and permissions.")
         else:
             print("Next: follow README.md for offline testing or setup. Layout status does not validate bot code.")
-    return 0 if layout_ok else 1
+    return 0 if layout_ok and (shadow is None or shadow["ok"]) else 1
 
 
 class _CLIParser(argparse.ArgumentParser):
@@ -439,6 +487,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     project_check.add_argument("directory", nargs="?", default=".", metavar="DIRECTORY",
                                help="starter project directory (default: current directory)")
     project_check.add_argument("--with-test", action="store_true", help="require a starter test file")
+    project_check.add_argument("--check-import-shadowing", action="store_true",
+                               help="inspect two known Batoon-named entries without importing them")
     project_check.add_argument("--json", action="store_true", help="print machine-readable layout status only")
     arguments = list(sys.argv[1:] if argv is None else argv)
     first_command = next((argument for argument in arguments if argument in {"init", "doctor", "project-check"}), None)
@@ -484,7 +534,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command == "project-check":
         if not args.directory.strip() or "\0" in args.directory:
             project_check.error("supply a valid project directory")
-        return _project_check(Path(args.directory), require_test=args.with_test, as_json=args.json)
+        return _project_check(Path(args.directory), require_test=args.with_test, as_json=args.json,
+                              check_import_shadowing=args.check_import_shadowing)
     parser.print_help()
     return 0
 
