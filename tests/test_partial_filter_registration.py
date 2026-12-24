@@ -14,7 +14,7 @@ class PartialFilterRegistrationTests(unittest.IsolatedAsyncioTestCase):
         key = "edited_message" if edited else "message"
         return {"update_id": index, key: {"message_id": index, "chat": {"id": 5}, "text": text}}
 
-    async def test_uninvoked_partial_factories_do_not_replace_fallbacks(self):
+    async def test_uninvoked_factories_do_not_replace_fallbacks(self):
         app = bt.App(self.bot)
         normal, edited = AsyncMock(), AsyncMock()
         app.on_message(normal)
@@ -26,6 +26,11 @@ class PartialFilterRegistrationTests(unittest.IsolatedAsyncioTestCase):
             partial(bt.filters.entity, "mention"),
             partial(bt.filters.forwarded_from, chat_id=-5),
             partial(bt.filters.text, starts_with="x"),
+            bt.filters.sender_chat_ids,
+            bt.filters.chat_threads,
+            partial(bt.filters.sender_chat_ids, -5),
+            partial(bt.filters.chat_threads, (-5, 1)),
+            partial(bt.filters.text_or_caption, contains="x"),
             partial(bt.filters.photo, max_width=8),
         ):
             for register in (app.on_message, app.on_edited_message,
@@ -44,7 +49,7 @@ class PartialFilterRegistrationTests(unittest.IsolatedAsyncioTestCase):
         precise, general = AsyncMock(), AsyncMock()
         child.on_message(short_regex("x"))(precise)
         app.include_router(child)
-        app.on_message(bt.filters.text)(general)
+        app.on_message(bt.filters.text_or_caption)(general)
         await app.dispatch(self.event(text="xx"))
         await app.dispatch(self.event(index=2, text="xxx"))
         precise.assert_awaited_once()
