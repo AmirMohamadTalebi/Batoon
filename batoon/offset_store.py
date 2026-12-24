@@ -1,5 +1,6 @@
 from abc import ABC, abstractmethod
 import asyncio
+import os
 import re
 import sqlite3
 from collections.abc import Iterator
@@ -28,7 +29,15 @@ def _sqlite_file_path(path: str | Path) -> Path:
     location = Path(path)
     if location.name in ("", ".."):
         raise ValueError("A persistent SQLite file is required.")
-    return location.absolute()
+    location = location.absolute()
+    try:
+        os.fsencode(location)
+    except UnicodeError:
+        pass
+    else:
+        return location
+    # Native filename encoding errors can contain the complete private path.
+    raise ValueError("A persistent SQLite file path must be representable in the local filesystem encoding.")
 
 
 @dataclass(frozen=True, slots=True)

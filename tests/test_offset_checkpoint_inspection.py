@@ -3,6 +3,7 @@
 from contextlib import chdir, closing
 from dataclasses import FrozenInstanceError
 from pathlib import Path
+import os
 import sqlite3
 import tempfile
 import unittest
@@ -119,4 +120,22 @@ class OffsetCheckpointTests(unittest.IsolatedAsyncioTestCase):
             for path in (None, True, 17):
                 with self.subTest(path=path), self.assertRaisesRegex(TypeError, "filesystem path"):
                     bt.SQLiteOffsetStore(path)
+        self.assertEqual(list(self.root.iterdir()), [])
+
+
+    @unittest.skipUnless(os.name == "posix", "uses native POSIX filename encoding")
+    def test_unencodable_sqlite_path_is_rejected_without_leaking_filename(self):
+        bad = self.root / "private-db\ud800.sqlite3"
+        for make in (
+            bt.SQLiteOffsetStore,
+            lambda path: bt.SQLiteStateStore(path, project_key="ok"),
+            lambda path: bt.SQLiteWebhookReceiptStore(path, project_key="ok"),
+            lambda path: bt.ProjectStores.sqlite(path, project_key="ok"),
+        ):
+            with (patch.object(sqlite3, "connect", side_effect=AssertionError("no DB I/O")),
+                  patch.object(Path, "stat", side_effect=AssertionError("no path probe"))):
+                with self.assertRaisesRegex(ValueError, "local filesystem encoding") as caught:
+                    make(bad)
+                self.assertNotIn("private-db", str(caught.exception))
+                self.assertIsNone(caught.exception.__context__)
         self.assertEqual(list(self.root.iterdir()), [])
