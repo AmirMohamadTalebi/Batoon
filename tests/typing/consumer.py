@@ -228,6 +228,16 @@ def use_form_inputs(message: bt.Message) -> None:
     assert_type(choices.parse(message.text), bt.FormResult[str])
 
 
+def use_persian_choice_equivalence(message: bt.Message) -> None:
+    field = assert_type(bt.FormField.choice(("كيك", "كتاب"), trim=True, persian_letters=True),
+                        bt.FormField[str])
+    parsed = assert_type(field.parse(message.text), bt.FormResult[str])
+    assert_type(parsed.value, str | None)
+    fields: dict[str, bt.FormField[str]] = {"item": field}
+    assert_type(bt.FormSchema(fields).validate({"item": "کیک"}), bt.FormSchemaResult)
+    bt.FormField.choice(("کی",), persian_letters="yes")  # type: ignore[arg-type]
+
+
 def use_iso_date_field(message: bt.Message) -> None:
     field = assert_type(bt.FormField.iso_date(minimum="2024-01-01", trim=True), bt.FormField[str])
     parsed = assert_type(field.parse(message.text), bt.FormResult[str])

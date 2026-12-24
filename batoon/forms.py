@@ -3,6 +3,8 @@ from dataclasses import dataclass, field
 from datetime import date
 from typing import Generic, Literal, TypeVar, cast
 
+from ._persian_letters import _fold_persian_letters
+
 _ValueT = TypeVar("_ValueT", int, str)
 _Kind = Literal["integer", "text", "choice", "iso_date"]
 FormReason = Literal[
@@ -115,6 +117,7 @@ class FormField(Generic[_ValueT]):
     _maximum: int = field(repr=False)
     _trim: bool = field(repr=False)
     _choices: tuple[str, ...] = field(repr=False)
+    _persian_letters: bool = field(repr=False)
 
     def __init__(self) -> None:
         raise TypeError("Use FormField.integer(), FormField.text(), FormField.choice(), or FormField.iso_date().")
@@ -122,6 +125,7 @@ class FormField(Generic[_ValueT]):
     @staticmethod
     def _create(
         kind: _Kind, *, minimum: int, maximum: int, trim: bool, choices: tuple[str, ...] = (),
+        persian_letters: bool = False,
     ) -> "FormField[int] | FormField[str]":
         value = object.__new__(FormField)
         object.__setattr__(value, "_kind", kind)
@@ -129,6 +133,7 @@ class FormField(Generic[_ValueT]):
         object.__setattr__(value, "_maximum", maximum)
         object.__setattr__(value, "_trim", trim)
         object.__setattr__(value, "_choices", choices)
+        object.__setattr__(value, "_persian_letters", persian_letters)
         return cast("FormField[int] | FormField[str]", value)
 
     @staticmethod
@@ -161,13 +166,24 @@ class FormField(Generic[_ValueT]):
         ))
 
     @staticmethod
-    def choice(choices: list[str] | tuple[str, ...], *, trim: bool = False) -> "FormField[str]":
-        """Choose from detached exact strings, with no case folding or fuzzy matching.
+    def choice(
+        choices: list[str] | tuple[str, ...], *, trim: bool = False, persian_letters: bool = False,
+    ) -> "FormField[str]":
+        """Choose from detached configured strings; exact matching by default.
+
+        With persian_letters=True, only Arabic yeh (U+064A) and kaf (U+0643)
+        are equivalent to Persian yeh (U+06CC) and kaf (U+06A9). Choices that
+        collide under those equivalences are rejected at configuration time.
+        A successful match returns the original configured string unchanged,
+        not the transformed input. No other normalization, case folding,
+        fuzzy matching or identity check is applied.
 
         A provided empty string is a legitimate choice. When trim=True the
         configured choices must already be stripped, so none is unreachable.
         """
         _check_trim(trim)
+        if type(persian_letters) is not bool:
+            raise TypeError("Form choice persian_letters must be a boolean.")
         if type(choices) is not list and type(choices) is not tuple:
             raise TypeError("Form choices must be a plain list or tuple of text.")
         if not 1 <= len(choices) <= _MAX_CHOICES:
@@ -194,8 +210,12 @@ class FormField(Generic[_ValueT]):
             detached.append(choice)
         if not detached:
             raise ValueError("Form choices must contain at least one entry.")
+        # Validate all original strings and aggregate budgets before folding.
+        if persian_letters and len({_fold_persian_letters(choice) for choice in detached}) != len(detached):
+            raise ValueError("Form choices must remain unique with Persian letter equivalence.")
         return cast("FormField[str]", FormField._create(
             "choice", minimum=0, maximum=0, trim=trim, choices=tuple(detached),
+            persian_letters=persian_letters,
         ))
 
     @staticmethod
@@ -248,6 +268,12 @@ class FormField(Generic[_ValueT]):
                 return FormResult(value=None, reason="too_short")
             if len(text) > self._maximum:
                 return FormResult(value=None, reason="too_long")
+        elif self._persian_letters:
+            normalized = _fold_persian_letters(text)
+            for choice in self._choices:
+                if _fold_persian_letters(choice) == normalized:
+                    return FormResult(value=cast(_ValueT, choice), reason=None)
+            return FormResult(value=None, reason="not_a_choice")
         elif text not in self._choices:
             return FormResult(value=None, reason="not_a_choice")
         return FormResult(value=cast(_ValueT, text), reason=None)

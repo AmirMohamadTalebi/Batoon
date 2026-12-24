@@ -43,14 +43,15 @@ def _copy_rule(rule: _Rule, *, budget: int) -> tuple[_Rule, int]:
     # detaching rule configuration from the original field object.
     initialized = True
     try:
-        kind, minimum, maximum, trim, choices = (
-            rule._kind, rule._minimum, rule._maximum, rule._trim, rule._choices,
+        kind, minimum, maximum, trim, choices, persian_letters = (
+            rule._kind, rule._minimum, rule._maximum, rule._trim, rule._choices, rule._persian_letters,
         )
     except AttributeError:
         initialized = False
     if not initialized:
         raise ValueError("Form schema rule is not initialized.")
-    if type(kind) is not str or type(choices) is not tuple:
+    if (type(kind) is not str or type(choices) is not tuple or type(persian_letters) is not bool
+            or (kind != "choice" and persian_letters)):
         raise ValueError("Form schema rule has invalid configuration.")
     if kind == "integer" and not choices:
         return FormField.integer(minimum=minimum, maximum=maximum, trim=trim), 0
@@ -78,7 +79,7 @@ def _copy_rule(rule: _Rule, *, budget: int) -> tuple[_Rule, int]:
         size += count
         if size > budget:
             raise ValueError("Form schema exceeds its total configuration byte limit.")
-    return FormField.choice(choices, trim=trim), size
+    return FormField.choice(choices, trim=trim, persian_letters=persian_letters), size
 
 
 @dataclass(frozen=True, slots=True, init=False, repr=False)

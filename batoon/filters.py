@@ -6,6 +6,7 @@ from inspect import CO_VARARGS, CORO_CREATED, getcoroutinestate, isawaitable
 from types import AsyncGeneratorType, CoroutineType, FunctionType, GeneratorType, MethodType
 from typing import Any, Literal, TypeGuard, cast
 
+from ._persian_letters import _fold_persian_letters
 from .locale import _normalized_tag
 from .models import Message, _media_size
 
@@ -227,8 +228,7 @@ def _persian_label(value: object) -> str | None:
         return None
     if size > 16 * 1024:
         return None
-    # Only Arabic yeh and kaf, not alef maksura or other similar characters.
-    return value.replace("\u064a", "\u06cc").replace("\u0643", "\u06a9")
+    return _fold_persian_letters(value)
 
 
 def persian_text(expected: str) -> MessageFilter:
