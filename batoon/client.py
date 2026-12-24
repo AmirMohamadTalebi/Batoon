@@ -338,6 +338,10 @@ def _unique_json_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     return result
 
 
+def _reject_update_json_constant(_value: str) -> None:
+    """Reject the non-JSON NaN/Infinity tokens accepted by Python by default."""
+    raise ValueError("An update response contained an invalid JSON constant.")
+
 def _validate_private_payload(params: Mapping[str, Any]) -> None:
     failure: type[TypeError] | type[ValueError] | None = None
     try:
@@ -528,7 +532,10 @@ class Bot:
 
         invalid_json = False
         try:
-            if block_redirects or method.lower() in {"getupdates", "getwebhookinfo", "getme"}:
+            if method.lower() == "getupdates" and not response.is_error:
+                payload = response.json(object_pairs_hook=_unique_json_object,
+                                        parse_constant=_reject_update_json_constant)
+            elif block_redirects or method.lower() in {"getupdates", "getwebhookinfo", "getme"}:
                 payload = response.json(object_pairs_hook=_unique_json_object)
             else:
                 payload = response.json()
