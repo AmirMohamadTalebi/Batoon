@@ -226,6 +226,8 @@ class TextSendBatch:
                     )
                 receipt = _receipt(sent, index=index, bot=self._bot, chat_id=self._chat, topic=self._topic)
                 with self._lock:
+                    if any(previous.message_id == receipt.message_id for previous in self._receipts):
+                        raise ResponseError("Text send batch returned duplicate message IDs.")
                     self._receipts.append(receipt)
         except BaseException:
             with self._lock:

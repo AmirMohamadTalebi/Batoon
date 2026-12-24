@@ -19,6 +19,7 @@ class TextSendBatchTests(unittest.IsolatedAsyncioTestCase):
         self.payloads = []
         self.failure_at = None
         self.bad_receipt_at = None
+        self.duplicate_receipt_at = None
 
         def respond(request: httpx.Request) -> httpx.Response:
             data = json.loads(request.content)
@@ -28,7 +29,7 @@ class TextSendBatchTests(unittest.IsolatedAsyncioTestCase):
                 return httpx.Response(400, json={"ok": False, "error_code": 400, "description": "synthetic failure"})
             chat = -43 if index == self.bad_receipt_at else data["chat_id"]
             return httpx.Response(200, json={"ok": True, "result": {
-                "message_id": 100 + index, "chat": {"id": chat},
+                "message_id": 100 if index == self.duplicate_receipt_at else 100 + index, "chat": {"id": chat},
                 "message_thread_id": data.get("message_thread_id"),
             }})
 
@@ -187,3 +188,17 @@ class TextSendBatchTests(unittest.IsolatedAsyncioTestCase):
             item.__init__()
         self.assertEqual(batch.receipts, items)
         self.assertEqual(batch.phase, "complete")
+
+    async def test_duplicate_native_receipt_stops_without_recording_second(self):
+        self.duplicate_receipt_at = 1
+        batch = bt.TextSendBatch(self.bot, chat_id=-42, texts=["first", "second", "third"])
+        with self.assertRaisesRegex(bt.ResponseError, "duplicate message IDs"):
+            await batch.send()
+        self.assertEqual(batch.phase, "uncertain")
+        self.assertEqual(batch.attempted_count, 2)
+        self.assertEqual([(r.part_index, r.message_id) for r in batch.receipts], [(0, 100)])
+        self.assertEqual(batch._parts, ())
+        self.assertEqual(self.payloads, [{"chat_id": -42, "text": "first"}, {"chat_id": -42, "text": "second"}])
+        with self.assertRaises(RuntimeError):
+            await batch.send()
+        self.assertEqual(len(self.payloads), 2)
