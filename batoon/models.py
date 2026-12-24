@@ -1752,37 +1752,58 @@ class Message:
         # the bound chat/message address, not an outbound topic parameter.
         reported_topic = dict.get(self.raw, "message_thread_id") if isinstance(self.raw, dict) else None
         expected_topic = reported_topic if type(reported_topic) is int else None
-        markup = params.get("reply_markup")
-        if isinstance(markup, dict):
-            # Cache the detached JSON value sent in this request, not the caller's objects.
-            # Check before HTTPX encodes the whole request, which may contain private text.
-            encoded_markup = json.dumps(markup, ensure_ascii=False, allow_nan=False)
-            _validate_wire_text(encoded_markup, "reply_markup")
-            params["reply_markup"] = json.loads(encoded_markup)
-        result = await self._bot.call(method, chat_id=chat_id, message_id=message_id, **params)
-        if not isinstance(result, (dict, bool)):
-            from .client import ResponseError
-
-            raise ResponseError(f"{method} did not return an object or boolean result.")
-        if isinstance(result, dict):
-            # Preserve bool and partial legacy results, but do not cache confirmation
-            # from a response that claims a different (or invalid) target.
-            returned_message_id = result.get("message_id", message_id)
-            returned_chat = result.get("chat", {})
-            returned_chat_id = returned_chat.get("id", chat_id) if isinstance(returned_chat, dict) else None
-            if (type(returned_message_id) is not int or returned_message_id != message_id
-                    or type(returned_chat_id) is not int or returned_chat_id != chat_id):
-                from .client import ResponseError
-
-                raise ResponseError(f"{method} returned a result that does not match the edited message.")
-            from .client import _check_sent_topic
-
-            # Only explicit, non-null contradictory response evidence can
-            # invalidate the known topic; preserve partial and legacy results.
-            _check_sent_topic(method, result, expected_topic)
+        _prepare_edit_markup(params)
+        result = await _call_bound_edit(self._bot, method, chat_id, message_id, expected_topic, params)
         if result is not False and "reply_markup" in params:
             self.raw["reply_markup"] = params["reply_markup"]
         return result
+
+
+async def _edit_bound_target(
+    bot: Bot, method: str, chat_id: int, message_id: int, expected_topic: int | None,
+    params: dict[str, Any],
+) -> dict[str, Any] | bool:
+    """Shared validated edit request; callers separately own any local cache."""
+    _prepare_edit_markup(params)
+    return await _call_bound_edit(bot, method, chat_id, message_id, expected_topic, params)
+
+
+def _prepare_edit_markup(params: dict[str, Any]) -> None:
+    markup = params.get("reply_markup")
+    if isinstance(markup, dict):
+        # Detach the JSON value sent in this request, not the caller's objects.
+        # Check before HTTPX encodes the whole request, which may contain private text.
+        encoded_markup = json.dumps(markup, ensure_ascii=False, allow_nan=False)
+        _validate_wire_text(encoded_markup, "reply_markup")
+        params["reply_markup"] = json.loads(encoded_markup)
+
+
+async def _call_bound_edit(
+    bot: Bot, method: str, chat_id: int, message_id: int, expected_topic: int | None,
+    params: dict[str, Any],
+) -> dict[str, Any] | bool:
+    result = await bot.call(method, chat_id=chat_id, message_id=message_id, **params)
+    if not isinstance(result, (dict, bool)):
+        from .client import ResponseError
+
+        raise ResponseError(f"{method} did not return an object or boolean result.")
+    if isinstance(result, dict):
+        # Preserve bool and partial legacy results, but reject confirmation
+        # from a response that claims a different (or invalid) target.
+        returned_message_id = result.get("message_id", message_id)
+        returned_chat = result.get("chat", {})
+        returned_chat_id = returned_chat.get("id", chat_id) if isinstance(returned_chat, dict) else None
+        if (type(returned_message_id) is not int or returned_message_id != message_id
+                or type(returned_chat_id) is not int or returned_chat_id != chat_id):
+            from .client import ResponseError
+
+            raise ResponseError(f"{method} returned a result that does not match the edited message.")
+        from .client import _check_sent_topic
+
+        # Only explicit, non-null contradictory response evidence can
+        # invalidate the known topic; preserve partial and legacy results.
+        _check_sent_topic(method, result, expected_topic)
+    return result
 
 
 @dataclass(frozen=True, slots=True)

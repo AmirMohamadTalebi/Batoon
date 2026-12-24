@@ -27,6 +27,7 @@ from .models import (
     ForumTopic, ForumTopicCreated, Message, PhotoSize, Update, User, Video, WebhookInfo,
 )
 from .invoices import LabeledPrice
+from .message_handle import MessageHandle
 from .locale import LocaleCatalog
 from .media_group_buffer import MediaGroupBuffer, MediaGroupItem
 from .webhook_body import parse_webhook_body
@@ -60,7 +61,7 @@ __all__ = [
     "DateRangeResult", "validate_date_range",
     "SQLiteWebhookReceiptStore", "WebhookClaim", "WebhookReceiptCounts", "WebhookReceiptHandle", "WebhookReceiptStatus", "WebhookDispatchOutcome",
     "WorkflowSpec", "ActionSpec", "FilterSpec", "CallbackLane", "CommandRoute", "CommandRouteExplanation", "MessageLane", "RouteManifest", "RouteSummary",
-    "LabeledPrice",
+    "LabeledPrice", "MessageHandle",
     "LocaleCatalog",
     "MediaGroupBuffer", "MediaGroupItem",
     "parse_webhook_body",

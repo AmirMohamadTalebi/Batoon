@@ -730,3 +730,17 @@ def use_reply_keyboard_restore(record: bt.ConversationState) -> None:
     custom = assert_type(CustomKeyboard.from_dict(keyboard.to_dict()), CustomKeyboard)
     assert_type(custom.row(bt.KeyboardButton.contact("contact")), CustomKeyboard)
     assert_type(CustomKeyboard.compose(custom, keyboard), CustomKeyboard)
+
+
+async def use_message_handle(bot: bt.Bot, message: bt.Message) -> None:
+    from typing import Any
+
+    handle = assert_type(bt.MessageHandle.from_message(message), bt.MessageHandle)
+    assert_type(handle.chat_id, int)
+    assert_type(handle.message_id, int)
+    assert_type(handle.thread_id, int | None)
+    saved = bt.MessageHandle(bot, chat_id=handle.chat_id, message_id=handle.message_id, thread_id=handle.thread_id)
+    assert_type(await saved.edit_text("updated"), dict[str, Any] | bool)
+    assert_type(await saved.edit_caption("expired", reply_markup=None), dict[str, Any] | bool)
+    assert_type(await saved.edit_reply_markup(None), dict[str, Any] | bool)
+    assert_type(await saved.delete(), bool)

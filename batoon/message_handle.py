@@ -1,0 +1,133 @@
+"""Explicit saved-message operations without fabricating an incoming message."""
+from __future__ import annotations
+
+from dataclasses import FrozenInstanceError
+from enum import Enum
+from typing import Any, Self
+
+from .client import Bot
+from .keyboard import InlineKeyboard
+from .models import Chat, Message, _edit_bound_target, _validate_wire_text
+
+
+class _HandleMarkupDefault(Enum):
+    OMIT = "omit"
+
+
+def _address_id(value: object) -> int:
+    if type(value) is not int:
+        raise TypeError("Message handle IDs must be integers.")
+    if not -(2 ** 63) <= value < 2 ** 63:
+        raise ValueError("Message handle IDs must fit signed 64-bit integers.")
+    return value
+
+
+class MessageHandle:
+    """Explicit local address for editing or removing a saved message.
+
+    The address is not proof of existence, ownership, permissions or
+    freshness. Store only its primitive IDs and explicitly bind a Bot again.
+    """
+
+    __slots__ = ("_bot", "chat_id", "message_id", "thread_id")
+    _bot: Bot
+    chat_id: int
+    message_id: int
+    thread_id: int | None
+
+    def __setattr__(self, name: str, value: object) -> None:
+        raise FrozenInstanceError("MessageHandle is immutable.")
+
+    def __delattr__(self, name: str) -> None:
+        raise FrozenInstanceError("MessageHandle is immutable.")
+
+    def __repr__(self) -> str:
+        return "MessageHandle()"
+
+    def __init__(
+        self, bot: Bot, *, chat_id: int, message_id: int, thread_id: int | None = None,
+    ) -> None:
+        if hasattr(self, "_bot"):
+            raise TypeError("MessageHandle cannot be initialized more than once.")
+        if not issubclass(type(bot), Bot):
+            raise TypeError("MessageHandle requires a Bot.")
+        chat = _address_id(chat_id)
+        message = _address_id(message_id)
+        topic = None if thread_id is None else _address_id(thread_id)
+        object.__setattr__(self, "_bot", bot)
+        object.__setattr__(self, "chat_id", chat)
+        object.__setattr__(self, "message_id", message)
+        object.__setattr__(self, "thread_id", topic)
+
+    @classmethod
+    def from_message(cls, message: Message) -> Self:
+        """Capture a typed message's address using its own Bot, without I/O."""
+        if not issubclass(type(message), Message) or not issubclass(type(message.chat), Chat):
+            raise TypeError("MessageHandle requires a typed Message.")
+        chat_id = _address_id(message.chat.id)
+        message_id = _address_id(message.message_id)
+        raw = message.raw
+        if type(raw) is not dict:
+            raise TypeError("MessageHandle requires plain message data.")
+        if "message_id" in raw and _address_id(raw["message_id"]) != message_id:
+            raise ValueError("MessageHandle has inconsistent message identity.")
+        if "chat" in raw:
+            chat = raw["chat"]
+            if type(chat) is not dict:
+                raise TypeError("MessageHandle requires plain chat data.")
+            if "id" in chat and _address_id(chat["id"]) != chat_id:
+                raise ValueError("MessageHandle has inconsistent chat identity.")
+        topic = raw.get("message_thread_id")
+        return cls(message._bot, chat_id=chat_id, message_id=message_id, thread_id=topic)
+
+    async def edit_text(
+        self, text: str, *,
+        reply_markup: InlineKeyboard | dict[str, Any] | None | _HandleMarkupDefault = _HandleMarkupDefault.OMIT,
+        **params: Any,
+    ) -> dict[str, Any] | bool:
+        """Edit text; omit markup unless explicitly supplied, with no local cache."""
+        _validate_wire_text(text, "text")
+        if reply_markup is not _HandleMarkupDefault.OMIT:
+            params["reply_markup"] = Message._encode_edit_markup(reply_markup)
+        return await self._edit("editMessageText", text=text, **params)
+
+    async def edit_caption(
+        self, caption: str, *,
+        reply_markup: InlineKeyboard | dict[str, Any] | None | _HandleMarkupDefault = _HandleMarkupDefault.OMIT,
+        **params: Any,
+    ) -> dict[str, Any] | bool:
+        """Edit a caption; omit markup unless explicitly supplied."""
+        _validate_wire_text(caption, "caption")
+        if reply_markup is not _HandleMarkupDefault.OMIT:
+            params["reply_markup"] = Message._encode_edit_markup(reply_markup)
+        return await self._edit("editMessageCaption", caption=caption, **params)
+
+    async def edit_reply_markup(self, reply_markup: InlineKeyboard | dict[str, Any] | None) -> dict[str, Any] | bool:
+        """Change or clear markup; None explicitly sends an empty inline keyboard."""
+        return await self._edit("editMessageReplyMarkup", reply_markup=Message._encode_edit_markup(reply_markup))
+
+    async def _edit(self, method: str, **params: Any) -> dict[str, Any] | bool:
+        if params.keys() & {"chat_id", "message_id", "inline_message_id", "message_thread_id"}:
+            raise TypeError("MessageHandle edit helpers cannot override the bound message target.")
+        return await _edit_bound_target(self._bot, method, self.chat_id, self.message_id, self.thread_id, params)
+
+    async def delete(self) -> bool:
+        return await self._bot.delete_message(self.chat_id, self.message_id)
+
+    async def pin(self) -> bool:
+        return await self._bot.pin_chat_message(self.chat_id, self.message_id)
+
+    async def unpin(self) -> bool:
+        return await self._bot.unpin_chat_message(self.chat_id, self.message_id)
+
+    def __getstate__(self) -> None:
+        raise TypeError("MessageHandle cannot be serialized.")
+
+    def __setstate__(self, state: object) -> None:
+        raise TypeError("MessageHandle cannot restore serialized state.")
+
+    def __reduce_ex__(self, protocol: int) -> None:
+        raise TypeError("MessageHandle cannot be serialized.")
+
+    def __reduce__(self) -> None:
+        raise TypeError("MessageHandle cannot be serialized.")
