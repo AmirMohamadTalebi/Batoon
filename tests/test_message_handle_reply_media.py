@@ -75,3 +75,18 @@ class MessageHandleReplyMediaTests(unittest.IsolatedAsyncioTestCase):
                 await handle.reply_media("document", "id")
             send.assert_awaited_once_with(-42, "id", reply_to_message_id=8, message_thread_id=3)
         self.assertEqual(len(self.calls), 1)
+
+    async def test_saved_string_reference_rejected_before_custom_delegate(self):
+        handle = bt.MessageHandle(self.bot, chat_id=-42, message_id=8)
+        valid = bt.Message.from_dict(self.bot, {"message_id": 11, "chat": {"id": -42}})
+        for kind in ("photo", "video", "document"):
+            with patch.object(self.bot, "send_" + kind, return_value=valid) as send:
+                for media in ("", " ", "attach://PRIVATE", "invalid\ud800"):
+                    with self.assertRaises(ValueError) as caught:
+                        await handle.reply_media(kind, media)
+                    self.assertNotIn("PRIVATE", str(caught.exception))
+                send.assert_not_awaited()
+                for media in ("FILE-ID", "https://example.invalid/a"):
+                    self.assertIs(await handle.reply_media(kind, media), valid)
+                    send.assert_awaited_with(-42, media, reply_to_message_id=8)
+        self.assertEqual(self.calls, [])

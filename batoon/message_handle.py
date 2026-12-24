@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any, Literal, Self
 
 from .album import AlbumPhoto, AlbumVideo
-from .client import Bot, ResponseError, _check_sent_topic
+from .client import Bot, ResponseError, _check_file_reference, _check_sent_topic
 from .keyboard import InlineKeyboard, ReplyKeyboardMarkup, ReplyKeyboardRemove
 from .models import Chat, Message, _SendMarkup, _edit_bound_target, _reported_receipt_identity_conflicts, _validate_wire_text
 from .state import _JSONValue
@@ -199,6 +199,8 @@ class MessageHandle:
             if not isinstance(reply_markup, (InlineKeyboard, ReplyKeyboardMarkup, ReplyKeyboardRemove, dict)):
                 raise TypeError("reply_markup must be a supported keyboard or dictionary.")
             params["reply_markup"] = reply_markup
+        if isinstance(media, str):
+            _check_file_reference(media, kind)
         if kind == "photo":
             sent = await self._bot.send_photo(self.chat_id, media, **params)
             method = "sendPhoto"
