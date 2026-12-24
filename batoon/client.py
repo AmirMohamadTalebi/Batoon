@@ -135,6 +135,17 @@ def _check_download_file_id(value: str) -> None:
         raise ValueError("file_id must be a Bale file ID, not a download URL.")
 
 
+def _check_download_parameters(file_id: str, destination: Path | str, max_size: int | None) -> None:
+    """Validate the pure download arguments, without filesystem or network access."""
+    _check_download_file_id(file_id)
+    if not isinstance(destination, (Path, str)):
+        raise TypeError("destination must be a pathlib.Path or a string.")
+    if not str(destination).strip() or "\0" in str(destination):
+        raise ValueError("destination must be a valid, nonblank local file path.")
+    if max_size is not None and (type(max_size) is not int or max_size < 0):
+        raise ValueError("max_size must be a non-negative integer.")
+
+
 def _remote_file_parts(value: object) -> list[str] | None:
     if not isinstance(value, str) or not value.strip() or "\\" in value or not _wire_unicode(value):
         return None
@@ -1102,13 +1113,7 @@ class Bot:
         self, file_id: str, destination: Path | str, *, max_size: int | None = None,
     ) -> Path:
         """Request the whole file, check transfer framing where possible, and save without overwriting."""
-        _check_download_file_id(file_id)
-        if not isinstance(destination, (Path, str)):
-            raise TypeError("destination must be a pathlib.Path or a string.")
-        if not str(destination).strip() or "\0" in str(destination):
-            raise ValueError("destination must be a valid, nonblank local file path.")
-        if max_size is not None and (type(max_size) is not int or max_size < 0):
-            raise ValueError("max_size must be a non-negative integer.")
+        _check_download_parameters(file_id, destination, max_size)
         # Anchor before any await. Unlike resolve(), absolute() leaves a final
         # symlink intact for the no-overwrite check and preserves path semantics.
         target = Path(destination).absolute()

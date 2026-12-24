@@ -1066,7 +1066,7 @@ class Message:
                 raise ValueError("kind must be a supported media type.")
             for candidate, file_id in self._media_candidates():
                 if candidate == kind:
-                    return await self._bot.download_file(file_id, destination, max_size=max_size)
+                    return await self._download_attachment(file_id, candidate, destination, max_size)
             raise ValueError("This message has no downloadable media of the requested type.")
 
         candidates = tuple(self._media_candidates())
@@ -1074,14 +1074,17 @@ class Message:
             raise ValueError("This message has no downloadable media.")
         if len(candidates) != 1:
             raise ValueError("This message has multiple media types. Choose a specific download method.")
-        _, file_id = candidates[0]
-        return await self._bot.download_file(file_id, destination, max_size=max_size)
+        candidate, file_id = candidates[0]
+        return await self._download_attachment(file_id, candidate, destination, max_size)
 
     async def _download_attachment(
         self, file_id: str | None, kind: str, destination: Path | str, max_size: int | None,
     ) -> Path:
         if file_id is None or not file_id.strip():
             raise ValueError(f"This message has no {kind}.")
+        from .client import _check_download_parameters
+
+        _check_download_parameters(file_id, destination, max_size)
         return await self._bot.download_file(file_id, destination, max_size=max_size)
 
     @classmethod
