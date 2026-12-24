@@ -66,13 +66,32 @@ class StateReadConvenienceTests(unittest.IsolatedAsyncioTestCase):
                 data["enabled"] = False
                 self.assertEqual(await state.get(), bt.ConversationState("waiting", original))
 
+    async def test_has_data_key_reads_once_and_distinguishes_null_from_absence(self):
+        store = AsyncMock(spec=bt.StateStore)
+        state = bt.BoundState(store, (42, 7))
+        store.get.return_value = None
+        self.assertFalse(await state.has_data_key("optional"))
+        store.get.return_value = bt.ConversationState("waiting", {"optional": None, "": False})
+        self.assertTrue(await state.has_data_key("optional"))
+        self.assertTrue(await state.has_data_key(""))
+        self.assertFalse(await state.has_data_key("Optional"))
+        self.assertFalse(await state.has_data_key("missing"))
+        before = store.get.await_count
+        for key in (False, 1, "private-key\ud800"):
+            with self.assertRaises((TypeError, ValueError)) as caught:
+                await state.has_data_key(key)
+            self.assertNotIn("private-key", str(caught.exception))
+        self.assertEqual(before, 5)
+        self.assertEqual(store.mock_calls, [call.get(42, 7)] * 5)
+
     async def test_store_read_errors_propagate_instead_of_becoming_missing(self):
         store = AsyncMock(spec=bt.StateStore)
         state = bt.BoundState(store, (42, 7))
         error = ValueError("Stored conversation state is invalid.")
         store.get.side_effect = error
-        for run in (lambda: state.is_stage("waiting"), lambda: state.data_value("priority", default=0)):
+        for run in (lambda: state.is_stage("waiting"), lambda: state.data_value("priority", default=0),
+                    lambda: state.has_data_key("priority")):
             with self.assertRaises(ValueError) as caught:
                 await run()
             self.assertIs(caught.exception, error)
-        self.assertEqual(store.mock_calls, [call.get(42, 7)] * 2)
+        self.assertEqual(store.mock_calls, [call.get(42, 7)] * 3)

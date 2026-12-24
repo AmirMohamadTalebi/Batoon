@@ -115,6 +115,14 @@ class BoundState:
         current = await self.get()
         return current is not None and current.state == name
 
+    async def has_data_key(self, key: str) -> bool:
+        """Check exact top-level key presence, even for a stored null value."""
+        if type(key) is not str:
+            raise TypeError("State data keys must be strings.")
+        _validate_utf8(key)
+        current = await self.get()
+        return current is not None and key in current.data
+
     @overload
     async def data_value(self, key: str) -> _JSONValue: ...
 
