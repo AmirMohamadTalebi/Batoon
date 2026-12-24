@@ -765,3 +765,11 @@ async def use_callback_attached_actions(callback: bt.CallbackQuery) -> None:
     assert_type(await callback.delete_attached_message(), bool)
     assert_type(await callback.pin_attached_message(), bool)
     assert_type(await callback.unpin_attached_message(), bool)
+
+
+def use_command_options(message: bt.Message) -> None:
+    parser = bt.CommandOptions({"limit": bt.FormField.integer(minimum=1, maximum=10)}, required=("limit",))
+    result = assert_type(parser.parse(message.command_tokens()), bt.CommandOptionsResult)
+    assert_type(result.values, dict[str, int | str] | None)
+    assert_type(result.positionals, tuple[str, ...] | None)
+    assert_type(result.ok, bool)

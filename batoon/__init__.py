@@ -39,6 +39,7 @@ from .text_metrics import TextMetrics, measure_text
 from .text_send_batch import TextSendBatch, TextSendBatchPhase, TextSendReceipt
 from .file_download_batch import FileDownloadBatch, FileDownloadBatchPhase, FileDownloadReceipt
 from .command_tokens import CommandTokens
+from .command_options import CommandOptions, CommandOptionsResult
 from .offset_store import AdvancingOffsetStore, OffsetCheckpoint, SQLiteOffsetStore
 from .project_stores import ProjectStores
 from .route_manifest import CallbackLane, CommandRoute, CommandRouteExplanation, MessageLane, RouteManifest, RouteSummary
@@ -70,7 +71,7 @@ __all__ = [
     "MessageRateDecision", "MessageRateGate",
     "split_text",
     "TextMetrics", "measure_text",
-    "CommandTokens",
+    "CommandTokens", "CommandOptions", "CommandOptionsResult",
     "AlbumPhoto", "AlbumVideo",
     "APIError", "App", "BatoonError", "Bot", "BotCommand", "ButtonStyle", "CallbackQuery", "Chat", "ChatAction",
     "ChatFullInfo", "ChatMember", "ChatPhoto", "Document", "InlineButton",
