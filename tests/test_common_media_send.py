@@ -4,6 +4,7 @@ import os
 import stat
 import tempfile
 import unittest
+from contextlib import chdir
 from errno import EACCES, ENOENT
 from email import policy
 from email.parser import BytesParser
@@ -14,6 +15,7 @@ from unittest.mock import patch
 import httpx
 
 import batoon as bt
+from batoon.client import _check_upload_path
 
 
 class CommonMediaSendTests(unittest.IsolatedAsyncioTestCase):
@@ -168,6 +170,27 @@ class CommonMediaSendTests(unittest.IsolatedAsyncioTestCase):
             self.assertIsNone(failed_inspection.exception.filename)
             self.assertIsNone(failed_inspection.exception.__context__)
         self.assertEqual(self.calls, [])
+
+    async def test_relative_upload_keeps_preflight_directory_when_process_cwd_changes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            original = root / "original"
+            alternate = root / "alternate"
+            original.mkdir()
+            alternate.mkdir()
+            (original / "attachment.ogg").write_bytes(b"intended")
+            (alternate / "attachment.ogg").write_bytes(b"wrong file")
+
+            def switch_after_preflight(path, field):
+                _check_upload_path(path, field)
+                os.chdir(alternate)
+
+            with chdir(original), patch("batoon.client._check_upload_path", side_effect=switch_after_preflight):
+                await self.bot.send_voice(42, Path("attachment.ogg"))
+
+        self.assertEqual(self.calls, [("sendVoice", {
+            "chat_id": b"42", "voice": ("attachment.ogg", b"intended"),
+        })])
 
     async def test_local_upload_checks_the_opened_handle_before_sending(self):
         for field, upload in (

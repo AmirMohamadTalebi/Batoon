@@ -110,8 +110,11 @@ def _check_upload_mode(mode: int, field: str) -> None:
 
 @contextmanager
 def _open_upload_file(path: Path, field: str) -> Iterator[BinaryIO]:
-    _check_upload_path(path, field)
-    with _upload_filesystem_call(lambda: _open_upload_stream(path), field) as stream:
+    # Keep preflight and open aimed at the same path even if another thread
+    # changes the process working directory. Do not resolve symlinks.
+    anchored = _upload_filesystem_call(path.absolute, field)
+    _check_upload_path(anchored, field)
+    with _upload_filesystem_call(lambda: _open_upload_stream(anchored), field) as stream:
         # The path's preflight may no longer describe the opened file.
         opened_mode = _upload_filesystem_call(lambda: os.fstat(stream.fileno()), field).st_mode
         _check_upload_mode(opened_mode, field)
