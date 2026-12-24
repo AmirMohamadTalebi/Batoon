@@ -155,6 +155,23 @@ class FormDraft:
     def __repr__(self) -> str:
         return f"FormDraft(filled={len(self._values)}, total={len(self._schema._fields)})"
 
+    def rewind(self, key: str) -> FormDraft:
+        """Return a new draft before an already-filled field; discard it and all later values."""
+        name, _ = _key(key)
+        for index, (stored, _) in enumerate(self._values):
+            if stored == name:
+                prefix = self._values[:index]
+                total = sum(
+                    len(field_key.encode("utf-8")) + len(str(value).encode("utf-8"))
+                    for field_key, value in prefix
+                )
+                draft = object.__new__(FormDraft)
+                object.__setattr__(draft, "_schema", self._schema)
+                object.__setattr__(draft, "_values", prefix)
+                object.__setattr__(draft, "_bytes", total)
+                return draft
+        raise ValueError("FormDraft rewind requires an already-filled field.")
+
     def submit(self, value: object) -> FormDraftStep:
         index = len(self._values)
         if index == len(self._schema._fields):

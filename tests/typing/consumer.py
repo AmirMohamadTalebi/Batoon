@@ -986,3 +986,7 @@ def use_command_for_filter(message: bt.Message) -> None:
     condition = assert_type(bt.filters.command_for("MyBot", include_unaddressed=False), bt.filters.MessageFilter)
     assert_type(condition.matches(message), bool)
     bt.filters.command_for("MyBot", include_unaddressed=1)  # type: ignore[arg-type]
+
+
+def use_form_rewind(draft: bt.FormDraft) -> None:
+    assert_type(draft.rewind("category"), bt.FormDraft)
