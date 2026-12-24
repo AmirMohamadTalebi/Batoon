@@ -511,10 +511,12 @@ class Router:
                             return handler, None
                         return handler, MessageRoute("command", command=CommandRoute(key, alias, condition is not None))
 
-        # Snapshot the fallback before invoking predicates, as the dispatch path did before.
+        # Snapshot the lane and fallback after command fallthrough, before
+        # invoking its predicates. A predicate can synchronously register more
+        # routes; those apply to subsequent traversals, not this event's scan.
         filters, fallback = ((self._filtered_edited_messages, self._edited_message) if edited else
                              (self._filtered_messages, self._message))
-        for position, (predicate, candidate) in enumerate(filters, 1):
+        for position, (predicate, candidate) in enumerate(tuple(filters), 1):
             if _filters._matches_sync(predicate, message):
                 matched = (
                     MessageRoute("filtered", filter_position=position)
