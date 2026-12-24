@@ -120,6 +120,14 @@ class MessageHandle:
     async def unpin(self) -> bool:
         return await self._bot.unpin_chat_message(self.chat_id, self.message_id)
 
+    async def forward_to(self, chat_id: int | str) -> Message:
+        """Explicitly forward the saved source message to the supplied destination."""
+        return await self._bot.forward_message(chat_id, self.chat_id, self.message_id)
+
+    async def copy_to(self, chat_id: int | str) -> int:
+        """Explicitly copy the saved source message, returning the reported message ID."""
+        return await self._bot.copy_message(chat_id, self.chat_id, self.message_id)
+
     def __getstate__(self) -> None:
         raise TypeError("MessageHandle cannot be serialized.")
 

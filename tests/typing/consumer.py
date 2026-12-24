@@ -899,3 +899,8 @@ def use_reply_choice_snapshot(menu: bt.ReplyChoiceMenu, record: bt.ConversationS
     from batoon.state import _JSONValue
     assert_type(menu.to_dict(), dict[str, _JSONValue])
     assert_type(bt.ReplyChoiceMenu.from_dict(record.data.get("displayed_menu")), bt.ReplyChoiceMenu)
+
+
+async def use_message_handle_transfer(handle: bt.MessageHandle) -> None:
+    assert_type(await handle.forward_to(43), bt.Message)
+    assert_type(await handle.copy_to("43"), int)
