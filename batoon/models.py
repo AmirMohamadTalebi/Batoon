@@ -1730,6 +1730,39 @@ class CallbackQuery:
         message = self.message
         return message.message_id if message is not None else None
 
+    @property
+    def message_thread_id(self) -> int | None:
+        """Reported topic of the usable attached message, if present."""
+        message = self.message
+        if (not isinstance(message, Message) or type(message.chat_id) is not int
+                or type(message.message_id) is not int):
+            return None
+        return _wire_int(message.message_thread_id)
+
+    def is_for_message(
+        self, message_id: int, *, chat_id: int, thread_id: int | None = None,
+    ) -> bool:
+        """Compare the reported attached message target, not click authorization.
+
+        When thread_id is supplied, require that exact reported topic. None
+        imposes no topic constraint; no message or callback data is inferred.
+        """
+        if type(message_id) is not int or type(chat_id) is not int:
+            raise TypeError("Callback message and chat IDs must be integers.")
+        if thread_id is not None and type(thread_id) is not int:
+            raise TypeError("Callback thread ID must be an integer or None.")
+        message = self.message
+        if not isinstance(message, Message):
+            return False
+        attached_chat, attached_id = message.chat_id, message.message_id
+        if (type(attached_chat) is not int or attached_chat != chat_id
+                or type(attached_id) is not int or attached_id != message_id):
+            return False
+        if thread_id is None:
+            return True
+        attached_thread = message.message_thread_id
+        return type(attached_thread) is int and attached_thread == thread_id
+
     def group_value(self, namespace: str) -> str | None:
         """Parse this callback's literal grouped value without authorizing the click."""
         return callback_value(self.data, namespace=namespace)

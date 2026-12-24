@@ -566,4 +566,6 @@ def use_disable_callbacks(menu: bt.InlineKeyboard) -> None:
 
 def use_callback_group_helpers(callback: bt.CallbackQuery) -> None:
     assert_type(callback.group_value("cat"), str | None)
+    assert_type(callback.message_thread_id, int | None)
+    assert_type(callback.is_for_message(71, chat_id=42, thread_id=7), bool)
     assert_type(callback.group_int("cat", minimum=1, maximum=3), int | None)
