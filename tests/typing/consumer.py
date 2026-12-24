@@ -615,3 +615,15 @@ def use_reply_choice_menu(catalog: bt.LocaleCatalog, data: bt.ConversationState)
     if type(saved) is dict:
         restored = bt.ReplyChoiceMenu(saved)
         assert_type(restored.parse("لغو"), bt.FormResult[str])
+
+
+def use_message_revision_tracker(message: bt.Message) -> None:
+    from typing import Literal
+
+    tracker = bt.MessageRevisionTracker(max_messages=64)
+    tracker.remember(message)
+    observation = assert_type(tracker.compare(message), bt.MessageRevisionObservation)
+    assert_type(observation.status, Literal["unknown", "unchanged", "changed"])
+    assert_type(observation.changed_fields, tuple[Literal["text", "caption"], ...])
+    assert_type(tracker.forget(chat_id=42, message_id=71), bool)
+    assert_type(tracker.clear(), int)

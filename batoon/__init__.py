@@ -26,6 +26,7 @@ from .models import (
 )
 from .invoices import LabeledPrice
 from .locale import LocaleCatalog
+from .message_revision_tracker import MessageRevisionObservation, MessageRevisionTracker
 from .reply_choice_menu import ReplyChoiceMenu
 from .message_rate_gate import MessageRateDecision, MessageRateGate
 from .text_chunks import split_text
@@ -51,6 +52,7 @@ __all__ = [
     "WorkflowSpec", "ActionSpec", "FilterSpec", "CallbackLane", "CommandRoute", "CommandRouteExplanation", "MessageLane", "RouteManifest", "RouteSummary",
     "LabeledPrice",
     "LocaleCatalog",
+    "MessageRevisionObservation", "MessageRevisionTracker",
     "ReplyChoiceMenu",
     "MessageRateDecision", "MessageRateGate",
     "split_text",
