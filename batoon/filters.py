@@ -8,7 +8,7 @@ from typing import Any, Literal, TypeGuard, cast
 
 from ._persian_letters import _fold_persian_letters
 from .locale import _normalized_tag
-from .models import Message, WebAppData, _media_size
+from .models import Message, WebAppData, _command_text_parts, _media_size
 
 
 def _sync_filter_result(result: object) -> bool:
@@ -357,14 +357,50 @@ def _is_local_command_token(value: str) -> bool:
     )
 
 
-def _command_target_parts(message: Message) -> tuple[str, str | None] | None:
-    parts = message._command_parts()
+def _command_target_parts_from_parts(parts: tuple[str, str] | None) -> tuple[str, str | None] | None:
     if parts is None:
         return None
     name, mention, target = parts[0].partition("@")
     if not _is_local_command_token(name) or (mention and not _is_bare_username(target)):
         return None
     return name, target if mention else None
+
+
+def _command_target_parts(message: Message) -> tuple[str, str | None] | None:
+    return _command_target_parts_from_parts(message._command_parts())
+
+
+def caption_command(name: str, *, username: str | None = None) -> MessageFilter:
+    """Match one local slash command in the caption, not the message text.
+
+    The caller may supply a known bare bot username to match an addressed
+    caption (case-insensitive). Without it, addressed captions do not match.
+    Bare names match case-insensitively regardless of that optional username.
+    This is an ordinary opt-in message filter, not command registration,
+    identity discovery, an entity check, or an authorization decision.
+    """
+    if type(name) is not str:
+        raise TypeError("Caption command name must be a plain string.")
+    if not _is_local_command_token(name):
+        raise ValueError("Caption command name must be valid Unicode with no whitespace or '@'.")
+    if username is not None:
+        if type(username) is not str:
+            raise TypeError("Caption command username must be a plain string or None.")
+        if not _is_bare_username(username):
+            raise ValueError("Caption command username must be a valid bare username.")
+    key = name.casefold()
+    known_username = username.casefold() if username is not None else None
+
+    def matches(message: Message) -> bool:
+        parts = _command_target_parts_from_parts(_command_text_parts(message.caption))
+        if parts is None:
+            return False
+        command, target = parts
+        return command.casefold() == key and (
+            target is None or (known_username is not None and target.casefold() == known_username)
+        )
+
+    return MessageFilter(matches)
 
 
 def _looks_like_command(message: Message) -> bool:

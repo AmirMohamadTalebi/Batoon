@@ -376,6 +376,13 @@ def use_media_filename_patterns() -> None:
     bt.filters.document(ignore_file_name_case=1)  # type: ignore[arg-type]
 
 
+def use_caption_commands(message: bt.Message) -> None:
+    assert_type(bt.filters.caption_command("upload", username="MyBot"), bt.filters.MessageFilter)
+    assert_type(message.caption_command_args, str)
+    bt.filters.caption_command(1)  # type: ignore[arg-type]
+    bt.filters.caption_command("upload", username=1)  # type: ignore[arg-type]
+
+
 def use_command_route_explanation(app: bt.App, router: bt.Router, message: bt.Message) -> None:
     report = assert_type(app.explain_command_route(message, username="MyBot"), bt.CommandRouteExplanation)
     assert_type(router.explain_command_route(message, edited=True), bt.CommandRouteExplanation)

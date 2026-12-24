@@ -629,6 +629,13 @@ def _message_entities(value: object) -> tuple[MessageEntity, ...]:
     return tuple(entities)
 
 
+def _command_text_parts(text: object) -> tuple[str, str] | None:
+    if not isinstance(text, str) or not text.startswith("/"):
+        return None
+    command, *args = text.split(maxsplit=1)
+    return command[1:], args[0].strip() if args else ""
+
+
 @dataclass(frozen=True, slots=True)
 class Message:
     message_id: int
@@ -639,15 +646,27 @@ class Message:
     update_id: int | None = field(default=None, kw_only=True, compare=False, repr=False)
 
     def _command_parts(self) -> tuple[str, str] | None:
-        if not isinstance(self.text, str) or not self.text.startswith("/"):
-            return None
-        command, *args = self.text.split(maxsplit=1)
-        return command[1:], args[0].strip() if args else ""
+        return _command_text_parts(self.text)
 
     @property
     def command_args(self) -> str:
         parts = self._command_parts()
         return parts[1] if parts is not None else ""
+
+    @property
+    def caption_command_args(self) -> str:
+        """Read the stripped remainder of a syntactically valid caption command.
+
+        This does not select a handler or verify the addressed bot. The
+        remainder is untrusted text, not validated or executed arguments.
+        Ordinary text command accessors remain independent.
+        """
+        from .filters import _command_target_parts_from_parts
+
+        parts = _command_text_parts(self.caption)
+        if parts is None or _command_target_parts_from_parts(parts) is None:
+            return ""
+        return parts[1]
 
     def command_tokens(self) -> CommandTokens:
         """Parse bounded, quoted arguments without routing or executing anything.
