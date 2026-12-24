@@ -982,3 +982,43 @@ class CLITests(unittest.TestCase):
             asyncio.run(http.aclose())
         self.assertEqual(methods, ["getWebhookInfo", "getMe", "getUpdates", "sendMessage", "getUpdates"])
         self.assertEqual(replies, [{"chat_id": 42, "reply_to_message_id": 4, "text": "سلام!"}])
+
+    def test_opt_in_doctor_token_format_is_local_and_neutral(self):
+        name = "SYNTHETIC-PRIVATE-KEY"
+        marker = "synthetic-private-value"
+        cases = [(None, "missing_or_blank", 1), (" \t\n", "missing_or_blank", 1),
+                 ("https://example.invalid/"+marker, "malformed", 1),
+                 (marker+"/x", "malformed", 1), (marker+"\\x", "malformed", 1),
+                 (marker+"?x", "malformed", 1), (marker+"#x", "malformed", 1),
+                 (marker+" x", "malformed", 1), (marker+"\x00", "malformed", 1),
+                 (marker+"\x85x", "malformed", 1), (marker+"\ud800", "malformed", 1),
+                 (" \t123:"+marker+"\n", "locally_valid", 0),
+                 ("opaqué%+"+marker, "locally_valid", 0)]
+        def unexpected(*args, **kwargs):
+            raise AssertionError("doctor must not create a client or connect")
+        with (patch.object(bt.Bot, "__init__", side_effect=unexpected),
+              patch.object(bt.Bot, "from_env", side_effect=unexpected),
+              patch.object(httpx.AsyncClient, "__init__", side_effect=unexpected),
+              patch.object(socket, "getaddrinfo", side_effect=unexpected),
+              patch.object(socket.socket, "connect", side_effect=unexpected),
+              patch.object(cli, "version", return_value="1.0")):
+            for token, status, code in cases:
+                with patch.object(cli.os.environ, "get", side_effect=lambda key,*args: token if key==name else None) as lookup:
+                    actual, out, err = self.call_local("doctor", "--env", name, "--json", "--check-token-format")
+                    self.assertEqual(len([c for c in lookup.call_args_list if c.args==(name,)]), 1)
+                self.assertEqual((actual, err), (code, ""))
+                report = json.loads(out)
+                self.assertEqual(report["token_format_status"], status)
+                self.assertIs(report["token_configured"], status != "missing_or_blank")
+                self.assertIs(report["online_validation_performed"], False)
+                self.assertNotIn(marker, out+err)
+                self.assertNotIn(name, out+err)
+            with patch.object(cli.os.environ, "get", side_effect=lambda key,*args: marker+"/x" if key=="BALE_BOT_TOKEN" else None):
+                actual, out, err = self.call_local("doctor", "--json")
+                self.assertEqual((actual, err), (0, ""))
+                self.assertNotIn("token_format_status", json.loads(out))
+                actual, out, err = self.call_local("doctor", "--check-token-format")
+                self.assertEqual((actual, err), (1, ""))
+                self.assertIn("Local token format: malformed", out)
+                self.assertIn("no Bale request was made", out)
+                self.assertNotIn(marker, out+err)

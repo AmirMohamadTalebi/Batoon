@@ -435,16 +435,21 @@ def _redact_token_echo(description: str, token: str, path_token: str) -> str:
     return "".join(parts)
 
 
+def _validated_bot_token(token: str) -> str:
+    if not isinstance(token, str):
+        raise TypeError("Bot token must be a string.")
+    token = token.strip()
+    if not token:
+        raise ValueError("A bot token is required.")
+    if (not _wire_unicode(token) or any(char in "/\\?#" or char.isspace() or ord(char) < 0x20
+                                        or 0x7F <= ord(char) <= 0x9F for char in token)):
+        raise ValueError("Bot token must be a single path value, not a URL or text with control characters.")
+    return token
+
+
 class Bot:
     def __init__(self, token: str, *, http_client: httpx.AsyncClient | None = None):
-        if not isinstance(token, str):
-            raise TypeError("Bot token must be a string.")
-        token = token.strip()
-        if not token:
-            raise ValueError("A bot token is required.")
-        if (not _wire_unicode(token) or any(char in "/\\?#" or char.isspace() or ord(char) < 0x20
-                                            or 0x7F <= ord(char) <= 0x9F for char in token)):
-            raise ValueError("Bot token must be a single path value, not a URL or text with control characters.")
+        token = _validated_bot_token(token)
 
         if (issubclass(type(http_client), httpx.Client)
                 or (isinstance(http_client, type) and issubclass(http_client, httpx.Client))

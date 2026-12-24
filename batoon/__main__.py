@@ -423,7 +423,7 @@ def _environment_doctor(*, as_json: bool) -> int:
     return 0 if python_meets_minimum and metadata_ok else 1
 
 
-def _doctor(variable: str | None, *, as_json: bool, parser: _CLIParser) -> int:
+def _doctor(variable: str | None, *, as_json: bool, parser: _CLIParser, check_token_format: bool = False) -> int:
     selected = variable if variable is not None else "BALE_BOT_TOKEN"
     try:
         token = os.environ.get(selected)
@@ -435,31 +435,50 @@ def _doctor(variable: str | None, *, as_json: bool, parser: _CLIParser) -> int:
     if not valid_lookup:
         parser.error("invalid environment variable name")
     configured = bool(token and token.strip())
+    format_status: str | None = None
+    if check_token_format:
+        if token is None or not configured:
+            format_status = "missing_or_blank"
+        else:
+            from .client import _validated_bot_token
+            try:
+                _validated_bot_token(token)
+            except (TypeError, ValueError):
+                format_status = "malformed"
+            else:
+                format_status = "locally_valid"
     installed = _package_metadata_status("batoon")["version"]
     python_version = ".".join(str(part) for part in sys.version_info[:3])
     in_venv = sys.prefix != sys.base_prefix
 
     if as_json:
-        print(json.dumps({
+        report: dict[str, object] = {
             "schema_version": 1,
             "python_version": python_version,
             "batoon_version": installed,
             "virtual_environment": in_venv,
             "token_configured": configured,
             "online_validation_performed": False,
-        }))
+        }
+        if format_status is not None:
+            report["token_format_status"] = format_status
+        print(json.dumps(report))
     else:
         print(f"Python: {python_version}")
         print(f"Batoon (installed metadata): {installed if installed is not None else 'unknown'}")
         print(f"Using a virtual environment: {'yes' if in_venv else 'no'}")
         label = "Selected token variable" if variable is not None else "BALE_BOT_TOKEN"
         print(f"{label}: {'present and nonblank' if configured else 'missing or blank'}")
+        if format_status is not None:
+            print(f"Local token format: {format_status}")
         print("Token not validated online; no Bale request was made.")
-        if configured:
+        if format_status == "malformed":
+            print("Next: set the raw bot token, not a URL or text with control characters, and run doctor again.")
+        elif configured:
             print("Next: run your bot when you are ready to connect to Bale.")
         else:
             print("Next: set the token environment variable in this terminal and run doctor again.")
-    return 0 if configured else 1
+    return 0 if configured and format_status != "malformed" else 1
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -481,6 +500,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     doctor_scope.add_argument("--environment-only", action="store_true",
                               help="check Python and package metadata without reading token configuration")
     doctor.add_argument("--json", action="store_true", help="print machine-readable status only")
+    doctor.add_argument("--check-token-format", action="store_true",
+                        help="check local token format without authenticating or connecting")
     project_check = commands.add_parser("project-check", allow_abbrev=False,
                                         help="inspect a starter's file layout without reading or running code")
     project_check.redact_command = "project-check"
@@ -523,6 +544,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                              variable=variables[0] if variables else None, with_sqlite=args.with_sqlite)
     if args.command == "doctor":
         if args.environment_only:
+            if args.check_token_format:
+                doctor.error("token format checking requires token lookup")
             return _environment_doctor(as_json=args.json)
         variables = args.env or []
         if len(variables) > 1:
@@ -530,6 +553,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         chosen = variables[0] if variables else None
         if chosen is not None and (not chosen.strip() or "=" in chosen or "\0" in chosen):
             doctor.error("invalid environment variable name")
+        if args.check_token_format:
+            return _doctor(chosen, as_json=args.json, parser=doctor, check_token_format=True)
         return _doctor(chosen, as_json=args.json, parser=doctor)
     if args.command == "project-check":
         if not args.directory.strip() or "\0" in args.directory:

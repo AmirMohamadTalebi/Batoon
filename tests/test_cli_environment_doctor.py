@@ -105,3 +105,19 @@ class EnvironmentDoctorTests(unittest.TestCase):
         project = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))["project"]
         minimum = ".".join(str(part) for part in cli._MINIMUM_PYTHON)
         self.assertEqual(project["requires-python"], f">={minimum}")
+
+    def test_environment_only_rejects_token_format_check_before_lookup(self):
+        output, error = io.StringIO(), io.StringIO()
+        def lookup(name, *args):
+            if name == "BALE_BOT_TOKEN":
+                raise AssertionError("token lookup")
+            return None
+        with (contextlib.redirect_stdout(output), contextlib.redirect_stderr(error),
+              patch.object(cli.os.environ, "get", side_effect=lookup),
+              patch.object(cli, "_environment_doctor", side_effect=AssertionError("report")),
+              patch.object(cli, "_doctor", side_effect=AssertionError("token report")),
+              self.assertRaises(SystemExit) as stopped):
+            cli.main(("doctor", "--environment-only", "--check-token-format", "--json"))
+        self.assertEqual(stopped.exception.code, 2)
+        self.assertEqual(output.getvalue(), "")
+        self.assertIn("Invalid doctor arguments.", error.getvalue())
