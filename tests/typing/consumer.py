@@ -817,3 +817,9 @@ async def use_transition_take(state: bt.BoundState, store: bt.TakingTransitionSt
         assert_type(taken.values, dict[str, _JSONValue])
     assert_type(await store.transition_take(42, 7, "review", "done", remove=("temp",)), bt.TakenStateData | None)
     await state.transition_take("review", "done", remove=["temp"])  # type: ignore[call-overload]
+
+
+def use_album_download_prepare(buffer: bt.MediaGroupBuffer, bot: bt.Bot, destination: Path) -> None:
+    items = assert_type(buffer.peek(chat_id=42, media_group_id="album"), tuple[bt.MediaGroupItem, ...])
+    targets: dict[int, tuple[Path, int]] = {item.message_id: (destination, 100) for item in items}
+    assert_type(buffer.prepare_download_batch(bot, chat_id=42, media_group_id="album", targets=targets, max_total_size=3200), bt.FileDownloadBatch)

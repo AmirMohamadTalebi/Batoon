@@ -2,10 +2,15 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Literal
+from pathlib import Path
+from typing import Literal, TypeVar
 
+from .client import Bot
+from .file_download_batch import FileDownloadBatch
 from .models import Chat, Message, PhotoSize, Video, _is_http_file_url
 
+
+_TargetT = TypeVar("_TargetT", bound=tuple[Path | str, int])
 
 def _identifier(value: object, *, limit: int) -> tuple[str, int]:
     if type(value) is not str:
@@ -194,6 +199,49 @@ class MediaGroupBuffer:
             existing[message_id] = (item, charge)
         self._bytes += charge
         return "added"
+
+    def peek(self, *, chat_id: int, media_group_id: str) -> tuple[MediaGroupItem, ...]:
+        """Return this group's retained items in acceptance order, without removal."""
+        key = (_id(chat_id), _identifier(media_group_id, limit=128)[0])
+        entries = self._groups.get(key)
+        return () if entries is None else tuple(item for item, _ in entries.values())
+
+    def prepare_download_batch(
+        self, bot: Bot, *, chat_id: int, media_group_id: str,
+        targets: dict[int, _TargetT], max_total_size: int,
+    ) -> FileDownloadBatch:
+        """Prepare one explicit download plan for every item presently retained.
+
+        Targets map exactly the reported message IDs to caller-selected paths
+        and reserved maximum sizes. The plan follows local acceptance order;
+        it does not take/clear the group, check album completion, stat targets
+        or start downloads. The native batch anchors paths now and checks
+        destinations when explicitly saved. No authorization or availability
+        is inferred; use the caller's trusted bot/account scope.
+        """
+        key = (_id(chat_id), _identifier(media_group_id, limit=128)[0])
+        entries = self._groups.get(key)
+        if entries is None or not 1 <= len(entries) <= 32:
+            raise ValueError("Download batch requires 1 to 32 retained album items.")
+        if type(targets) is not dict:
+            raise TypeError("Album download targets must be a plain dictionary.")
+        if len(targets) != len(entries):
+            raise ValueError("Album download targets must match every retained message ID.")
+        checked: dict[int, tuple[Path | str, int]] = {}
+        for raw_id, target in targets.items():
+            message_id = _id(raw_id)
+            if message_id not in entries or len(checked) >= 32:
+                raise ValueError("Album download targets must match every retained message ID.")
+            if type(target) is not tuple or len(target) != 2:
+                raise TypeError("Album download targets must be plain (destination, max_size) tuples.")
+            checked[message_id] = target
+        if len(checked) != len(entries):
+            raise ValueError("Album download targets must match every retained message ID.")
+        plan: list[tuple[str, Path | str, int]] = []
+        for item, _ in entries.values():
+            destination, limit = checked[item.message_id]
+            plan.append((item.file_id, destination, limit))
+        return FileDownloadBatch(bot, plan, max_total_size=max_total_size)
 
     def take(self, *, chat_id: int, media_group_id: str) -> tuple[MediaGroupItem, ...]:
         """Remove and return this group in local acceptance order, or ()."""
