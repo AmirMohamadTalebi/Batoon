@@ -133,6 +133,15 @@ class BoundState:
         current = await self.get()
         return current is not None and current.state == name
 
+    async def is_any_stage(self, *names: str) -> bool:
+        """Check multiple permitted stage names against one saved snapshot."""
+        if not names:
+            raise ValueError("Provide at least one state name to check.")
+        for name in names:
+            _validate_state_name(name)
+        current = await self.get()
+        return current is not None and current.state in names
+
     async def has_data_key(self, key: str) -> bool:
         """Check exact top-level key presence, even for a stored null value."""
         if type(key) is not str:

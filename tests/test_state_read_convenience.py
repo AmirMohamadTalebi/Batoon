@@ -116,6 +116,22 @@ class StateReadConvenienceTests(unittest.IsolatedAsyncioTestCase):
         store.set.assert_not_awaited()
         store.clear.assert_not_awaited()
 
+    async def test_is_any_stage_checks_exact_names_in_one_read(self):
+        store = AsyncMock(spec=bt.StateStore)
+        state = bt.BoundState(store, (42, 7))
+        store.get.return_value = None
+        self.assertFalse(await state.is_any_stage("waiting", "review"))
+        store.get.return_value = bt.ConversationState("review", {"priority": 0})
+        self.assertTrue(await state.is_any_stage("waiting", "review"))
+        self.assertFalse(await state.is_any_stage("Review", "review "))
+        self.assertEqual(store.mock_calls, [call.get(42, 7)] * 3)
+        for names in ((), ("review", ""), ("review", False), ("review", "private\ud800")):
+            with self.assertRaises((ValueError, TypeError)):
+                await state.is_any_stage(*names)
+        self.assertEqual(store.mock_calls, [call.get(42, 7)] * 3)
+        store.set.assert_not_awaited()
+        store.clear.assert_not_awaited()
+
     async def test_store_read_errors_propagate_instead_of_becoming_missing(self):
         store = AsyncMock(spec=bt.StateStore)
         state = bt.BoundState(store, (42, 7))
