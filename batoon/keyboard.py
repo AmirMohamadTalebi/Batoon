@@ -273,6 +273,10 @@ class InlineKeyboard:
             rows.append(InlineRow(*navigation))
         return cls(*rows)
 
+    def copy(self) -> Self:
+        """Make an independent row layout for adding per-conversation buttons."""
+        return type(self)(*self._rows)
+
     def row(self, *buttons: InlineButton) -> Self:
         self._rows.append(InlineRow(*buttons))
         return self
@@ -364,6 +368,10 @@ class ReplyKeyboardMarkup:
         if not flat:
             raise ValueError("A reply keyboard needs at least one button.")
         return cls(*(flat[index:index + columns] for index in range(0, len(flat), columns)))
+
+    def copy(self) -> Self:
+        """Make an independent row layout for adding per-conversation buttons."""
+        return type(self)(*self._rows)
 
     def row(self, *buttons: _ReplyButton) -> Self:
         if not buttons:

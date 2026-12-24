@@ -35,6 +35,24 @@ class InlineKeyboardLayoutTests(unittest.TestCase):
                                  [button.to_dict() for button in items])
         self.assertEqual(bt.InlineKeyboard().to_dict(), {"inline_keyboard": []})
 
+    def test_copy_can_extend_a_template_without_changing_other_layouts(self):
+        class CustomKeyboard(bt.InlineKeyboard):
+            pass
+
+        base = CustomKeyboard.from_buttons([bt.InlineButton.callback("Help", "help")])
+        original = base.to_dict()
+        admin = base.copy()
+        self.assertIs(type(admin), CustomKeyboard)
+        self.assertIsNot(admin, base)
+        admin.row(bt.InlineButton.callback("Admin", "admin"))
+        self.assertEqual(base.to_dict(), original)
+        base.row(bt.InlineButton.callback("Contact", "contact"))
+        self.assertEqual(admin.to_dict(), {"inline_keyboard": [
+            [{"text": "Help", "callback_data": "help"}],
+            [{"text": "Admin", "callback_data": "admin"}],
+        ]})
+        self.assertEqual(bt.InlineKeyboard().copy().to_dict(), {"inline_keyboard": []})
+
     def test_invalid_columns_and_flat_items_are_rejected(self):
         button = bt.InlineButton.callback("ok", "yes")
         cases = (

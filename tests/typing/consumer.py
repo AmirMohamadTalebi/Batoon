@@ -171,6 +171,8 @@ async def use_project_ergonomics(
         pass
 
     assert_type(CustomKeyboard.from_buttons(buttons), CustomKeyboard)
+    assert_type(CustomKeyboard.from_buttons(buttons).copy(), CustomKeyboard)
+    assert_type(bt.ReplyKeyboardMarkup(["Help"]).copy(), bt.ReplyKeyboardMarkup)
 
     async with app as managed:
         assert_type(managed, bt.App)

@@ -40,6 +40,18 @@ class ReplyKeyboardValidationTests(unittest.TestCase):
         keyboard.to_dict()["keyboard"][0].clear()
         self.assertEqual(keyboard.to_dict(), expected)
 
+    def test_copy_preserves_template_and_mixed_button_types(self):
+        base = bt.ReplyKeyboardMarkup(["Help", bt.KeyboardButton.contact("Contact")])
+        original = base.to_dict()
+        special = base.copy().row("Cancel")
+        self.assertEqual(base.to_dict(), original)
+        base.row("Back")
+        self.assertEqual(special.to_dict(), {"keyboard": [
+            ["Help", {"text": "Contact", "request_contact": True}], ["Cancel"],
+        ]})
+        self.assertEqual(bt.ReplyKeyboardMarkup().copy().row("Start").to_dict(),
+                         {"keyboard": [["Start"]]})
+
     def test_rejects_bad_row_types_and_empty_menu_or_label(self):
         with self.assertRaises(TypeError):
             bt.ReplyKeyboardMarkup("منو")
