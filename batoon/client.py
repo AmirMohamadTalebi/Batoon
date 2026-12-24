@@ -76,11 +76,23 @@ def _check_upload_path(path: Path, field: str) -> None:
         # Only the basename goes over the wire; the local directory may have
         # filesystem-valid byte escapes, but must be representable locally.
         raise ValueError(f"{field} path cannot be represented in the local filesystem encoding.")
-    mode = path.stat().st_mode
+    _check_upload_mode(path.stat().st_mode, field)
+
+
+def _check_upload_mode(mode: int, field: str) -> None:
     if stat.S_ISDIR(mode):
         raise IsADirectoryError(f"{field} must point to a regular local file, not a directory.")
     if not stat.S_ISREG(mode):
         raise ValueError(f"{field} must point to a regular local file.")
+
+
+@contextmanager
+def _open_upload_file(path: Path, field: str) -> Iterator[BinaryIO]:
+    _check_upload_path(path, field)
+    with path.open("rb") as stream:
+        # The path's preflight may no longer describe the opened file.
+        _check_upload_mode(os.fstat(stream.fileno()).st_mode, field)
+        yield stream
 
 
 def _check_file_reference(value: object, field: str) -> None:
@@ -610,8 +622,7 @@ class Bot:
     async def set_my_profile_photo(self, photo: Path) -> bool:
         if not isinstance(photo, Path):
             raise TypeError("photo must be a pathlib.Path.")
-        _check_upload_path(photo, "photo")
-        with photo.open("rb") as stream:
+        with _open_upload_file(photo, "photo") as stream:
             result = await self._private_request(
                 "setMyProfilePhoto",
                 {"photo": {"type": "static", "photo": "attach://avatar"}},
@@ -1449,8 +1460,7 @@ class Bot:
             raise TypeError("sticker must be a pathlib.Path.")
         if sticker.suffix.casefold() not in {".webp", ".png", ".tgs", ".webm"}:
             raise ValueError("sticker must have a .webp, .png, .tgs, or .webm extension.")
-        _check_upload_path(sticker, "sticker")
-        with sticker.open("rb") as stream:
+        with _open_upload_file(sticker, "sticker") as stream:
             return await self._private_request(
                 "uploadStickerFile", {"user_id": user_id},
                 files={"sticker": (sticker.name, stream)},
@@ -1564,8 +1574,7 @@ class Bot:
             _check_wire_unicode(caption, "caption")
         params["chat_id"] = chat_id
         if isinstance(media, Path):
-            _check_upload_path(media, field)
-            with media.open("rb") as stream:
+            with _open_upload_file(media, field) as stream:
                 result = await self._private_request(method, params, files={field: (media.name, stream)})
         elif isinstance(media, str):
             _check_file_reference(media, field)

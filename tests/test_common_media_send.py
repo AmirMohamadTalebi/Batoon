@@ -1,11 +1,14 @@
 """Documented audio, voice, and animation transport, with no live Bale calls."""
 import json
 import os
+import stat
 import tempfile
 import unittest
 from email import policy
 from email.parser import BytesParser
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 
 import httpx
 
@@ -130,6 +133,28 @@ class CommonMediaSendTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(self.calls, [("sendVoice", {
                 "chat_id": b"42", "voice": ("voice.ogg", b"synthetic voice"),
             })])
+
+    async def test_local_upload_checks_the_opened_handle_before_sending(self):
+        for field, upload in (
+            ("audio", lambda path: self.bot.send_audio(42, path)),
+            ("photo", self.bot.set_my_profile_photo),
+            ("sticker", lambda path: self.bot.upload_sticker_file(42, path)),
+        ):
+            with self.subTest(field=field), tempfile.TemporaryDirectory() as directory:
+                media = Path(directory) / "attachment.png"
+                media.write_bytes(b"synthetic upload")
+                with media.open("rb") as stream:
+                    fd = stream.fileno()
+                    # The pathname still looks regular; simulate a different opened handle.
+                    with (
+                        patch.object(Path, "open", return_value=stream),
+                        patch("batoon.client.os.fstat", return_value=SimpleNamespace(st_mode=stat.S_IFIFO)) as check,
+                    ):
+                        with self.assertRaisesRegex(ValueError, rf"{field} must point to a regular local file"):
+                            await upload(media)
+                    check.assert_called_once_with(fd)
+                    self.assertTrue(stream.closed)
+        self.assertEqual(self.calls, [])
 
     async def test_invalid_media_missing_file_and_undocumented_options_do_not_send(self):
         with self.assertRaises(TypeError):
