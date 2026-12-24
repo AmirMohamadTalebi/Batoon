@@ -745,8 +745,11 @@ def _validate_polling_router(router: Router) -> None:
 
 
 def _validate_polling_error_handler(on_error: PollingErrorHandler | None) -> None:
-    if on_error is not None and not callable(on_error):
+    if on_error is None:
+        return
+    if not callable(on_error):
         raise TypeError("Polling on_error must be callable. Pass the handler itself, not its result.")
+    _require_handler_arity(on_error, "Polling on_error", ("update_id", "error"))
 
 
 async def start_polling(

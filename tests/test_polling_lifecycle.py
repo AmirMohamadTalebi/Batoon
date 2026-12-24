@@ -4,6 +4,7 @@ import gc
 import json
 import unittest
 import warnings
+from functools import partial
 from unittest.mock import AsyncMock, patch
 
 import httpx
@@ -35,6 +36,34 @@ class PollingLifecycleTests(unittest.IsolatedAsyncioTestCase):
                     with self.assertRaisesRegex(TypeError, "on_error must be callable") as caught:
                         await start(offset_store=store, on_error=reporter)
                     self.assertNotIn("synthetic-private-reporter", str(caught.exception))
+        self.assertEqual(bot.mock_calls, [])
+        self.assertEqual(store.mock_calls, [])
+
+    async def test_unusable_polling_reporter_signature_fails_before_start(self):
+        async def missing_error(update_id):
+            raise AssertionError("an invalid reporter must not run")
+
+        async def keyword_only_error(update_id, *, error):
+            raise AssertionError("an invalid reporter must not run")
+
+        async def generator(update_id, error):
+            yield error
+
+        bot = AsyncMock(spec=bt.Bot)
+        store = AsyncMock(spec=bt.OffsetStore)
+        app = bt.App(bot)
+        for start in (
+            lambda **options: bt.start_polling(bot, app.router, **options),
+            app.start,
+            lambda **options: asyncio.to_thread(bt.run_polling, bot, app.router, **options),
+            lambda **options: asyncio.to_thread(app.run, **options),
+        ):
+            for reporter in (missing_error, keyword_only_error):
+                with self.assertRaisesRegex(TypeError, r"Polling on_error handler must accept \(update_id, error\)"):
+                    await start(offset_store=store, on_error=reporter)
+            for reporter in (generator, partial(generator)):
+                with self.assertRaisesRegex(TypeError, "Polling on_error handler .*not an async generator"):
+                    await start(offset_store=store, on_error=reporter)
         self.assertEqual(bot.mock_calls, [])
         self.assertEqual(store.mock_calls, [])
 
