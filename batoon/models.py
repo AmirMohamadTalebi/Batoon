@@ -2256,6 +2256,71 @@ UpdateKind = Literal["message", "edited_message", "callback_query", "pre_checkou
 _UPDATE_LANES = ("message", "edited_message", "callback_query", "pre_checkout_query")
 
 
+_ContextKind = Literal["message", "edited_message", "callback_query", "pre_checkout_query"]
+
+
+@dataclass(frozen=True, slots=True, init=False)
+class UpdateContext:
+    """Detached coordinates of one recognized local event, not authentication."""
+
+    kind: _ContextKind
+    sender_id: int | None = field(repr=False)
+    sender_chat_id: int | None = field(repr=False)
+    chat_id: int | None = field(repr=False)
+    message_id: int | None = field(repr=False)
+    thread_id: int | None = field(repr=False)
+
+    def __init__(self) -> None:
+        raise TypeError("Use Update.context to obtain an event context.")
+
+    @classmethod
+    def _create(
+        cls, kind: _ContextKind, *, sender_id: int | None = None,
+        sender_chat_id: int | None = None, chat_id: int | None = None,
+        message_id: int | None = None, thread_id: int | None = None,
+    ) -> Self:
+        result = object.__new__(cls)
+        object.__setattr__(result, "kind", kind)
+        object.__setattr__(result, "sender_id", sender_id)
+        object.__setattr__(result, "sender_chat_id", sender_chat_id)
+        object.__setattr__(result, "chat_id", chat_id)
+        object.__setattr__(result, "message_id", message_id)
+        object.__setattr__(result, "thread_id", thread_id)
+        return result
+
+    def __copy__(self) -> Self:
+        return self
+
+    def __deepcopy__(self, memo: object) -> Self:
+        return self
+
+    def __reduce_ex__(self, protocol: int) -> object:
+        raise TypeError("Update contexts cannot be serialized.")
+
+    def __setstate__(self, state: object) -> None:
+        raise TypeError("Update contexts cannot be restored.")
+
+
+def _context_message_coordinates(message: object) -> tuple[int, int, int | None] | None:
+    if (
+        type(message) is not Message or type(message.raw) is not dict
+        or type(message.chat) is not Chat or not _valid_typed_message(message)
+    ):
+        return None
+    chat_id, message_id = message.chat.id, message.message_id
+    raw_id = message.raw.get("message_id", message_id)
+    if type(raw_id) is not int or raw_id != message_id:
+        return None
+    if "chat" in message.raw:
+        raw_chat = message.raw["chat"]
+        if type(raw_chat) is not dict:
+            return None
+        raw_chat_id = raw_chat.get("id", chat_id)
+        if type(raw_chat_id) is not int or raw_chat_id != chat_id:
+            return None
+    return chat_id, message_id, _wire_int(message.message_thread_id)
+
+
 @dataclass(frozen=True, slots=True)
 class Update:
     update_id: int
@@ -2285,6 +2350,66 @@ class Update:
         if any(self.raw.get(lane) is not None for lane in _UPDATE_LANES):
             return "invalid"
         return "unknown"
+
+    def context(self) -> UpdateContext | None:
+        """Read reported actor and message coordinates for one known event.
+
+        Check native lane and raw identity consistency, not full payload
+        equivalence. Missing coordinates do not prove a private or unthreaded
+        event. No routing, authorization, payment decision or receipt occurs.
+        """
+        if type(self) is not Update or type(self.raw) is not dict or not _valid_update_id(self.update_id):
+            return None
+        raw_id = self.raw.get("update_id", self.update_id)
+        if type(raw_id) is not int or raw_id != self.update_id:
+            return None
+        events: tuple[tuple[str, Message | CallbackQuery | None, type[Message] | type[CallbackQuery]], ...] = (
+            ("message", self.message, Message),
+            ("edited_message", self.edited_message, Message),
+            ("callback_query", self.callback_query, CallbackQuery),
+        )
+        for lane, event, event_type in events:
+            if event is not None and (
+                type(event) is not event_type or type(event.raw) is not dict
+                or (lane in self.raw and self.raw[lane] is not event.raw)
+                or (event.update_id is not None and (
+                    type(event.update_id) is not int or event.update_id != self.update_id
+                ))
+            ):
+                return None
+        kind = self.kind
+        if kind == "message" or kind == "edited_message":
+            message = self.message if kind == "message" else self.edited_message
+            coordinates = _context_message_coordinates(message)
+            if coordinates is None or message is None:
+                return None
+            chat_id, message_id, thread_id = coordinates
+            sender, sender_chat = message.sender, message.sender_chat
+            return UpdateContext._create(
+                kind, sender_id=_wire_int(sender.id) if type(sender) is User else None,
+                sender_chat_id=_wire_int(sender_chat.id) if type(sender_chat) is Chat else None,
+                chat_id=chat_id, message_id=message_id, thread_id=thread_id,
+            )
+        if kind == "callback_query":
+            callback = self.callback_query
+            if callback is None or type(callback.id) is not str or not _valid_wire_identifier(callback.id):
+                return None
+            raw_callback_id = callback.raw.get("id", callback.id)
+            if type(raw_callback_id) is not str or raw_callback_id != callback.id:
+                return None
+            sender = callback.sender
+            coordinates = _context_message_coordinates(callback.message)
+            attached_chat_id, attached_message_id, attached_thread_id = coordinates or (None, None, None)
+            return UpdateContext._create(
+                kind, sender_id=_wire_int(sender.id) if type(sender) is User else None,
+                chat_id=attached_chat_id, message_id=attached_message_id, thread_id=attached_thread_id,
+            )
+        if kind == "pre_checkout_query":
+            query = self.pre_checkout_query
+            if type(query) is not PreCheckoutQuery or type(query.payer) is not User:
+                return None
+            return UpdateContext._create(kind, sender_id=_wire_int(query.payer.id))
+        return None
 
     @property
     def pre_checkout_query(self) -> PreCheckoutQuery | None:

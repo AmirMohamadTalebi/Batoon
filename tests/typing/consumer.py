@@ -956,3 +956,15 @@ def use_text_send_batch_reply(bot: bt.Bot) -> None:
     assert_type(bt.TextSendBatch(bot, chat_id=42, texts=["hello"], reply_to_message_id=7), bt.TextSendBatch)
     assert_type(bt.TextSendBatch.from_text(bot, chat_id=42, text="hello", max_chars=3, reply_to_message_id=7),
                 bt.TextSendBatch)
+
+
+def use_update_context(update: bt.Update) -> None:
+    from typing import Literal
+    context = assert_type(update.context(), bt.UpdateContext | None)
+    if context is not None:
+        assert_type(context.kind, Literal["message", "edited_message", "callback_query", "pre_checkout_query"])
+        assert_type(context.sender_id, int | None)
+        assert_type(context.sender_chat_id, int | None)
+        assert_type(context.chat_id, int | None)
+        assert_type(context.message_id, int | None)
+        assert_type(context.thread_id, int | None)
