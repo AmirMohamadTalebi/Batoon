@@ -8,7 +8,7 @@ from typing import Any, Literal, TypeGuard, cast, get_args
 
 from ._persian_letters import _fold_persian_letters
 from .locale import _normalized_tag
-from .models import Chat, Message, User, WebAppData, _MediaKind, _bounded_command_target, _command_text_parts, _media_size, _valid_wire_identifier
+from .models import Chat, Message, User, WebAppData, _MediaKind, _bounded_command_target, _command_text_parts, _context_message_coordinates, _media_size, _valid_wire_identifier
 
 
 def _sync_filter_result(result: object) -> bool:
@@ -309,6 +309,28 @@ def chat_ids(*ids: int) -> MessageFilter:
     def matches(message: Message) -> bool:
         chat = message.chat.id
         return type(chat) is int and chat in allowed
+
+    return MessageFilter(matches)
+
+
+def message_ids(*ids: int, chat_id: int, thread_id: int | None = None) -> MessageFilter:
+    """Match current message IDs inside an explicit reported chat and optional topic."""
+    if type(chat_id) is not int:
+        raise TypeError("Message chat ID must be an integer.")
+    if thread_id is not None and type(thread_id) is not int:
+        raise TypeError("Message thread ID must be an integer or None.")
+    if not 1 <= len(ids) <= 256:
+        raise ValueError("Message ID allowlist requires one to 256 IDs.")
+    allowed = _id_allowlist(ids)
+    if len(allowed) != len(ids):
+        raise ValueError("Message ID allowlist must contain distinct IDs.")
+
+    def matches(message: Message) -> bool:
+        coordinates = _context_message_coordinates(message)
+        if coordinates is None:
+            return False
+        current_chat, current_id, current_thread = coordinates
+        return current_chat == chat_id and current_id in allowed and (thread_id is None or current_thread == thread_id)
 
     return MessageFilter(matches)
 

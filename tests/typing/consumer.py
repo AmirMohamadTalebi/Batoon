@@ -1092,3 +1092,9 @@ def use_multi_select_snapshot(menu: bt.InlineMultiSelect, record: bt.Conversatio
     from batoon.state import _JSONValue
     assert_type(menu.to_dict(), dict[str, _JSONValue])
     assert_type(bt.InlineMultiSelect.from_dict(record.data.get("menu")), bt.InlineMultiSelect)
+
+
+def use_current_message_id_filter(message: bt.Message) -> None:
+    condition = assert_type(bt.filters.message_ids(71, 72, chat_id=42, thread_id=3), bt.filters.MessageFilter)
+    assert_type(condition.matches(message), bool)
+    bt.filters.message_ids("71", chat_id=42)  # type: ignore[arg-type]

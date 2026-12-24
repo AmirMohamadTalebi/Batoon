@@ -42,7 +42,7 @@ _MAX_RATE_LIMIT_WAIT = 60
 _MAX_POLL_RETRIES = 3
 _PARTIAL_PLACEHOLDER = getattr(functools, "Placeholder", None)
 _MESSAGE_FILTER_FACTORIES = (
-    MessageFilter, _filters.Regex, _filters.all_of, _filters.any_of, _filters.chat_id, _filters.chat_ids,
+    MessageFilter, _filters.Regex, _filters.all_of, _filters.any_of, _filters.chat_id, _filters.chat_ids, _filters.message_ids,
     _filters.chat_threads, _filters.chat_type, _filters.emoji, _filters.entity, _filters.forwarded_from,
     _filters.caption_command, _filters.command_for, _filters.media_group_id, _filters.media_types,
     _filters.joined_member_ids, _filters.left_member_ids,
