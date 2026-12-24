@@ -556,3 +556,7 @@ def use_ordered_form_issues() -> None:
 
 def use_caption_command_tokens(message: bt.Message) -> None:
     assert_type(message.caption_command_tokens(), bt.CommandTokens)
+
+
+def use_disable_callbacks(menu: bt.InlineKeyboard) -> None:
+    assert_type(menu.disable_callbacks("confirm"), bt.InlineKeyboard)

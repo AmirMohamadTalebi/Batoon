@@ -312,6 +312,33 @@ class InlineKeyboard:
         """Make an independent row layout for adding per-conversation buttons."""
         return type(self)(*self._rows)
 
+    def disable_callbacks(self, *data: str) -> Self:
+        """Return a new layout with every selected literal callback disabled.
+
+        Labels are retained, and the native disabled action replaces callback
+        data and style. This does not edit a remote message or prevent old
+        callback deliveries; the caller must explicitly edit and validate.
+        """
+        if len(data) > 256:
+            raise ValueError("An inline keyboard accepts at most 256 callback selectors.")
+        for value in data:
+            if type(value) is not str:
+                raise TypeError("Inline callback selectors must be plain strings.")
+            _check_callback_data(value)
+        if not data:
+            return self.copy()
+        selected = set(data)
+        return type(self)(*(
+            InlineRow(*(
+                InlineButton.disabled(button.text)
+                if button.callback_data is not None
+                and str.__str__(button.callback_data) in selected
+                else button
+                for button in row.buttons
+            ))
+            for row in self._rows
+        ))
+
     def row(self, *buttons: InlineButton) -> Self:
         self._rows.append(InlineRow(*buttons))
         return self
