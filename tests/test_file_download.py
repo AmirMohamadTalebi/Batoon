@@ -433,6 +433,37 @@ class CompleteDownloadTests(unittest.IsolatedAsyncioTestCase):
                     await bt.Bot("SYNTHETIC", http_client=http).download_file("demo", target)
             self.assertEqual(list(Path(root).iterdir()), [])
 
+    async def test_transfer_encoding_and_content_length_cannot_frame_the_same_download(self):
+        for length in (None, "3"):
+            with self.subTest(length=length), tempfile.TemporaryDirectory() as root:
+                events = []
+
+                class Chunked(httpx.AsyncByteStream):
+                    async def __aiter__(self):
+                        events.append("read")
+                        yield b"abc"
+
+                    async def aclose(self):
+                        events.append("close")
+
+                headers = {"Transfer-Encoding": "chunked"}
+                if length is not None:
+                    # Even a declaration matching the body is ambiguous here.
+                    headers["Content-Length"] = length
+                target = Path(root) / "new-directory" / "result.bin"
+                response = httpx.Response(200, headers=headers, stream=Chunked())
+                async with self.client(response) as http:
+                    bot = bt.Bot("SYNTHETIC", http_client=http)
+                    if length is None:
+                        self.assertEqual(await bot.download_file("demo", target), target)
+                        self.assertEqual(target.read_bytes(), b"abc")
+                        self.assertEqual(events, ["read", "close"])
+                    else:
+                        with self.assertRaisesRegex(bt.ResponseError, "both Transfer-Encoding and Content-Length"):
+                            await bot.download_file("demo", target)
+                        self.assertEqual(events, ["close"])
+                        self.assertEqual(list(Path(root).iterdir()), [])
+
     async def test_invalid_length_stops_before_body_or_directory_creation(self):
         class UnexpectedBody(httpx.AsyncByteStream):
             async def __aiter__(self):

@@ -1151,6 +1151,10 @@ class Bot:
                 if "Content-Range" in response.headers:
                     raise ResponseError("A complete file download must not include Content-Range.")
                 length = response.headers.get("Content-Length")
+                if length is not None and "Transfer-Encoding" in response.headers:
+                    # A sender must not combine these framing fields. Even a
+                    # matching byte count cannot resolve the ambiguous response.
+                    raise ResponseError("File download returned both Transfer-Encoding and Content-Length.")
                 encoding = response.headers.get("Content-Encoding", "identity").lower().strip()
                 expected = None
                 if length is not None:
