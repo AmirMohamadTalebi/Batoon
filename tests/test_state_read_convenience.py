@@ -28,6 +28,19 @@ class StateReadConvenienceTests(unittest.IsolatedAsyncioTestCase):
         store.set.assert_not_awaited()
         store.clear.assert_not_awaited()
 
+    async def test_current_stage_reads_once_and_keeps_exact_saved_name(self):
+        store = AsyncMock(spec=bt.StateStore)
+        state = bt.BoundState(store, (42, 7))
+        store.get.return_value = None
+        self.assertIsNone(await state.current_stage())
+        store.get.return_value = bt.ConversationState("انتظار ", {"count": 0})
+        self.assertEqual(await state.current_stage(), "انتظار ")
+        self.assertEqual(store.mock_calls, [call.get(42, 7)] * 2)
+        store.get.return_value = bt.ConversationState("", {})
+        with self.assertRaisesRegex(ValueError, "invalid ConversationState"):
+            await state.current_stage()
+        self.assertEqual(store.mock_calls, [call.get(42, 7)] * 3)
+
     async def test_invalid_key_or_stage_does_not_read_existing_legacy_store(self):
         store = AsyncMock(spec=bt.StateStore)
         state = bt.BoundState(store, (42, 7))

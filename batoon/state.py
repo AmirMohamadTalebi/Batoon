@@ -122,6 +122,11 @@ class BoundState:
         key = _state_key(*self._key)
         return _optional_state_result(await self._store.get(*key), "get")
 
+    async def current_stage(self) -> str | None:
+        """Read the exact saved stage name, or None when no conversation exists."""
+        current = await self.get()
+        return current.state if current is not None else None
+
     async def is_stage(self, name: str) -> bool:
         """Check a stage in one snapshot; this does not reserve or change it."""
         _validate_state_name(name)
