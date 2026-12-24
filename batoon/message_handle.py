@@ -11,6 +11,7 @@ from .album import AlbumPhoto, AlbumVideo
 from .client import Bot, ResponseError, _check_sent_topic
 from .keyboard import InlineKeyboard, ReplyKeyboardMarkup, ReplyKeyboardRemove
 from .models import Chat, Message, _SendMarkup, _edit_bound_target, _reported_receipt_identity_conflicts, _validate_wire_text
+from .state import _JSONValue
 
 
 class _HandleMarkupDefault(Enum):
@@ -82,6 +83,37 @@ class MessageHandle:
                 raise ValueError("MessageHandle has inconsistent chat identity.")
         topic = raw.get("message_thread_id")
         return cls(message._bot, chat_id=chat_id, message_id=message_id, thread_id=topic)
+
+    def to_dict(self) -> dict[str, _JSONValue]:
+        """Return a detached, versioned address without the Bot or message content."""
+        return {"schema_version": 1, "chat_id": self.chat_id,
+                "message_id": self.message_id, "thread_id": self.thread_id}
+
+    @classmethod
+    def from_dict(cls, bot: Bot, payload: object) -> Self:
+        """Restore an explicit address using the caller's Bot; no I/O."""
+        fields = {"schema_version", "chat_id", "message_id", "thread_id"}
+        if type(payload) is not dict:
+            raise TypeError("Message handle snapshot must be a plain dictionary.")
+        if len(payload) != len(fields):
+            raise ValueError("Invalid message handle snapshot fields.")
+        record: dict[str, object] = {}
+        for key, value in payload.items():
+            if type(key) is not str or len(key) > 32 or key not in fields:
+                raise ValueError("Invalid message handle snapshot fields.")
+            record[key] = value
+        if record.keys() != fields:
+            raise ValueError("Invalid message handle snapshot fields.")
+        version = record["schema_version"]
+        if type(version) is not int:
+            raise TypeError("Message handle snapshot version must be an integer.")
+        if version != 1:
+            raise ValueError("Unsupported message handle snapshot version.")
+        chat = _address_id(record["chat_id"])
+        message = _address_id(record["message_id"])
+        raw_thread = record["thread_id"]
+        thread = None if raw_thread is None else _address_id(raw_thread)
+        return cls(bot, chat_id=chat, message_id=message, thread_id=thread)
 
     async def edit_text(
         self, text: str, *,
