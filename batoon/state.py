@@ -71,6 +71,23 @@ class MergingTransitionStateStore(ABC):
         """
 
 
+class PruningTransitionStateStore(ABC):
+    """Opt in to one atomic change of stage with selected top-level key removal and merge."""
+
+    @abstractmethod
+    async def transition_prune(
+        self, chat_id: int, user_id: int, expected: str, new_state: str, *,
+        remove: tuple[str, ...], data: _StateData | None = None,
+    ) -> bool:
+        """Match an existing stage, remove keys, merge data and change stage atomically.
+
+        The removed keys and patch keys cannot overlap. Absent removed keys
+        are harmless; an absent record or mismatched stage returns False.
+        Implementations called directly must validate the public contract and
+        preserve atomicity. This is not revision/ABA or historical erasure.
+        """
+
+
 class UpdatingStateStore(ABC):
     """Opt in to atomic data updates without changing the existing store protocols."""
 
@@ -298,6 +315,36 @@ class BoundState:
         )
 
     @overload
+    async def transition_prune(
+        self, expected: str, new_state: str, *, remove: tuple[str, ...], data: _StateData | None = None,
+    ) -> bool: ...
+
+    @overload
+    async def transition_prune(
+        self, expected: str, new_state: str, *, remove: tuple[str, ...], data: dict[str, _StateValueT] | None,
+    ) -> bool: ...
+
+    async def transition_prune(
+        self, expected: str, new_state: str, *, remove: tuple[str, ...], data: dict[str, _StateValueT] | None = None,
+    ) -> bool:
+        """Atomically advance an existing stage, remove keys and shallow-merge data.
+
+        Other top-level values are preserved. No missing record is created;
+        removal of a nonexistent key is harmless. There is no automatic
+        fallback for older stores or guarantee of erasure from other copies,
+        and matching a stage name does not prove a specific revision.
+        """
+        if not isinstance(self._store, PruningTransitionStateStore):
+            raise NotImplementedError("This state store does not support atomic pruning transitions.")
+        key = _state_key(*self._key)
+        name, patch, _ = _prepare_prune_transition(expected, new_state, remove, data)
+        snapshot = None if data is None else patch
+        return _bool_state_result(
+            await self._store.transition_prune(*key, expected, name, remove=remove, data=snapshot),
+            "transition_prune",
+        )
+
+    @overload
     async def update_data(
         self, data: _StateData, *, expected: str | None = None,
     ) -> ConversationState | None: ...
@@ -447,9 +494,30 @@ def _remove_keys(data: _StateData, keys: frozenset[str]) -> bool:
     return len(data) != before
 
 
+def _prepare_prune_transition(
+    expected: str, new_state: str, removal: tuple[str, ...], data: dict[str, _StateValueT] | None,
+) -> tuple[str, _StateData, frozenset[str]]:
+    _validate_state_name(expected)
+    if type(removal) is not tuple:
+        raise TypeError("Transition removal keys must be a plain tuple.")
+    keys = _prepare_removal(removal, expected)
+    name, encoded = _transition_data(expected, new_state, data)
+    patch: _StateData = json.loads(encoded)
+    if not keys.isdisjoint(patch):
+        raise ValueError("Transition patch and removal keys must not overlap.")
+    return name, patch, keys
+
+
+def _prune_transition_record(previous: _StateData, patch: _StateData, removal: frozenset[str]) -> str:
+    # The previous data is a detached, decoded snapshot under the writer lock.
+    _remove_keys(previous, removal)
+    previous.update(patch)
+    return _encode_data(previous)
+
+
 class MemoryStateStore(
     InspectingStateStore, TransitionStateStore, MergingTransitionStateStore, UpdatingStateStore,
-    RemovingStateStore, ConditionalClearStateStore,
+    RemovingStateStore, ConditionalClearStateStore, PruningTransitionStateStore,
 ):
     """In-process state. Operations do not suspend; the last completed set wins."""
 
@@ -507,6 +575,20 @@ class MemoryStateStore(
         key = _state_key(chat_id, user_id)
         name, encoded = _transition_data(expected, new_state, data)
         return self._transition(key, expected, name, encoded, merge=True)
+
+    async def transition_prune(
+        self, chat_id: int, user_id: int, expected: str, new_state: str, *,
+        remove: tuple[str, ...], data: _StateData | None = None,
+    ) -> bool:
+        key = _state_key(chat_id, user_id)
+        name, patch, removal = _prepare_prune_transition(expected, new_state, remove, data)
+        with self._lock:
+            current = self._states.get(key)
+            if current is None or current[0] != expected:
+                return False
+            encoded = _prune_transition_record(json.loads(current[1]), patch, removal)
+            self._states[key] = (name, encoded)
+            return True
 
     def _transition(
         self, key: tuple[int, int], expected: str | None, name: str, encoded: str, *, merge: bool,

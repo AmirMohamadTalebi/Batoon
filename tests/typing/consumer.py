@@ -792,3 +792,11 @@ def use_callback_route_explanation(app: bt.App, callback: bt.CallbackQuery) -> N
     assert_type(result.route, Literal["exact", "group", "fallback"] | None)
     assert_type(result.reason, Literal["missing_data", "invalid_data", "unregistered", "exact", "group"])
     assert_type(result.has_fallback, bool)
+
+
+async def use_transition_prune(state: bt.BoundState, store: bt.PruningTransitionStateStore) -> None:
+    data: dict[str, int | str] = {"count": 2, "summary": "sample"}
+    assert_type(await state.transition_prune("collect", "review", remove=("temp",), data=data), bool)
+    assert_type(await state.transition_prune("review", "done", remove=("summary",)), bool)
+    assert_type(await store.transition_prune(42, 7, "collect", "review", remove=("temp",), data={"summary": "sample"}), bool)
+    await state.transition_prune("collect", "review", remove=["temp"])  # type: ignore[call-overload]
