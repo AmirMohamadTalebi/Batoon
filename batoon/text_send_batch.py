@@ -3,10 +3,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from threading import Lock
-from typing import Literal, NoReturn
+from typing import Literal, NoReturn, Self
 
 from .client import Bot, ResponseError, _check_sent_topic
 from .models import Chat, Message
+from .text_chunks import split_text
 
 
 TextSendBatchPhase = Literal["idle", "sending", "complete", "uncertain"]
@@ -124,7 +125,8 @@ class TextSendBatch:
 
     Local bounds are 1..64 parts, aggregate 65536 code points/256 KiB UTF-8;
     this is not a Bale service-size guarantee. All parts must be nonblank.
-    No splitting, markup, implicit target, authorization or retry is provided.
+    The constructor accepts prepared parts; from_text() explicitly splits text.
+    No implicit sending, markup, target, authorization or retry is provided.
     Use a single native Bot on its owning async loop. A failed or cancelled
     attempt may already have reached the service: inspect local progress,
     do not infer remote delivery or automatically recreate the batch.
@@ -150,6 +152,27 @@ class TextSendBatch:
         self._phase: TextSendBatchPhase = "idle"
         self._attempted = 0
         self._receipts: list[TextSendReceipt] = []
+
+    @classmethod
+    def from_text(
+        cls, bot: Bot, *, chat_id: int, text: str, max_chars: int,
+        max_utf8_bytes: int | None = None, max_utf16_units: int | None = None,
+        thread_id: int | None = None,
+    ) -> Self:
+        """Prepare losslessly split text for a later explicit send attempt.
+
+        Use caller-chosen Unicode budgets, not service-size limits. The
+        existing batch requires 1..64 nonblank chunks: empty input, too many
+        parts or any whitespace-only chunk rejects the whole plan. Nothing
+        is trimmed or discarded, and no markup or grapheme guarantee is made.
+        """
+        if type(bot) is not Bot:
+            raise TypeError("TextSendBatch requires a native Bot.")
+        chat = _address_id(chat_id)
+        topic = None if thread_id is None else _address_id(thread_id)
+        parts = split_text(text, max_chars=max_chars, max_utf8_bytes=max_utf8_bytes,
+                           max_utf16_units=max_utf16_units)
+        return cls(bot, chat_id=chat, texts=parts, thread_id=topic)
 
     @property
     def phase(self) -> TextSendBatchPhase:

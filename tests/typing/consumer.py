@@ -859,3 +859,10 @@ def use_prompt_binding(bot: bt.Bot, message: bt.Message) -> None:
     assert_type(result.value, int | None)
     text = bt.PromptBinding(bot, chat_id=42, prompt_id=8, user_id=7, field=bt.FormField.text())
     assert_type(text.decode(message), bt.PromptResult[str])
+
+
+def use_text_send_batch_from_text(bot: bt.Bot) -> None:
+    class CustomBatch(bt.TextSendBatch):
+        pass
+    assert_type(bt.TextSendBatch.from_text(bot, chat_id=42, text="hello", max_chars=3), bt.TextSendBatch)
+    assert_type(CustomBatch.from_text(bot, chat_id=42, text="hello", max_chars=3), CustomBatch)
