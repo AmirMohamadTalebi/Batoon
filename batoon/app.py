@@ -10,6 +10,7 @@ from .models import (
     BotCommand, CallbackQuery, Chat, Message, Update, User,
     _raw_update_problem, _valid_callback_fields,
 )
+from .offset_store import SQLiteOffsetStore
 from .route_manifest import CommandRoute, RouteManifest, RouteSummary
 from .router import (
     CallbackGroupHandler as CallbackGroupHandler, CallbackHandler as CallbackHandler,
@@ -21,6 +22,7 @@ from .router import (
 from .sqlite_state import SQLiteStateStore
 from .project_stores import ProjectStores
 from .state import BoundState, MemoryStateStore, StateStore, _state_key
+from .webhook_receipts import SQLiteWebhookReceiptStore
 
 
 def _validate_app_components(router: object, state_store: object) -> None:
@@ -32,6 +34,10 @@ def _validate_app_components(router: object, state_store: object) -> None:
         raise TypeError("App state_store must be a store instance, not a class or name. Configure the store first.")
     if type(state_store) is ProjectStores:
         raise TypeError("App state_store expects stores.state, not the ProjectStores bundle.")
+    if state_store is SQLiteOffsetStore or type(state_store) is SQLiteOffsetStore:
+        raise TypeError("App state_store expects stores.state; pass stores.offsets as offset_store when polling.")
+    if state_store is SQLiteWebhookReceiptStore or type(state_store) is SQLiteWebhookReceiptStore:
+        raise TypeError("App state_store expects stores.state; stores.receipts is for webhook receipts.")
 
 
 class App:

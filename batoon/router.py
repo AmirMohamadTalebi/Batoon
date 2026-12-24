@@ -17,7 +17,11 @@ from .keyboard import _check_callback_data
 from .models import (BotCommand, CallbackQuery, Chat, Message, PreCheckoutQuery, Update, _has_mixed_update_types,
                      _raw_event_problem, _raw_update_problem, _valid_typed_callback, _valid_typed_message, _valid_update_id)
 from .offset_store import AdvancingOffsetStore, SQLiteOffsetStore, _check_next_offset, _check_sqlite_offset
+from .project_stores import ProjectStores
 from .route_manifest import CallbackLane, CommandRoute, MessageLane, RouteManifest, RouteSummary
+from .sqlite_state import SQLiteStateStore
+from .state import MemoryStateStore
+from .webhook_receipts import SQLiteWebhookReceiptStore
 
 MessageHandler = Callable[[Message], Awaitable[None]]
 CallbackHandler = Callable[[CallbackQuery], Awaitable[None]]
@@ -218,6 +222,13 @@ class _PollingStoreOptions(TypedDict, total=False):
 def _polling_store_options(store: OffsetStore | None) -> _PollingStoreOptions:
     if store is None:
         return {}
+    # Only the built-in components are identifiable by role. A structural
+    # adapter or subclass may deliberately implement more than one protocol.
+    component: object = store
+    if type(component) in (ProjectStores, SQLiteStateStore, MemoryStateStore, SQLiteWebhookReceiptStore):
+        raise TypeError("Polling offset_store expects stores.offsets, not the bundle, chat state, or receipts.")
+    if component is SQLiteOffsetStore:
+        raise TypeError("Polling offset_store expects a SQLiteOffsetStore instance, not the class.")
     load = getattr(store, "load", None)
     if not callable(load):
         raise TypeError("Polling offset store must provide a callable load() method.")

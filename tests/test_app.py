@@ -119,6 +119,30 @@ class AppRoutingTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(path.exists())
             self.assertEqual(bot.mock_calls, [])
 
+    async def test_project_store_parts_are_not_interchangeable(self):
+        bot = AsyncMock(spec=bt.Bot)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "synthetic-private-database"
+            stores = bt.ProjectStores.sqlite(path, project_key="fixture")
+            with patch.object(bt.Bot, "from_env", side_effect=AssertionError("must not read token")) as factory:
+                for wrong, hint in ((stores.offsets, "offsets"), (stores.receipts, "receipts")):
+                    for make in (lambda: bt.App(bot, state_store=wrong),
+                                 lambda: bt.App.from_env(state_store=wrong)):
+                        with self.assertRaisesRegex(TypeError, rf"state_store expects stores\.state.*{hint}") as caught:
+                            make()
+                        self.assertNotIn(path.name, str(caught.exception))
+                factory.assert_not_called()
+            app = bt.App(bot, state_store=stores.state)
+            for wrong in (stores, stores.state, stores.receipts, bt.MemoryStateStore()):
+                with self.assertRaisesRegex(TypeError, r"offset_store expects stores\.offsets"):
+                    await app.start(offset_store=wrong)
+                with self.assertRaisesRegex(TypeError, r"offset_store expects stores\.offsets"):
+                    await asyncio.to_thread(app.run, offset_store=wrong)
+            with self.assertRaisesRegex(TypeError, "SQLiteOffsetStore instance"):
+                await app.start(offset_store=bt.SQLiteOffsetStore)
+            self.assertFalse(path.exists())
+            self.assertEqual(bot.mock_calls, [])
+
     async def test_empty_parentheses_register_only_when_applied_and_preserve_filtered_precedence(self):
         bot = AsyncMock(spec=bt.Bot)
         app = bt.App(bot)
