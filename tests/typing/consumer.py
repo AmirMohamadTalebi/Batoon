@@ -927,3 +927,9 @@ def use_polling_configuration(app: bt.App, store: bt.SQLiteOffsetStore) -> None:
         pass
     app.validate_polling_configuration()
     app.validate_polling_configuration(offset_store=store, timeout=30, on_error=report, max_rate_limit_wait=15)
+
+
+def use_bot_profile_snapshot(profile: bt.BotProfileSnapshot) -> None:
+    from typing import Literal
+    assert_type(profile.name, str)
+    assert_type(profile.diff(name="new"), tuple[Literal["name", "description", "short_description"], ...])

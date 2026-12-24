@@ -17,6 +17,7 @@ from .client import (
     APIError, BatoonError, Bot, ChatAction, FileTooLargeError, FileUnavailableError,
     NetworkError, ResponseError,
 )
+from .bot_profile_snapshot import BotProfileSnapshot
 from .keyboard import (
     ButtonStyle, InlineButton, InlineKeyboard, InlineRow, KeyboardButton,
     ReplyKeyboardMarkup, ReplyKeyboardRemove,
@@ -75,7 +76,7 @@ __all__ = [
     "MessageRateDecision", "MessageRateGate",
     "split_text",
     "TextMetrics", "measure_text",
-    "CommandMenuDiff", "CommandTokens", "CommandOptions", "CommandOptionsResult",
+    "BotProfileSnapshot", "CommandMenuDiff", "CommandTokens", "CommandOptions", "CommandOptionsResult",
     "AlbumPhoto", "AlbumVideo",
     "APIError", "App", "BatoonError", "Bot", "BotCommand", "ButtonStyle", "CallbackQuery", "Chat", "ChatAction",
     "ChatFullInfo", "ChatMember", "ChatPermissionName", "ChatPermissionReport", "ChatPhoto", "Document", "InlineButton",
