@@ -805,3 +805,15 @@ async def use_transition_prune(state: bt.BoundState, store: bt.PruningTransition
 def use_media_type_filter_spec() -> None:
     spec = assert_type(bt.FilterSpec.media_types("document", "photo", exact=True), bt.FilterSpec)
     assert_type(spec.compile(), bt.filters.MessageFilter)
+
+
+async def use_transition_take(state: bt.BoundState, store: bt.TakingTransitionStateStore) -> None:
+    from batoon.state import _JSONValue
+
+    data: dict[str, int | str] = {"count": 2, "summary": "sample"}
+    taken = assert_type(await state.transition_take("review", "done", remove=("temp",), data=data),
+                        bt.TakenStateData | None)
+    if taken is not None:
+        assert_type(taken.values, dict[str, _JSONValue])
+    assert_type(await store.transition_take(42, 7, "review", "done", remove=("temp",)), bt.TakenStateData | None)
+    await state.transition_take("review", "done", remove=["temp"])  # type: ignore[call-overload]

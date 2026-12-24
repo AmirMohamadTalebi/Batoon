@@ -10,9 +10,10 @@ from pathlib import Path
 from .offset_store import _sqlite_file_path
 from .state import (
     ConditionalClearStateStore, ConversationState, InspectingStateStore, MergingTransitionStateStore,
-    PruningTransitionStateStore, RemovingStateStore, TransitionStateStore, UpdatingStateStore, _encode_data,
+    PruningTransitionStateStore, RemovingStateStore, TakenStateData, TakingTransitionStateStore,
+    TransitionStateStore, UpdatingStateStore, _encode_data,
     _encode_state, _merge_transition_data, _prepare_prune_transition, _prepare_removal, _prepare_update,
-    _prune_transition_record,
+    _prune_transition_record, _take_transition_record,
     _remove_keys, _state_key, _StateData, _transition_data, _validate_json, _validate_state_name,
 )
 
@@ -45,7 +46,7 @@ def _decode_object(items: list[tuple[str, object]]) -> dict[str, object]:
 
 class SQLiteStateStore(
     InspectingStateStore, TransitionStateStore, MergingTransitionStateStore, UpdatingStateStore,
-    RemovingStateStore, ConditionalClearStateStore, PruningTransitionStateStore,
+    RemovingStateStore, ConditionalClearStateStore, PruningTransitionStateStore, TakingTransitionStateStore,
 ):
     """Persist one project's conversation state in an explicit local SQLite file."""
 
@@ -103,6 +104,14 @@ class SQLiteStateStore(
         key = self._key(chat_id, user_id)
         name, patch, removal = _prepare_prune_transition(expected, new_state, remove, data)
         return await asyncio.to_thread(self._transition_prune, key, expected, name, patch, removal)
+
+    async def transition_take(
+        self, chat_id: int, user_id: int, expected: str, new_state: str, *,
+        remove: tuple[str, ...], data: _StateData | None = None,
+    ) -> TakenStateData | None:
+        key = self._key(chat_id, user_id)
+        name, patch, removal = _prepare_prune_transition(expected, new_state, remove, data)
+        return await asyncio.to_thread(self._transition_take, key, expected, name, patch, removal)
 
     async def update_data(
         self, chat_id: int, user_id: int, data: _StateData, *, expected: str | None = None,
@@ -245,6 +254,18 @@ class SQLiteStateStore(
             encoded = _prune_transition_record(current.data, patch, removal)
             self._write(db, key, state, encoded)
             return True
+
+    def _transition_take(
+        self, key: _RecordKey, expected: str, state: str, patch: _StateData, removal: frozenset[str],
+    ) -> TakenStateData | None:
+        # The receipt is returned only after the context manager commits.
+        with self._connect(write=True) as db:
+            current = self._read(db, key)
+            if current is None or current.state != expected:
+                return None
+            encoded, taken = _take_transition_record(current.data, patch, removal)
+            self._write(db, key, state, encoded)
+            return taken
 
     def _update_data(
         self, key: _RecordKey, patch: _StateData, expected: str | None,

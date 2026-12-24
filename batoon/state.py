@@ -88,6 +88,42 @@ class PruningTransitionStateStore(ABC):
         """
 
 
+@dataclass(frozen=True, slots=True, init=False)
+class TakenStateData:
+    """Detached values removed by a successful taking transition."""
+
+    _encoded: str = field(repr=False)
+
+    def __init__(self, values: dict[str, _StateValueT]) -> None:
+        if hasattr(self, "_encoded"):
+            raise TypeError("TakenStateData cannot be initialized more than once.")
+        object.__setattr__(self, "_encoded", _encode_data(values))
+
+    @property
+    def values(self) -> _StateData:
+        """Return a fresh JSON data snapshot of the removed, present keys."""
+        values: _StateData = json.loads(self._encoded)
+        return values
+
+    def __setstate__(self, state: object) -> None:
+        raise TypeError("TakenStateData does not support state restoration.")
+
+
+class TakingTransitionStateStore(ABC):
+    """Opt in to returning the values removed during an atomic stage change."""
+
+    @abstractmethod
+    async def transition_take(
+        self, chat_id: int, user_id: int, expected: str, new_state: str, *,
+        remove: tuple[str, ...], data: _StateData | None = None,
+    ) -> TakenStateData | None:
+        """Return exact present removed values, or None on a stage mismatch.
+
+        An empty successful receipt is distinct from None. Implementations
+        called directly must validate the public contract and preserve atomicity.
+        """
+
+
 class UpdatingStateStore(ABC):
     """Opt in to atomic data updates without changing the existing store protocols."""
 
@@ -345,6 +381,36 @@ class BoundState:
         )
 
     @overload
+    async def transition_take(
+        self, expected: str, new_state: str, *, remove: tuple[str, ...], data: _StateData | None = None,
+    ) -> TakenStateData | None: ...
+
+    @overload
+    async def transition_take(
+        self, expected: str, new_state: str, *, remove: tuple[str, ...], data: dict[str, _StateValueT] | None,
+    ) -> TakenStateData | None: ...
+
+    async def transition_take(
+        self, expected: str, new_state: str, *, remove: tuple[str, ...], data: dict[str, _StateValueT] | None = None,
+    ) -> TakenStateData | None:
+        """Advance a matching stage and capture the values removed atomically.
+
+        Absent keys are omitted from the receipt, even when other removed
+        keys have None, False or zero values. No fallback or automatic retry.
+        A SQLite worker may commit after cancellation; the outcome/receipt
+        can therefore be uncertain. This is not an external-delivery or
+        revision guarantee, nor erasure of any other copies.
+        """
+        if not isinstance(self._store, TakingTransitionStateStore):
+            raise NotImplementedError("This state store does not support atomic taking transitions.")
+        key = _state_key(*self._key)
+        name, patch, removal = _prepare_prune_transition(expected, new_state, remove, data)
+        result = await self._store.transition_take(
+            *key, expected, name, remove=remove, data=None if data is None else patch,
+        )
+        return _optional_taken_result(result, removal)
+
+    @overload
     async def update_data(
         self, data: _StateData, *, expected: str | None = None,
     ) -> ConversationState | None: ...
@@ -508,6 +574,32 @@ def _prepare_prune_transition(
     return name, patch, keys
 
 
+def _optional_taken_result(result: object, removal: frozenset[str]) -> TakenStateData | None:
+    if result is None:
+        return None
+    if type(result) is not TakenStateData:
+        raise TypeError("State store transition_take() must return TakenStateData or None.")
+    try:
+        # Validate even a malformed adapter-produced receipt before returning
+        # any values; recreate a detached, validated model.
+        values = result.values
+        snapshot = TakenStateData(values)
+        if removal.issuperset(values):
+            return snapshot
+    except (AttributeError, TypeError, ValueError, RecursionError):
+        pass
+    raise ValueError("State store transition_take() returned invalid removed data.")
+
+
+def _take_transition_record(
+    previous: _StateData, patch: _StateData, removal: frozenset[str],
+) -> tuple[str, TakenStateData]:
+    # Both the captured values and the replacement record are validated
+    # before publication under the same writer lock/transaction.
+    taken = TakenStateData({key: value for key, value in previous.items() if key in removal})
+    return _prune_transition_record(previous, patch, removal), taken
+
+
 def _prune_transition_record(previous: _StateData, patch: _StateData, removal: frozenset[str]) -> str:
     # The previous data is a detached, decoded snapshot under the writer lock.
     _remove_keys(previous, removal)
@@ -517,7 +609,7 @@ def _prune_transition_record(previous: _StateData, patch: _StateData, removal: f
 
 class MemoryStateStore(
     InspectingStateStore, TransitionStateStore, MergingTransitionStateStore, UpdatingStateStore,
-    RemovingStateStore, ConditionalClearStateStore, PruningTransitionStateStore,
+    RemovingStateStore, ConditionalClearStateStore, PruningTransitionStateStore, TakingTransitionStateStore,
 ):
     """In-process state. Operations do not suspend; the last completed set wins."""
 
@@ -589,6 +681,20 @@ class MemoryStateStore(
             encoded = _prune_transition_record(json.loads(current[1]), patch, removal)
             self._states[key] = (name, encoded)
             return True
+
+    async def transition_take(
+        self, chat_id: int, user_id: int, expected: str, new_state: str, *,
+        remove: tuple[str, ...], data: _StateData | None = None,
+    ) -> TakenStateData | None:
+        key = _state_key(chat_id, user_id)
+        name, patch, removal = _prepare_prune_transition(expected, new_state, remove, data)
+        with self._lock:
+            current = self._states.get(key)
+            if current is None or current[0] != expected:
+                return None
+            encoded, taken = _take_transition_record(json.loads(current[1]), patch, removal)
+            self._states[key] = (name, encoded)
+            return taken
 
     def _transition(
         self, key: tuple[int, int], expected: str | None, name: str, encoded: str, *, merge: bool,

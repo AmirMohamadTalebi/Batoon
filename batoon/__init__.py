@@ -45,7 +45,7 @@ from .project_stores import ProjectStores
 from .route_manifest import CallbackLane, CallbackRouteExplanation, CommandRoute, CommandRouteExplanation, MessageLane, RouteManifest, RouteSummary
 from .router import MessageRoute, OffsetStore, PollingRetryDecision, Router, RouterIncludeConflict, explain_polling_retry, run_polling, start_polling
 from .sqlite_state import SQLiteStateStore
-from .state import BoundState, ConversationState, InspectingStateStore, ConditionalClearStateStore, MergingTransitionStateStore, PruningTransitionStateStore, RemovingStateStore, UpdatingStateStore, MemoryStateStore, StateStore, TransitionStateStore
+from .state import BoundState, ConversationState, InspectingStateStore, ConditionalClearStateStore, MergingTransitionStateStore, PruningTransitionStateStore, RemovingStateStore, UpdatingStateStore, MemoryStateStore, StateStore, TakenStateData, TakingTransitionStateStore, TransitionStateStore
 
 from .webhook_receipts import SQLiteWebhookReceiptStore, WebhookClaim, WebhookReceiptCounts, WebhookReceiptHandle, WebhookReceiptStatus, WebhookDispatchOutcome
 
@@ -80,7 +80,7 @@ __all__ = [
     "Animation", "Audio", "Sticker", "Voice",
     "ForwardOrigin", "MessageEntity",
     "Invoice", "PreCheckoutQuery", "SuccessfulPayment", "Transaction",
-    "BoundState", "ConversationState", "InspectingStateStore", "ConditionalClearStateStore", "MergingTransitionStateStore", "PruningTransitionStateStore", "RemovingStateStore", "UpdatingStateStore", "MemoryStateStore", "SQLiteStateStore", "StateStore", "TransitionStateStore",
+    "BoundState", "ConversationState", "InspectingStateStore", "ConditionalClearStateStore", "MergingTransitionStateStore", "PruningTransitionStateStore", "RemovingStateStore", "UpdatingStateStore", "MemoryStateStore", "SQLiteStateStore", "StateStore", "TakenStateData", "TakingTransitionStateStore", "TransitionStateStore",
     "Contact", "Location", "WebAppData",
     "PhotoSize", "ReplyKeyboardMarkup", "ReplyKeyboardRemove", "ResponseError", "Router", "RouterIncludeConflict", "SQLiteOffsetStore", "Update", "User",
     "Video", "WebhookInfo", "filters", "run_polling", "start_polling",
