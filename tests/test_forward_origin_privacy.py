@@ -64,6 +64,23 @@ class ForwardOriginPrivacyTests(unittest.TestCase):
         self.assertEqual(anonymous.forward_origin.user.id, 8)
         self.assertFalse(self.bot.mock_calls)
 
+    def test_full_name_uses_available_name_parts_not_the_username_or_id(self):
+        for fields, expected in (
+            ({"first_name": "  علی ", "last_name": " احمدی "}, "علی احمدی"),
+            ({"first_name": "علی"}, "علی"),
+            ({"first_name": " ", "last_name": "احمدی"}, "احمدی"),
+            ({"first_name": "\ud800", "last_name": "احمدی"}, "احمدی"),
+            ({"first_name": ["invalid"], "last_name": ""}, None),
+            ({}, None),
+        ):
+            with self.subTest(fields=fields):
+                raw = {"id": 17, "username": "private-user", **fields}
+                user = bt.User.from_dict(raw)
+                self.assertEqual(user.full_name, expected)
+                self.assertIs(user.raw, raw)
+                self.assertNotIn("private-user", repr(user))
+        self.assertIsNone(bt.User(42).full_name)
+
     def test_user_optional_values_are_not_coerced_and_contact_sharing_does_not_set_sender(self):
         raw = {"id": 10123, "first_name": "", "last_name": ["malformed"], "username": "@opaque",
                "is_bot": 0, "language_code": 1, "has_topics_enabled": False, "can_join_groups": "false"}

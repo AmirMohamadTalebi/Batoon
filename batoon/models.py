@@ -110,6 +110,23 @@ class User:
     can_join_groups: bool | None = None
     raw: dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
 
+    @property
+    def full_name(self) -> str | None:
+        """Join available nonblank name parts for display; not a verified identity."""
+        parts: list[str] = []
+        for value in (self.first_name, self.last_name):
+            if not isinstance(value, str):
+                continue
+            part = str.strip(value)
+            if not part:
+                continue
+            try:
+                str.encode(part, "utf-8")
+            except UnicodeError:
+                continue
+            parts.append(part)
+        return " ".join(parts) or None
+
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> Self:
         user_id = _wire_int(data["id"])
