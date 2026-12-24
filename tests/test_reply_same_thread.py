@@ -1,6 +1,6 @@
 """Deferred offline regressions for optional same-thread reply filters."""
 import unittest
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, PropertyMock, patch
 
 import batoon as bt
 
@@ -103,6 +103,25 @@ class ReplySameThreadTests(unittest.IsolatedAsyncioTestCase):
         for invalid in (None, 0, 1, "", [], object()):
             with self.assertRaisesRegex(TypeError, r"^reply_to\(\) same_thread must be a boolean"):
                 bt.filters.reply_to(bt.filters.text, same_thread=invalid)
+
+    def test_strict_thread_rejects_nonexact_overridden_coordinates(self):
+        predicate = Mock(side_effect=AssertionError("predicate must not be evaluated"))
+        rule = bt.filters.reply_to(bt.filters.MessageFilter(predicate), same_thread=True)
+        msg = self.message(1, 1, 1, 1)
+        for field in ("chat_id", "message_thread_id"):
+            for values in ((True, 1), (1, True), (1.0, 1), (1, 1.0)):
+                with self.subTest(field=field, values=values):
+                    with patch.object(bt.Message, field, new_callable=PropertyMock) as coordinate:
+                        coordinate.side_effect = values
+                        self.assertFalse(rule.matches(msg))
+                        self.assertEqual(coordinate.call_count, 2)
+        predicate.assert_not_called()
+        legacy = bt.filters.reply_to(bt.filters.text("ticket"), same_chat=True)
+        with patch.object(bt.Message, "chat_id", new_callable=PropertyMock) as coordinate:
+            coordinate.side_effect = (True, 1)
+            self.assertTrue(legacy.matches(msg))
+            self.assertEqual(coordinate.call_count, 2)
+        self.assertEqual(self.bot.mock_calls, [])
 
 
 if __name__ == "__main__":

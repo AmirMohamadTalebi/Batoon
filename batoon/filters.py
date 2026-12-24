@@ -810,13 +810,16 @@ def reply_to(
         original = message.reply_to_message
         if original is None:
             return False
-        if same_chat or same_thread:
+        if same_thread:
+            chat_id, original_chat = message.chat_id, original.chat_id
+            if type(chat_id) is not int or type(original_chat) is not int or chat_id != original_chat:
+                return False
+            thread_id, original_thread = message.message_thread_id, original.message_thread_id
+            if type(thread_id) is not int or type(original_thread) is not int or thread_id != original_thread:
+                return False
+        elif same_chat:
             chat_id = message.chat_id
             if chat_id is None or original.chat_id != chat_id:
-                return False
-        if same_thread:
-            thread_id = message.message_thread_id
-            if thread_id is None or original.message_thread_id != thread_id:
                 return False
         return _matches_sync(condition, original)
 
