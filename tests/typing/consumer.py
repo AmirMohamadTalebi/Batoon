@@ -866,3 +866,12 @@ def use_text_send_batch_from_text(bot: bt.Bot) -> None:
         pass
     assert_type(bt.TextSendBatch.from_text(bot, chat_id=42, text="hello", max_chars=3), bt.TextSendBatch)
     assert_type(CustomBatch.from_text(bot, chat_id=42, text="hello", max_chars=3), CustomBatch)
+
+
+def use_chat_permission_report(member: bt.ChatMember) -> None:
+    name: bt.ChatPermissionName = "can_delete_messages"
+    report = assert_type(member.check_permissions(name), bt.ChatPermissionReport)
+    assert_type(report.granted, tuple[bt.ChatPermissionName, ...])
+    assert_type(report.denied, tuple[bt.ChatPermissionName, ...])
+    assert_type(report.unknown, tuple[bt.ChatPermissionName, ...])
+    assert_type(report.all_granted, bool)

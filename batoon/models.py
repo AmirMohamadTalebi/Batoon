@@ -186,6 +186,57 @@ class User:
         )
 
 
+ChatPermissionName = Literal[
+    "can_pin_messages", "can_delete_messages", "can_manage_video_chats",
+    "can_restrict_members", "can_promote_members", "can_change_info",
+    "can_invite_users", "can_post_stories", "can_post_messages", "can_edit_messages",
+    "can_send_messages", "can_send_audios", "can_send_documents", "can_send_photos",
+    "can_send_videos",
+]
+_CHAT_PERMISSION_NAMES = get_args(ChatPermissionName)
+
+
+@dataclass(frozen=True, slots=True, init=False)
+class ChatPermissionReport:
+    """Explicit granted, denied and unknown flags from a local member snapshot."""
+
+    granted: tuple[ChatPermissionName, ...]
+    denied: tuple[ChatPermissionName, ...]
+    unknown: tuple[ChatPermissionName, ...]
+
+    def __init__(self) -> None:
+        raise TypeError("Use ChatMember.check_permissions to obtain a report.")
+
+    @classmethod
+    def _create(
+        cls,
+        granted: tuple[ChatPermissionName, ...],
+        denied: tuple[ChatPermissionName, ...],
+        unknown: tuple[ChatPermissionName, ...],
+    ) -> Self:
+        result = object.__new__(cls)
+        object.__setattr__(result, "granted", granted)
+        object.__setattr__(result, "denied", denied)
+        object.__setattr__(result, "unknown", unknown)
+        return result
+
+    @property
+    def all_granted(self) -> bool:
+        return bool(self.granted) and not self.denied and not self.unknown
+
+    def __copy__(self) -> Self:
+        return self
+
+    def __deepcopy__(self, memo: object) -> Self:
+        return self
+
+    def __reduce_ex__(self, protocol: int) -> object:
+        raise TypeError("Chat permission reports cannot be serialized.")
+
+    def __setstate__(self, state: object) -> None:
+        raise TypeError("Chat permission reports cannot be restored.")
+
+
 @dataclass(frozen=True, slots=True)
 class ChatMember:
     status: str
@@ -207,6 +258,32 @@ class ChatMember:
     can_send_photos: bool | None = None
     can_send_videos: bool | None = None
     raw: dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
+
+    def check_permissions(self, *names: ChatPermissionName) -> ChatPermissionReport:
+        """Classify explicitly reported permission flags, without inferring roles.
+
+        Require one to fifteen distinct known names. Unknown means missing or
+        not a boolean. Neither status nor is_member implies a permission.
+        This is a local snapshot, not a live check or authorization decision.
+        """
+        if (
+            not 1 <= len(names) <= len(_CHAT_PERMISSION_NAMES)
+            or any(type(name) is not str or name not in _CHAT_PERMISSION_NAMES for name in names)
+            or len(set(names)) != len(names)
+        ):
+            raise ValueError("Expected distinct known chat permission names.")
+        granted: list[ChatPermissionName] = []
+        denied: list[ChatPermissionName] = []
+        unknown: list[ChatPermissionName] = []
+        for name in names:
+            value = getattr(self, name, None)
+            if value is True:
+                granted.append(name)
+            elif value is False:
+                denied.append(name)
+            else:
+                unknown.append(name)
+        return ChatPermissionReport._create(tuple(granted), tuple(denied), tuple(unknown))
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> Self:
