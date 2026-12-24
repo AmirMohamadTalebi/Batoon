@@ -1,0 +1,174 @@
+"""Opt-in local reported actor/chat admission budget, not service throttling."""
+from __future__ import annotations
+
+from collections import deque
+from dataclasses import dataclass
+from time import monotonic_ns
+from typing import Literal
+
+from .models import Chat, Message
+
+_AdmissionStatus = Literal["permitted", "limited", "no_current_actor", "capacity"]
+_SECOND = 1_000_000_000
+
+
+def _identifier(value: object) -> int:
+    if type(value) is not int:
+        raise TypeError("An exact integer identifier is required.")
+    if not -(2**63) <= value < 2**63:
+        raise ValueError("Identifier exceeds the local integer range.")
+    return value
+
+
+def _limit(value: object, maximum: int) -> int:
+    if type(value) is not int:
+        raise TypeError("Rate gate limits must be exact integers.")
+    if not 1 <= value <= maximum:
+        raise ValueError("Rate gate limit exceeds the local range.")
+    return value
+
+
+@dataclass(frozen=True, slots=True, init=False)
+class MessageRateDecision:
+    """Local admission status, with a rounded-up wait only when limited."""
+
+    status: _AdmissionStatus
+    retry_after_seconds: int | None
+
+    def __init__(self) -> None:
+        raise TypeError("Use MessageRateGate to obtain an admission decision.")
+
+    @classmethod
+    def _create(
+        cls, status: _AdmissionStatus, retry_after_seconds: int | None = None,
+    ) -> MessageRateDecision:
+        result = object.__new__(cls)
+        object.__setattr__(result, "status", status)
+        object.__setattr__(result, "retry_after_seconds", retry_after_seconds)
+        return result
+
+    def __copy__(self) -> MessageRateDecision:
+        return self
+
+    def __deepcopy__(self, memo: object) -> MessageRateDecision:
+        return self
+
+    def __reduce_ex__(self, protocol: int) -> object:
+        raise TypeError("Rate gate decisions cannot be serialized.")
+
+    def __setstate__(self, state: object) -> None:
+        raise TypeError("Rate gate decisions cannot be restored.")
+
+
+class MessageRateGate:
+    """Admit a bounded number of local calls per reported current user/chat.
+
+    Use a separate instance for each caller-owned bot/account and route policy,
+    in a single synchronous caller context. Call only where the application
+    decides admission is relevant; reported IDs do not authenticate or
+    authorize the caller. This is neither a service limit nor bot-wide,
+    cross-thread/process/distributed/restart protection. No sleep, scheduling,
+    network, replies, dispatch, replay detection, or automatic active eviction.
+
+    Only permitted calls consume an event. At the exact window boundary the
+    event expires. A limited decision's wait is rounded up to whole seconds and
+    is only a local estimate, not a reservation or guarantee of next admission.
+    Expired keys unrelated to the current actor are removed by explicit prune.
+    Local clock readings must be nondecreasing nonnegative signed64 nanoseconds.
+    """
+
+    __slots__ = ("_max_events", "_window_ns", "_max_keys", "_events", "_watermark")
+
+    def __init__(self, *, max_events: int, window_seconds: int, max_keys: int = 512) -> None:
+        if hasattr(self, "_events"):
+            raise TypeError("The rate gate is already initialized.")
+        events = _limit(max_events, 128)
+        window = _limit(window_seconds, 86400)
+        keys = _limit(max_keys, 4096)
+        if events * keys > 65536:
+            raise ValueError("Combined rate gate event limit is too large.")
+        self._max_events = events
+        self._window_ns = window * _SECOND
+        self._max_keys = keys
+        self._events: dict[tuple[int, int], deque[int]] = {}
+        self._watermark: int | None = None
+
+    def __copy__(self) -> MessageRateGate:
+        raise TypeError("Rate gates cannot be copied.")
+
+    def __deepcopy__(self, memo: object) -> MessageRateGate:
+        raise TypeError("Rate gates cannot be copied.")
+
+    def __getstate__(self) -> object:
+        raise TypeError("Rate gates cannot be serialized.")
+
+    def __reduce__(self) -> object:
+        raise TypeError("Rate gates cannot be serialized.")
+
+    def __reduce_ex__(self, protocol: int) -> object:
+        raise TypeError("Rate gates cannot be serialized.")
+
+    def __setstate__(self, state: object) -> None:
+        raise TypeError("Rate gates cannot be restored.")
+
+    def _now(self) -> int:
+        now = monotonic_ns()
+        if type(now) is not int or not 0 <= now < 2**63 or (self._watermark is not None and now < self._watermark):
+            raise ValueError("Invalid local monotonic clock reading.")
+        self._watermark = now
+        return now
+
+    def _expire(self, events: deque[int], now: int) -> None:
+        cutoff = now - self._window_ns
+        while events and events[0] <= cutoff:
+            events.popleft()
+
+    def admit(self, message: Message) -> MessageRateDecision:
+        """Check and consume one local admission, without running any handler."""
+        if type(message) is not Message or type(message.raw) is not dict or type(message.chat) is not Chat:
+            raise TypeError("Native message and destination metadata are required.")
+        chat_id = _identifier(message.chat_id)
+        raw = message.raw
+        if "chat" in raw:
+            chat = raw["chat"]
+            if type(chat) is not dict:
+                raise TypeError("Invalid reported destination chat.")
+            if "id" in chat and _identifier(chat["id"]) != chat_id:
+                raise ValueError("Contradictory reported destination identifier.")
+        sender = raw.get("from")
+        if raw.get("sender_chat") is not None or type(sender) is not dict:
+            return MessageRateDecision._create("no_current_actor")
+        user_id = sender.get("id")
+        if type(user_id) is not int or not -(2**63) <= user_id < 2**63:
+            return MessageRateDecision._create("no_current_actor")
+        now = self._now()
+        key = (chat_id, user_id)
+        events = self._events.get(key)
+        if events is None:
+            if len(self._events) >= self._max_keys:
+                return MessageRateDecision._create("capacity")
+            self._events[key] = deque((now,))
+            return MessageRateDecision._create("permitted")
+        self._expire(events, now)
+        if len(events) >= self._max_events:
+            remaining = events[0] + self._window_ns - now
+            return MessageRateDecision._create("limited", (remaining + _SECOND - 1) // _SECOND)
+        events.append(now)
+        return MessageRateDecision._create("permitted")
+
+    def prune(self) -> int:
+        """Remove expired admissions and empty actor keys; return removed key count."""
+        now = self._now()
+        empty = []
+        for key, events in self._events.items():
+            self._expire(events, now)
+            if not events:
+                empty.append(key)
+        for key in empty:
+            del self._events[key]
+        return len(empty)
+
+    def forget(self, *, chat_id: int, user_id: int) -> bool:
+        """Explicitly remove one reported actor/chat's admissions."""
+        key = (_identifier(chat_id), _identifier(user_id))
+        return self._events.pop(key, None) is not None

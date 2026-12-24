@@ -591,3 +591,14 @@ def use_partial_form(schema: bt.FormSchema, patch: dict[str, str]) -> None:
 
 async def use_get_if_stage(bound: bt.BoundState) -> None:
     assert_type(await bound.get_if_stage("review"), bt.ConversationState | None)
+
+
+def use_message_rate_gate(message: bt.Message) -> None:
+    from typing import Literal
+
+    gate = bt.MessageRateGate(max_events=3, window_seconds=30, max_keys=128)
+    decision = assert_type(gate.admit(message), bt.MessageRateDecision)
+    assert_type(decision.status, Literal["permitted", "limited", "no_current_actor", "capacity"])
+    assert_type(decision.retry_after_seconds, int | None)
+    assert_type(gate.prune(), int)
+    assert_type(gate.forget(chat_id=42, user_id=71), bool)
