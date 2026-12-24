@@ -110,6 +110,24 @@ class OfflineBundleSmokeTests(unittest.TestCase):
         self.assertFalse(missing.exists())
         self.assertEqual(not_directory.read_bytes(), b"keep")
 
+    def test_failed_builder_keeps_stderr_visible_without_echoing_command_paths(self):
+        private_wheelhouse = self.root / "synthetic-private-wheelhouse"
+        # Even a plausible receipt cannot start verification on a failed build.
+        failed = subprocess.CompletedProcess([], 1, stdout="Offline ZIP SHA-256: " + "0" * 64 + "\n")
+        with (
+            redirect_stderr(StringIO()) as errors,
+            patch("offline_bundle_smoke.subprocess.run", return_value=failed) as run,
+            patch("offline_bundle_smoke.verify_bundle",
+                  side_effect=AssertionError("failed build must not be verified")),
+        ):
+            self.assertEqual(smoke_main([str(self.wheel_path), "--wheelhouse", str(private_wheelhouse)]), 1)
+        run.assert_called_once()
+        self.assertEqual(run.call_args.kwargs["stdout"], subprocess.PIPE)
+        self.assertIsNone(run.call_args.kwargs.get("stderr"))
+        self.assertFalse(run.call_args.kwargs.get("capture_output", False))
+        self.assertIn("Offline ZIP builder stopped with exit status 1.", errors.getvalue())
+        self.assertNotIn("synthetic-private", errors.getvalue())
+
     def test_rejects_changed_internal_hash_exact_runtime_wheel_or_requirements(self):
         changed = {**self.bundle, f"wheelhouse/{self.sample.filename}": b"tampered"}
         with self.assertRaisesRegex(ValueError, "internal SHA256SUMS"):

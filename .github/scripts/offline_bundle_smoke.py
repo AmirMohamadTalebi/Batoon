@@ -95,8 +95,12 @@ def smoke(scratch, wheel_path, wheelhouse):
     build = [sys.executable, str(Path(builder.__file__)), str(wheel_path), "--output", str(archive)]
     if wheelhouse is not None:
         build += ["--wheelhouse", str(wheelhouse)]
-    result = subprocess.run(build, cwd=scratch, env=env, check=True, capture_output=True,
+    # Stdout is the machine-readable receipt. Leave stderr attached so the
+    # builder's explanation is not discarded when it cannot produce a ZIP.
+    result = subprocess.run(build, cwd=scratch, env=env, stdout=subprocess.PIPE,
                             text=True, encoding="utf-8", timeout=240)
+    if result.returncode:
+        raise ValueError(f"Offline ZIP builder stopped with exit status {result.returncode}.")
     match = re.fullmatch(r"Offline ZIP SHA-256: ([0-9a-f]{64})\s*", result.stdout)
     if match is None:
         raise ValueError("The offline builder did not report a SHA-256 digest.")
