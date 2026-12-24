@@ -1317,6 +1317,24 @@ class Message:
         return WebAppData(data)
 
     @property
+    def inline_keyboard(self) -> InlineKeyboard | None:
+        """Read a fresh typed reported inline keyboard, without mutation or I/O.
+
+        Missing, malformed, unsupported and non-inline markup returns None.
+        Explicitly empty inline markup is a valid empty keyboard.
+        """
+        raw = self.raw
+        if type(raw) is not dict:
+            return None
+        markup = raw.get("reply_markup")
+        if type(markup) is not dict:
+            return None
+        try:
+            return InlineKeyboard.from_dict(markup)
+        except (TypeError, ValueError):
+            return None
+
+    @property
     def caption(self) -> str | None:
         """Read a text caption; missing or non-text wire values return None."""
         return _wire_string(self.raw.get("caption"))
