@@ -282,6 +282,24 @@ def verify_doctor(python, scratch, env, expected_version):
     print("Verified installed doctor without Bale credentials or network requests.", flush=True)
 
 
+def verify_generated_project_layout(run, project):
+    """Check the installed command the README recommends for its starter."""
+    result = run("-m", "batoon", "project-check", "--with-test", "--json",
+                 cwd=project, capture=True)
+    report = json.loads(result.stdout)
+    expected = {
+        "schema_version": 1,
+        "directory": "present",
+        "files": {name: "present" for name in ("bot.py", "README.md", ".gitignore", "test_bot.py")},
+        "layout_ok": True,
+        "project_code_executed": False,
+    }
+    if (result.stderr or report != expected or type(report["schema_version"]) is not int
+            or report["layout_ok"] is not True or report["project_code_executed"] is not False):
+        raise ValueError("Installed project-check did not confirm the generated starter layout.")
+    print("Verified installed project-check against the generated starter.", flush=True)
+
+
 def smoke(scratch, wheelhouse, with_installed_full_suite, with_type_smoke, with_offline_bundle_smoke):
     env = clean_environment()
     project_metadata = tomllib.loads((REPO / "pyproject.toml").read_text(encoding="utf-8"))["project"]
@@ -340,6 +358,7 @@ def smoke(scratch, wheelhouse, with_installed_full_suite, with_type_smoke, with_
 
     project = scratch / "starter bot with spaces"
     run("-m", "batoon", "init", str(project), "--with-test")
+    verify_generated_project_layout(run, project)
     command = readme_command(project)
     no_default_python = scratch / "empty PATH"
     no_default_python.mkdir()

@@ -13,7 +13,7 @@ import tempfile
 from zipfile import BadZipFile, ZipFile
 
 import build_offline_bundle as builder
-from wheel_smoke import clean_environment, offline_install_args, readme_command
+from wheel_smoke import clean_environment, offline_install_args, readme_command, verify_generated_project_layout
 
 
 def verify_bundle(archive_path, digest, wheel_path, locks, expected_license=None):
@@ -95,9 +95,9 @@ def smoke(scratch, wheel_path, wheelhouse):
                    cwd=unpacked, env=env, check=True, timeout=90)
     python = venv / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
 
-    def run(*args, capture=False, check=True):
+    def run(*args, capture=False, check=True, cwd=unpacked):
         return subprocess.run([str(python), "-I", "-X", "utf8", *args],
-                              cwd=unpacked, env=env, check=check, timeout=90,
+                              cwd=cwd, env=env, check=check, timeout=90,
                               capture_output=capture, text=True, encoding="utf-8")
 
     run(*offline_install_args("--require-hashes", "--find-links", "wheelhouse", "-r",
@@ -131,6 +131,7 @@ def smoke(scratch, wheel_path, wheelhouse):
         raise ValueError("Offline installed doctor did not report the expected local state.")
     starter = unpacked / "starter with spaces"
     run("-m", "batoon", "init", str(starter), "--with-test")
+    verify_generated_project_layout(run, starter)
     empty_path = unpacked / "empty PATH"
     empty_path.mkdir()
     tested = subprocess.run(readme_command(starter), cwd=starter, env={**env, "PATH": str(empty_path)},

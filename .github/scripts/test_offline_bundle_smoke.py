@@ -1,7 +1,8 @@
 """Offline smoke safety checks, without fetching or installing test packages."""
-from contextlib import redirect_stderr
+from contextlib import redirect_stderr, redirect_stdout
 from hashlib import sha256
 from io import BytesIO, StringIO
+import json
 import os
 from pathlib import Path
 import stat
@@ -9,13 +10,14 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from zipfile import ZipFile, ZipInfo
 
 from build_offline_bundle import LockedWheel, main as build_main, zip_bundle
 from offline_bundle_smoke import main as smoke_main, retain_verified_zip, verify_bundle
 from test_build_offline_bundle import data_for, wheel
-from wheel_smoke import INSTALL_WITHOUT_NETWORK, NETWORK_GUARD, clean_environment, offline_install_args
+from wheel_smoke import (INSTALL_WITHOUT_NETWORK, NETWORK_GUARD, clean_environment, offline_install_args,
+                         verify_generated_project_layout)
 
 
 class OfflineBundleSmokeTests(unittest.TestCase):
@@ -225,6 +227,34 @@ class OfflineBundleSmokeTests(unittest.TestCase):
         self.assertEqual(caught.exception.__notes__, ["Could not remove the temporary offline ZIP file."])
         self.assertIsNone(caught.exception.__context__)
         self.assertNotIn("synthetic-private-cleanup-path", str(caught.exception))
+
+    def test_installed_project_check_requires_exact_generated_layout(self):
+        project = self.root / "starter with spaces"
+        command = ("-m", "batoon", "project-check", "--with-test", "--json")
+        expected = {
+            "schema_version": 1,
+            "directory": "present",
+            "files": {name: "present" for name in ("bot.py", "README.md", ".gitignore", "test_bot.py")},
+            "layout_ok": True,
+            "project_code_executed": False,
+        }
+        run = Mock(return_value=subprocess.CompletedProcess(command, 0, json.dumps(expected), ""))
+        with redirect_stdout(StringIO()):
+            verify_generated_project_layout(run, project)
+        run.assert_called_once_with(*command, cwd=project, capture=True)
+
+        for report, stderr in (
+            ({**expected, "files": {**expected["files"], "test_bot.py": "missing"}}, ""),
+            ({**expected, "schema_version": True}, ""),
+            ({**expected, "layout_ok": 1}, ""),
+            ({**expected, "project_code_executed": 0}, ""),
+            (expected, "unexpected stderr"),
+            ([], ""),
+        ):
+            with self.subTest(report=report, stderr=stderr):
+                run.return_value = subprocess.CompletedProcess(command, 0, json.dumps(report), stderr)
+                with self.assertRaisesRegex(ValueError, "generated starter layout"):
+                    verify_generated_project_layout(run, project)
 
     def test_exact_offline_install_arguments_preserve_paths_and_hash_policy(self):
         trailing = ("--find-links", "wheel house", "--require-hashes", "-r", "requirements offline.txt")
