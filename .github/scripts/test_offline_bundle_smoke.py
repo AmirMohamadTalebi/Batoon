@@ -112,6 +112,37 @@ class OfflineBundleSmokeTests(unittest.TestCase):
         self.assertFalse(missing.exists())
         self.assertEqual(not_directory.read_bytes(), b"keep")
 
+    def test_interrupted_smoke_or_retention_exits_130_without_a_retention_receipt(self):
+        destination = self.root / "private-retention.zip"
+        verified = (self.archive, "a" * 64)
+        note = "Could not remove the temporary offline ZIP file."
+        for phase in ("smoke", "retention"):
+            error = KeyboardInterrupt("internal detail")
+            if phase == "retention":
+                error.add_note(note)
+            with (
+                self.subTest(phase=phase),
+                redirect_stderr(StringIO()) as errors,
+                redirect_stdout(StringIO()) as output,
+                patch("offline_bundle_smoke.smoke") as smoke,
+                patch("offline_bundle_smoke.retain_verified_zip") as retain,
+            ):
+                if phase == "smoke":
+                    smoke.side_effect = error
+                else:
+                    smoke.return_value = verified
+                    retain.side_effect = error
+                self.assertEqual(smoke_main([str(self.wheel_path), "--keep-zip", str(destination)]), 130)
+                self.assertEqual(output.getvalue(), "")
+                self.assertIn("interrupted before completion was confirmed", errors.getvalue())
+                self.assertEqual(note in errors.getvalue(), phase == "retention")
+                self.assertNotIn("internal detail", errors.getvalue())
+                self.assertFalse(destination.exists())
+                if phase == "smoke":
+                    retain.assert_not_called()
+                else:
+                    retain.assert_called_once_with(verified[0], destination, verified[1])
+
     def test_invalid_wheelhouse_stops_before_reading_input_or_allocating_smoke_scratch(self):
         missing = self.root / "synthetic-private-missing-wheelhouse"
         not_directory = self.root / "synthetic-private-file-wheelhouse"

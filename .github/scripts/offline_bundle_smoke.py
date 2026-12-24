@@ -16,6 +16,9 @@ import build_offline_bundle as builder
 from wheel_smoke import clean_environment, offline_install_args, readme_command, verify_generated_project_layout
 
 
+_RETENTION_CLEANUP_NOTE = "Could not remove the temporary offline ZIP file."
+
+
 def verify_bundle(archive_path, digest, wheel_path, locks, expected_license=None):
     # Open and inspect the same bytes rather than re-opening a path after hashing.
     data = archive_path.read_bytes()
@@ -173,7 +176,7 @@ def retain_verified_zip(archive, destination, digest):
             except OSError:
                 if original_error is None:
                     raise
-                original_error.add_note("Could not remove the temporary offline ZIP file.")
+                original_error.add_note(_RETENTION_CLEANUP_NOTE)
 
 
 def main(argv=None):
@@ -197,10 +200,17 @@ def main(argv=None):
             if args.keep_zip is not None:
                 retain_verified_zip(archive, args.keep_zip, digest)
                 print(f"Retained verified offline ZIP SHA-256: {digest}", flush=True)
+    except KeyboardInterrupt as error:
+        # A long verification can be interrupted while writing its retention
+        # file. Do not claim that a destination was retained or left untouched.
+        print("Offline ZIP smoke interrupted before completion was confirmed.", file=sys.stderr)
+        if _RETENTION_CLEANUP_NOTE in getattr(error, "__notes__", ()):
+            print(_RETENTION_CLEANUP_NOTE, file=sys.stderr)
+        return 130
     except (OSError, ValueError, BadZipFile, subprocess.SubprocessError) as error:
         print(f"Offline ZIP smoke failed: {error}", file=sys.stderr)
-        if "Could not remove the temporary offline ZIP file." in getattr(error, "__notes__", ()):
-            print("Could not remove the temporary offline ZIP file.", file=sys.stderr)
+        if _RETENTION_CLEANUP_NOTE in getattr(error, "__notes__", ()):
+            print(_RETENTION_CLEANUP_NOTE, file=sys.stderr)
         return 1
     return 0
 
