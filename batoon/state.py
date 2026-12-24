@@ -155,6 +155,19 @@ class BoundState:
         current = await self.get()
         return default if current is None else current.data.get(key, default)
 
+    async def data_values(self, *keys: str) -> _StateData:
+        """Read selected top-level values from one snapshot; omit missing keys."""
+        if not keys:
+            raise ValueError("Provide at least one state data key to read.")
+        for key in keys:
+            if type(key) is not str:
+                raise TypeError("State data keys must be strings.")
+            _validate_utf8(key)
+        current = await self.get()
+        if current is None:
+            return {}
+        return {key: current.data[key] for key in keys if key in current.data}
+
     async def set(self, state: str, *, data: _StateData | None = None) -> None:
         # Detach valid JSON before an async custom store can suspend. Keep None
         # distinct from an explicitly empty dictionary for existing backends.

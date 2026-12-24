@@ -97,6 +97,25 @@ class StateReadConvenienceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(before, 5)
         self.assertEqual(store.mock_calls, [call.get(42, 7)] * 5)
 
+    async def test_data_values_reads_one_snapshot_and_omits_only_missing_keys(self):
+        store = AsyncMock(spec=bt.StateStore)
+        state = bt.BoundState(store, (42, 7))
+        store.get.return_value = None
+        self.assertEqual(await state.data_values("priority", "subject"), {})
+        store.get.return_value = bt.ConversationState("waiting", {
+            "priority": 0, "subject": None, "visible": False, "internal": "hidden",
+        })
+        result = await state.data_values("subject", "priority", "visible", "missing", "subject")
+        self.assertEqual(result, {"subject": None, "priority": 0, "visible": False})
+        self.assertEqual(list(result), ["subject", "priority", "visible"])
+        self.assertEqual(store.mock_calls, [call.get(42, 7)] * 2)
+        for keys in ((), ("priority", False), ("priority", "bad\ud800")):
+            with self.assertRaises((ValueError, TypeError)):
+                await state.data_values(*keys)
+        self.assertEqual(store.mock_calls, [call.get(42, 7)] * 2)
+        store.set.assert_not_awaited()
+        store.clear.assert_not_awaited()
+
     async def test_store_read_errors_propagate_instead_of_becoming_missing(self):
         store = AsyncMock(spec=bt.StateStore)
         state = bt.BoundState(store, (42, 7))
