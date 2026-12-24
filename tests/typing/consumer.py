@@ -355,6 +355,13 @@ def use_sender_contact_filter(app: bt.App) -> None:
     app.on_message(bt.filters.sender_contact)
 
 
+def use_membership_id_filters() -> None:
+    assert_type(bt.filters.joined_member_ids(7, 8), bt.filters.MessageFilter)
+    assert_type(bt.filters.left_member_ids(7) & bt.filters.group, bt.filters.MessageFilter)
+    bt.filters.joined_member_ids("7")  # type: ignore[arg-type]
+    bt.filters.left_member_ids("8")  # type: ignore[arg-type]
+
+
 def use_command_route_explanation(app: bt.App, router: bt.Router, message: bt.Message) -> None:
     report = assert_type(app.explain_command_route(message, username="MyBot"), bt.CommandRouteExplanation)
     assert_type(router.explain_command_route(message, edited=True), bt.CommandRouteExplanation)

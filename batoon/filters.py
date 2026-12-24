@@ -428,6 +428,35 @@ forwarded = MessageFilter(lambda message: message.forward_origin is not None)
 has_attachment = MessageFilter(_has_attachment)
 
 
+def joined_member_ids(*ids: int) -> MessageFilter:
+    """Match any listed user in the current message's reported join event.
+
+    An empty allowlist matches nothing. The whole event and member list
+    remain unchanged; this does not verify live membership or permissions.
+    """
+    allowed = _id_allowlist(ids)
+
+    def matches(message: Message) -> bool:
+        return any(type(member.id) is int and member.id in allowed for member in message.new_chat_members)
+
+    return MessageFilter(matches)
+
+
+def left_member_ids(*ids: int) -> MessageFilter:
+    """Match the current message's reported departed member, not the actor.
+
+    An empty allowlist matches nothing. This does not verify live membership
+    or permissions, and does not infer a member from other message metadata.
+    """
+    allowed = _id_allowlist(ids)
+
+    def matches(message: Message) -> bool:
+        member = message.left_chat_member
+        return member is not None and type(member.id) is int and member.id in allowed
+
+    return MessageFilter(matches)
+
+
 def sender_is_bot(value: bool) -> MessageFilter:
     """Match the current user sender's explicit bot flag, not an unknown sender."""
     if type(value) is not bool:
