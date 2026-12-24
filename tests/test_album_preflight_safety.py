@@ -47,7 +47,7 @@ class AlbumPreflightSafetyTests(unittest.IsolatedAsyncioTestCase):
             (bt.AlbumVideo("id", width=-1), ValueError, "width"),
             (bt.AlbumVideo("id", height=True), TypeError, "height"),
         )
-        with patch.object(Path, "open", side_effect=AssertionError("No files should be opened")):
+        with patch("batoon.album._open_upload_stream", side_effect=AssertionError("No files should be opened")):
             for item, error, field in malformed:
                 with self.subTest(field=field), self.assertRaisesRegex(error, f"Album item 2.*{field}") as caught:
                     await self.bot.send_media_group(42, [bt.AlbumPhoto(self.photo), item])
@@ -64,7 +64,7 @@ class AlbumPreflightSafetyTests(unittest.IsolatedAsyncioTestCase):
             return original_stat(path, *args, **kwargs)
 
         with (patch.object(Path, "stat", controlled_stat),
-              patch.object(Path, "open", side_effect=AssertionError("No file opens")),
+              patch("batoon.album._open_upload_stream", side_effect=AssertionError("No file opens")),
               self.assertRaisesRegex(ValueError, "Album item 2 media must be a regular file")):
             await self.bot.send_media_group(42, [bt.AlbumPhoto(self.photo), bt.AlbumVideo(self.video)])
         self.assertEqual(self.calls, [])
@@ -76,11 +76,11 @@ class AlbumPreflightSafetyTests(unittest.IsolatedAsyncioTestCase):
         def controlled_open(path, *args, **kwargs):
             if path == self.video:
                 raise FileNotFoundError(2, "Synthetic late change", str(path))
-            file = original_open(path, *args, **kwargs)
+            file = original_open(path, "rb")
             opened.append(file)
             return file
 
-        with patch.object(Path, "open", controlled_open):
+        with patch("batoon.album._open_upload_stream", controlled_open):
             with self.assertRaisesRegex(FileNotFoundError, "Album item 2 media") as caught:
                 await self.bot.send_media_group(42, [bt.AlbumPhoto(self.photo), bt.AlbumVideo(self.video)])
         self.assertEqual(len(opened), 1)

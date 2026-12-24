@@ -46,7 +46,7 @@ class TypedPrivateMediaTests(unittest.IsolatedAsyncioTestCase):
             (self.bot.download_file, ("file-ID", ""), {}, ValueError),
             (self.bot.download_file, ("file-ID", 10), {}, TypeError),
         )
-        with patch.object(Path, "open", side_effect=AssertionError("validation must precede local file open")):
+        with patch("batoon.client._open_upload_stream", side_effect=AssertionError("validation must precede local file open")):
             for method, args, kwargs, kind in cases:
                 with self.subTest(method=method.__name__, kind=kind), self.assertRaises(kind):
                     await method(*args, **kwargs)

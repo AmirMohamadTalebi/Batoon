@@ -147,13 +147,41 @@ class CommonMediaSendTests(unittest.IsolatedAsyncioTestCase):
                     fd = stream.fileno()
                     # The pathname still looks regular; simulate a different opened handle.
                     with (
-                        patch.object(Path, "open", return_value=stream),
+                        patch("batoon.client._open_upload_stream", return_value=stream),
                         patch("batoon.client.os.fstat", return_value=SimpleNamespace(st_mode=stat.S_IFIFO)) as check,
                     ):
                         with self.assertRaisesRegex(ValueError, rf"{field} must point to a regular local file"):
                             await upload(media)
                     check.assert_called_once_with(fd)
                     self.assertTrue(stream.closed)
+        self.assertEqual(self.calls, [])
+
+    @unittest.skipUnless(os.name == "posix" and hasattr(os, "mkfifo") and hasattr(os, "O_NONBLOCK"),
+                         "requires POSIX FIFO and nonblocking open")
+    async def test_local_upload_does_not_wait_if_file_is_replaced_by_fifo_during_open(self):
+        for upload, label in (
+            (lambda path: self.bot.send_audio(42, path), "audio"),
+            (lambda path: self.bot.send_media_group(42, [bt.AlbumPhoto(path)]), "Album item 1 media"),
+        ):
+            with self.subTest(label=label), tempfile.TemporaryDirectory() as directory:
+                media = Path(directory) / "attachment.jpg"
+                media.write_bytes(b"synthetic upload")
+                fifo = media.with_name("replacement")
+                os.mkfifo(fifo)
+                real_open = os.open
+
+                def swap_at_open(path, flags):
+                    self.assertEqual(Path(path), media)
+                    self.assertTrue(flags & os.O_NONBLOCK, "open must not wait for a FIFO writer")
+                    fifo.replace(media)
+                    return real_open(path, flags)
+
+                # If the helper stops using this opener, replacement never occurs,
+                # so the regression test itself cannot get stuck in a blocking open.
+                with patch("batoon._upload.os.open", side_effect=swap_at_open) as opener:
+                    with self.assertRaisesRegex(ValueError, rf"{label}.*regular"):
+                        await upload(media)
+                    opener.assert_called_once()
         self.assertEqual(self.calls, [])
 
     async def test_invalid_media_missing_file_and_undocumented_options_do_not_send(self):

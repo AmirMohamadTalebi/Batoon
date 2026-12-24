@@ -15,6 +15,7 @@ from urllib.parse import quote, urlsplit
 
 import httpx
 
+from ._upload import _open_upload_stream
 from .keyboard import InlineKeyboard, ReplyKeyboardMarkup, ReplyKeyboardRemove
 from .models import (
     BotCommand, ChatFullInfo, ChatMember, File, ForumTopic, Message, Transaction, Update, User, WebhookInfo,
@@ -89,7 +90,7 @@ def _check_upload_mode(mode: int, field: str) -> None:
 @contextmanager
 def _open_upload_file(path: Path, field: str) -> Iterator[BinaryIO]:
     _check_upload_path(path, field)
-    with path.open("rb") as stream:
+    with _open_upload_stream(path) as stream:
         # The path's preflight may no longer describe the opened file.
         _check_upload_mode(os.fstat(stream.fileno()).st_mode, field)
         yield stream

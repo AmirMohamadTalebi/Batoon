@@ -69,7 +69,7 @@ class BoundTopicMediaTests(unittest.IsolatedAsyncioTestCase):
         ])
 
     async def test_invalid_routing_and_options_fail_before_io_even_for_local_upload(self):
-        with patch.object(Path, "open", side_effect=AssertionError("Must fail before opening file")):
+        with patch("batoon.client._open_upload_stream", side_effect=AssertionError("Must fail before opening file")):
             for raw_topic in (True, "7", {}):
                 message = self.message(message_thread_id=raw_topic)
                 for kind in MEDIA:

@@ -7,6 +7,8 @@ from pathlib import Path
 import stat
 from typing import Any, BinaryIO, TypeVar
 
+from ._upload import _open_upload_stream
+
 
 @dataclass(frozen=True, slots=True)
 class AlbumPhoto:
@@ -120,7 +122,7 @@ def _prepare_album(
     with ExitStack() as stack:
         files: dict[str, tuple[str, BinaryIO]] = {}
         for name, (path, label) in checked.items():
-            stream = stack.enter_context(_local_io(lambda: path.open("rb"), label))
+            stream = stack.enter_context(_local_io(lambda: _open_upload_stream(path), label))
             # Recheck what was actually opened, not just what the path named.
             _require_regular_file(_local_io(lambda: os.fstat(stream.fileno()), label).st_mode, label)
             files[name] = (path.name, stream)

@@ -101,7 +101,7 @@ class AlbumTests(unittest.IsolatedAsyncioTestCase):
                 opened = []
                 entered = asyncio.Event()
                 def tracked(p, *args, **kwargs):
-                    file = real_open(p, *args, **kwargs)
+                    file = real_open(p, "rb")
                     opened.append(file)
                     return file
                 async def transport(request):
@@ -114,7 +114,7 @@ class AlbumTests(unittest.IsolatedAsyncioTestCase):
                         return httpx.Response(400, json={"ok": False})
                     return ok(1)
                 async with httpx.AsyncClient(transport=httpx.MockTransport(transport)) as http:
-                    with self.subTest(mode=mode), patch.object(Path, "open", tracked):
+                    with self.subTest(mode=mode), patch("batoon.album._open_upload_stream", tracked):
                         items = [bt.AlbumPhoto(path)]
                         if mode == "missing":
                             items.append(bt.AlbumVideo(path.with_name("absent")))

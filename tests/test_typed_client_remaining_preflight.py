@@ -104,7 +104,7 @@ class TypedRemainingPreflightTests(unittest.IsolatedAsyncioTestCase):
             invalid = Path(directory) / "not-a-file.webp"
             invalid.mkdir()
             missing = Path(directory) / "missing.webp"
-            with patch.object(Path, "open", side_effect=AssertionError("no file should be opened")):
+            with patch("batoon.client._open_upload_stream", side_effect=AssertionError("no file should be opened")):
                 with self.assertRaises(IsADirectoryError):
                     await self.bot.upload_sticker_file(4, invalid)
                 with self.assertRaises(IsADirectoryError):
