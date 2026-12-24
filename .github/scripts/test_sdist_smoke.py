@@ -1,12 +1,15 @@
 """In-memory acceptance/rejection regressions for the CI-only sdist gate."""
+from contextlib import redirect_stderr, redirect_stdout
 from hashlib import sha256
-from io import BytesIO
+from io import BytesIO, StringIO
 from pathlib import Path
+import shutil
 import tarfile
 import tempfile
 import unittest
+from unittest.mock import patch
 
-from sdist_smoke import SOURCE_ROOT_FILES, retain_artifacts, verify_sdist
+from sdist_smoke import SOURCE_ROOT_FILES, main as sdist_main, retain_artifacts, verify_sdist
 from test_release_artifact_identity import BETA, LICENSE, METADATA, PACKAGE, WHEEL_NAME, wheel_data
 from wheel_smoke import verify_wheel_artifact
 
@@ -73,6 +76,50 @@ class SourceDistValidationTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "changed before retention"):
                 retain_artifacts(root, artifacts)
             self.assertEqual(set(root.iterdir()), {retained, sources})
+
+    def test_retention_cleanup_failure_is_reported_by_cli_on_failure_or_interrupt(self):
+        note = "Could not remove the incomplete local retention directory."
+        for failure in (OSError("synthetic write failure"), KeyboardInterrupt("internal detail")):
+            with self.subTest(failure=type(failure)), tempfile.TemporaryDirectory() as directory:
+                parent = Path(directory)
+                source = parent / "tracked.tar"
+                source.write_bytes(b"synthetic archive")
+                digest = sha256(source.read_bytes()).hexdigest()
+                original_open = Path.open
+                original_cleanup = shutil.rmtree
+
+                def fail_manifest(path, *args, **kwargs):
+                    if path.name == "SHA256SUMS":
+                        raise failure
+                    return original_open(path, *args, **kwargs)
+
+                def fail_retention_cleanup(path, *args, **kwargs):
+                    if Path(path).name.startswith("batoon-verified-"):
+                        raise OSError("synthetic cleanup failure")
+                    return original_cleanup(path, *args, **kwargs)
+
+                def retain_fixture(_scratch, destination):
+                    retain_artifacts(destination, ((source, digest),))
+
+                with (patch("sdist_smoke.smoke", side_effect=retain_fixture),
+                      patch.object(Path, "open", fail_manifest),
+                      patch("sdist_smoke.shutil.rmtree", side_effect=fail_retention_cleanup),
+                      redirect_stdout(StringIO()) as output, redirect_stderr(StringIO()) as errors,
+                      self.assertRaises(SystemExit) as caught):
+                    sdist_main(["--keep-artifacts", str(parent)])
+                self.assertEqual(output.getvalue(), "")
+                if isinstance(failure, KeyboardInterrupt):
+                    self.assertEqual(caught.exception.code, 130)
+                    self.assertIn("interrupted before completion was confirmed", errors.getvalue())
+                    self.assertNotIn("internal detail", errors.getvalue())
+                    self.assertIn(note, errors.getvalue())
+                else:
+                    self.assertEqual(errors.getvalue(), "")
+                    self.assertIn("synthetic write failure", caught.exception.code)
+                    self.assertIn(note, caught.exception.code)
+                incomplete, = parent.glob("batoon-verified-*")
+                self.assertTrue((incomplete / source.name).is_file())
+                self.assertFalse((incomplete / "SHA256SUMS").exists())
 
     def test_rejects_mismatched_license_bytes_and_metadata(self):
         with self.assertRaisesRegex(ValueError, "changed tracked"):

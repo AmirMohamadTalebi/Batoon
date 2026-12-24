@@ -17,6 +17,7 @@ import unicodedata
 
 
 REPO = Path(__file__).resolve().parents[2]
+_RETENTION_CLEANUP_NOTE = "Could not remove the incomplete local retention directory."
 _VERSION_FIELD = re.compile(r"[0-9]+(?:\.[0-9]+)*(?:(?:a|b|rc)[0-9]+)?(?:\.post[0-9]+)?(?:\.dev[0-9]+)?")
 _WINDOWS_RESERVED = {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"} | {
     f"{prefix}{digit}" for prefix in ("COM", "LPT") for digit in "123456789¹²³"
@@ -167,7 +168,7 @@ def retain_artifacts(parent, artifacts):
         try:
             shutil.rmtree(destination)
         except OSError:
-            error.add_note("Could not remove the incomplete local retention directory.")
+            error.add_note(_RETENTION_CLEANUP_NOTE)
         raise
     return destination
 
@@ -260,8 +261,16 @@ def main(argv=None):
     try:
         with tempfile.TemporaryDirectory(prefix="Batoon sdist smoke ") as directory:
             smoke(Path(directory), keep)
+    except KeyboardInterrupt as error:
+        print("Batoon sdist smoke interrupted before completion was confirmed.", file=sys.stderr)
+        if _RETENTION_CLEANUP_NOTE in getattr(error, "__notes__", ()):
+            print(_RETENTION_CLEANUP_NOTE, file=sys.stderr)
+        raise SystemExit(130) from None
     except (OSError, ValueError, tarfile.TarError, subprocess.SubprocessError) as error:
-        raise SystemExit(f"Batoon sdist smoke failed: {error}") from None
+        detail = f"Batoon sdist smoke failed: {error}"
+        if _RETENTION_CLEANUP_NOTE in getattr(error, "__notes__", ()):
+            detail += f"\n{_RETENTION_CLEANUP_NOTE}"
+        raise SystemExit(detail) from None
 
 
 if __name__ == "__main__":
