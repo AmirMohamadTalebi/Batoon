@@ -1562,6 +1562,10 @@ class Message:
         if params.keys() & {"chat_id", "message_id", "inline_message_id"}:
             raise TypeError("Message edit helpers cannot override the bound message target.")
         chat_id, message_id = self._numeric_chat_id(), self._numeric_message_id()
+        # Record the known topic before awaiting the response. The edit uses
+        # the bound chat/message address, not an outbound topic parameter.
+        reported_topic = dict.get(self.raw, "message_thread_id") if isinstance(self.raw, dict) else None
+        expected_topic = reported_topic if type(reported_topic) is int else None
         markup = params.get("reply_markup")
         if isinstance(markup, dict):
             # Cache the detached JSON value sent in this request, not the caller's objects.
@@ -1585,6 +1589,11 @@ class Message:
                 from .client import ResponseError
 
                 raise ResponseError(f"{method} returned a result that does not match the edited message.")
+            from .client import _check_sent_topic
+
+            # Only explicit, non-null contradictory response evidence can
+            # invalidate the known topic; preserve partial and legacy results.
+            _check_sent_topic(method, result, expected_topic)
         if result is not False and "reply_markup" in params:
             self.raw["reply_markup"] = params["reply_markup"]
         return result
