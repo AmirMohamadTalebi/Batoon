@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 from collections.abc import Callable
 from inspect import CORO_CREATED, getcoroutinestate, isawaitable
-from types import AsyncGeneratorType, CoroutineType
+from types import AsyncGeneratorType, CoroutineType, GeneratorType
 from typing import Any, Literal, TypeGuard, cast
 
 from .models import Message, _media_size
@@ -17,6 +17,11 @@ def _sync_filter_result(result: object) -> bool:
         if type(result) is CoroutineType and getcoroutinestate(result) == CORO_CREATED:
             result.close()
         raise TypeError("Message filter predicates must return a synchronous result.")
+    # A forgotten yield makes an ordinary predicate return a truthy generator
+    # without ever computing the match decision. Do not iterate or close it.
+    if type(result) is GeneratorType:
+        raise TypeError("Message filter predicates must return a match result, not a generator. "
+                        "Use return instead of yield.")
     if issubclass(type(result), MessageFilter):
         raise TypeError("Message filter predicates must return a match result, not another filter.")
     return cast(bool, result)

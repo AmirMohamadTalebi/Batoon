@@ -146,6 +146,34 @@ class MessageRoutePreviewTests(unittest.IsolatedAsyncioTestCase):
             handler.assert_not_called()
         self.assertEqual(self.bot.mock_calls, [])
 
+    async def test_plain_generator_predicate_does_not_match_or_execute_its_body(self):
+        body, command, normal, fallback = Mock(), AsyncMock(), AsyncMock(), AsyncMock()
+
+        def values(message):
+            body(message)
+            yield False
+
+        class StructuralCondition:
+            def matches(self, message):
+                return values(message)
+
+        stock = bt.filters.MessageFilter(values)
+        app = bt.App(self.bot)
+        app.command("help", filter=StructuralCondition())(command)
+        app.on_message(bt.filters.any_of(stock))(normal)
+        app.on_message(fallback)
+        with self.assertRaisesRegex(TypeError, "not a generator.*return instead of yield"):
+            stock.matches(self.msg("plain"))
+        for message in (self.msg("/help"), self.msg("plain")):
+            with self.assertRaisesRegex(TypeError, "not a generator"):
+                app.message_route_for(message)
+            with self.assertRaisesRegex(TypeError, "not a generator"):
+                await app.dispatch(bt.Update(1, message, {}))
+        body.assert_not_called()
+        for handler in (command, normal, fallback):
+            handler.assert_not_called()
+        self.assertEqual(self.bot.mock_calls, [])
+
     async def test_overridden_filter_is_checked_in_normal_edited_and_reply_routes(self):
         app = bt.App(self.bot)
         f = bt.filters
