@@ -993,18 +993,27 @@ class Bot:
             raise ValueError("destination cannot be represented in the local filesystem encoding.")
         if target.is_symlink() or target.exists():
             raise FileExistsError(target)
-        try:
-            parent_mode = target.parent.stat().st_mode
-        except FileNotFoundError:
-            # A missing directory can be created after response validation,
-            # but mkdir cannot replace an existing link to a missing target.
-            if target.parent.is_symlink():
-                raise NotADirectoryError(
-                    ENOTDIR, "Download destination parent is a dangling symlink.", target.parent,
-                ) from None
-        else:
-            if not stat.S_ISDIR(parent_mode):
-                raise NotADirectoryError(ENOTDIR, "Download destination parent is not a directory.", target.parent)
+        parent = target.parent
+        while True:
+            try:
+                parent_mode = parent.stat().st_mode
+            except FileNotFoundError:
+                # A missing directory can be created after response validation,
+                # but mkdir cannot replace an existing link to a missing target,
+                # including one above an otherwise missing chain of directories.
+                if parent.is_symlink():
+                    raise NotADirectoryError(
+                        ENOTDIR, "Download destination parent is a dangling symlink.", parent,
+                    ) from None
+                if parent == parent.parent:
+                    raise
+                parent = parent.parent
+            else:
+                if not stat.S_ISDIR(parent_mode):
+                    raise NotADirectoryError(
+                        ENOTDIR, "Download destination parent is not a directory.", parent,
+                    )
+                break
 
         file = await self._private_request("getFile", {"file_id": file_id})
         file_path = file.get("file_path") if isinstance(file, dict) else None

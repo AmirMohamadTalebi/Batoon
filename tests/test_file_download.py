@@ -463,19 +463,23 @@ class CompleteDownloadTests(unittest.IsolatedAsyncioTestCase):
             directory = Path(root) / "missing-dir"
             link = Path(root) / "parent-link"
             link.symlink_to(directory, target_is_directory=True)
-            destination = link / "download.bin"
+            direct = link / "download.bin"
+            nested = link / "new-directory" / "nested" / "download.bin"
             async with httpx.AsyncClient(transport=httpx.MockTransport(unexpected), trust_env=False) as http:
-                with self.assertRaises(NotADirectoryError) as caught:
-                    await bt.Bot("SYNTHETIC", http_client=http).download_file("demo", destination)
-            self.assertEqual(caught.exception.filename, link)
+                bot = bt.Bot("SYNTHETIC", http_client=http)
+                for destination in (direct, nested):
+                    with self.subTest(destination=destination), self.assertRaises(NotADirectoryError) as caught:
+                        await bot.download_file("demo", destination)
+                    self.assertEqual(caught.exception.filename, link)
             self.assertTrue(link.is_symlink())
             self.assertFalse(directory.exists())
 
             directory.mkdir()
+            self.assertFalse(nested.parent.exists())
             async with self.client(httpx.Response(200, content=b"complete")) as http:
-                saved = await bt.Bot("SYNTHETIC", http_client=http).download_file("demo", destination)
-            self.assertEqual(saved, destination)
-            self.assertEqual((directory / "download.bin").read_bytes(), b"complete")
+                saved = await bt.Bot("SYNTHETIC", http_client=http).download_file("demo", nested)
+            self.assertEqual(saved, nested)
+            self.assertEqual((directory / nested.relative_to(link)).read_bytes(), b"complete")
 
     @unittest.skipUnless(os.name == "posix", "uses native POSIX filename encoding")
     async def test_unencodable_destination_fails_before_network_without_echo(self):
