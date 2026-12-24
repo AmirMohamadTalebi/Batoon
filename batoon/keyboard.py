@@ -246,6 +246,22 @@ class InlineKeyboard:
         self._rows = list(rows)
 
     @classmethod
+    def from_dict(cls, payload: object) -> Self:
+        """Restore a fresh keyboard from its supported typed to_dict() shape.
+
+        Accept only plain dictionaries/lists with the supported button actions
+        and optional style. At most 64 rows, 4 buttons per row, 256 buttons,
+        and 512 KiB total UTF-8 text (4096 code points/16 KiB per text field).
+        An empty inline keyboard is valid. Invalid or unknown fields fail
+        rather than silently falling back to raw wire data. This does not
+        accept every possible Bale wire variant, validate service capacity,
+        authorize actions, register routes or send anything.
+        """
+        from .inline_keyboard_snapshot import _parse_inline_rows
+
+        return cls(*_parse_inline_rows(payload))
+
+    @classmethod
     def from_buttons(cls, buttons: Sequence[InlineButton], *, columns: int = 2) -> Self:
         """Group a nonempty flat sequence into rows, preserving input order."""
         if type(columns) is not int:

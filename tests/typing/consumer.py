@@ -711,3 +711,12 @@ def use_web_app_filter_spec(message: bt.Message) -> None:
     assert_type(restored.compile().matches(message), bool)
     plan = bt.WorkflowSpec.from_rules((restored, bt.ActionSpec.reply_text("preview")))
     assert_type(plan.matching_rules({"text": None, "chat_type": "private", "web_app_data": "PREVIEW"}), tuple[int, ...])
+
+
+def use_inline_keyboard_restore(record: bt.ConversationState) -> None:
+    class CustomKeyboard(bt.InlineKeyboard):
+        pass
+
+    keyboard = assert_type(bt.InlineKeyboard.from_dict(record.data.get("markup")), bt.InlineKeyboard)
+    custom = assert_type(CustomKeyboard.from_dict(keyboard.to_dict()), CustomKeyboard)
+    assert_type(custom.row(bt.InlineButton.disabled("done")), CustomKeyboard)
