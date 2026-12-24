@@ -201,10 +201,13 @@ import batoon as bt
 
 async def handle_authenticated_body(
     app: bt.App, *, body: bytes, receipts: bt.SQLiteWebhookReceiptStore,
+    username: str | None = None,
 ) -> bt.WebhookDispatchOutcome:
     """Handle bytes only after the caller authenticates and bounds the HTTP request."""
     payload = bt.parse_webhook_body(body)
-    return await app.dispatch_with_receipt(payload, receipts=receipts)
+    if username is None:
+        return await app.dispatch_with_receipt(payload, receipts=receipts)
+    return await app.dispatch_with_receipt(payload, receipts=receipts, username=username)
 '''
 
 
@@ -240,13 +243,28 @@ class WebhookExampleTests(unittest.IsolatedAsyncioTestCase):
                 with self.assertRaises(ValueError):
                     await handle_authenticated_body(app, body=b'{"update_id":2,"message":{}}', receipts=receipts)
                 self.assertIsNone(await receipts.status(2))
+                commands = []
+
+                @app.command("help")
+                async def help_command(message):
+                    commands.append(message.text)
+
+                addressed = b'{"update_id":3,"message":{"message_id":3,"chat":{"id":3},"text":"/help@MyBot"}}'
+                other = b'{"update_id":4,"message":{"message_id":4,"chat":{"id":3},"text":"/help@OtherBot"}}'
+                unknown = b'{"update_id":5,"message":{"message_id":5,"chat":{"id":3},"text":"/help@MyBot"}}'
+                self.assertEqual(await handle_authenticated_body(app, body=addressed, receipts=receipts, username="mybot"), "dispatched")
+                self.assertEqual(await handle_authenticated_body(app, body=addressed, receipts=receipts, username="mybot"), "completed")
+                self.assertEqual(await handle_authenticated_body(app, body=other, receipts=receipts, username="mybot"), "dispatched")
+                self.assertEqual(await handle_authenticated_body(app, body=unknown, receipts=receipts), "dispatched")
+                self.assertEqual(commands, ["/help@MyBot"])
+                self.assertEqual(seen, ["hello", "/help@OtherBot", "/help@MyBot"])
 """
 
 
 _WEBHOOK_GUIDE = """\
 ## نمونهٔ اتصال وب‌هوک (بدون سرور)
 
-`webhook_example.py` فقط تابع نمونه برای میزبان HTTP دلخواه است؛ import یا اجرای فایل هیچ سرور، اتصال یا بازویی راه نمی‌اندازد. میزبان باید احراز اصالت درخواست طبق سیاست خودش را انجام دهد و خواندن بدنه را به حداکثر ۱ میبی‌بایت محدود کند. تابع `handle_authenticated_body` احراز اصالت را انجام نمی‌دهد. پس از این مرحله، App با هندلرهای ثبت‌شده و SQLiteWebhookReceiptStore اختصاصی همان بازو/پروژه را صریحاً بدهید. نمونه پاسخ HTTP/ACK نمی‌فرستد، وب‌هوک را تنظیم یا پاک نمی‌کند و عملیات نامطمئن را خودکار تکرار نمی‌کند. dispatched فقط پایان اجرای محلی و ثبت رسید است؛ تضمین تحویل یا اجرای دقیقاً یک‌بار نیست. bot.py همچنان polling است؛ همزمان هر دو شیوه را برای یک بازو استفاده نکنید.
+`webhook_example.py` فقط تابع نمونه برای میزبان HTTP دلخواه است؛ import یا اجرای فایل هیچ سرور، اتصال یا بازویی راه نمی‌اندازد. میزبان باید احراز اصالت درخواست طبق سیاست خودش را انجام دهد و خواندن بدنه را به حداکثر ۱ میبی‌بایت محدود کند. تابع `handle_authenticated_body` احراز اصالت را انجام نمی‌دهد. پس از این مرحله، App با هندلرهای ثبت‌شده و SQLiteWebhookReceiptStore اختصاصی همان بازو/پروژه را صریحاً بدهید. نمونه پاسخ HTTP/ACK نمی‌فرستد، وب‌هوک را تنظیم یا پاک نمی‌کند و عملیات نامطمئن را خودکار تکرار نمی‌کند. dispatched فقط پایان اجرای محلی و ثبت رسید است؛ تضمین تحویل یا اجرای دقیقاً یک‌بار نیست. bot.py همچنان polling است؛ همزمان هر دو شیوه را برای یک بازو استفاده نکنید. برای فرمان خطاب‌دار مانند /help@MyBot، نام کاربری شناخته‌شدهٔ بازو را بدون @ به username بدهید. این نام از ورودی استنباط نمی‌شود، احراز اصالت نیست و نمونه برای دریافت نام هیچ درخواست getMe نمی‌فرستد.
 """
 
 
