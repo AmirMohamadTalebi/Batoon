@@ -733,6 +733,18 @@ class Message:
         return thread_id if type(thread_id) is int else None
 
     @property
+    def media_group_id(self) -> str | None:
+        """Read the opaque album identifier reported for this message.
+
+        Absence or malformed metadata returns None. This does not establish
+        that any other album item arrived, its order, or a complete album.
+        Applications should keep grouping scoped to a chat and choose their
+        own completion policy rather than infer one from this identifier.
+        """
+        value = self.raw.get("media_group_id")
+        return value if type(value) is str and _valid_wire_identifier(value) else None
+
+    @property
     def forum_topic_created(self) -> ForumTopicCreated | None:
         event = self.raw.get("forum_topic_created")
         return ForumTopicCreated(raw=event) if isinstance(event, dict) else None

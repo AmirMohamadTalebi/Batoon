@@ -8,7 +8,7 @@ from typing import Any, Literal, TypeGuard, cast
 
 from ._persian_letters import _fold_persian_letters
 from .locale import _normalized_tag
-from .models import Chat, Message, WebAppData, _command_text_parts, _media_size
+from .models import Chat, Message, WebAppData, _command_text_parts, _media_size, _valid_wire_identifier
 
 
 def _sync_filter_result(result: object) -> bool:
@@ -334,6 +334,25 @@ def chat_threads(*pairs: tuple[int, int]) -> MessageFilter:
     return MessageFilter(matches)
 
 
+def media_group_id(value: str) -> MessageFilter:
+    """Match one exact reported album ID; do not infer album completion."""
+    if type(value) is not str:
+        raise TypeError("Media group ID must be a plain string.")
+    if not _valid_wire_identifier(value):
+        raise ValueError("Media group ID must be nonblank valid UTF-8 text.")
+
+    def matches(message: Message) -> bool:
+        actual = message.media_group_id
+        return type(actual) is str and actual == value
+
+    return MessageFilter(matches)
+
+
+def _has_media_group(message: Message) -> bool:
+    actual = message.media_group_id
+    return type(actual) is str and _valid_wire_identifier(actual)
+
+
 def chat_type(value: str) -> MessageFilter:
     if not isinstance(value, str):
         raise TypeError("Chat type must be a string.")
@@ -426,6 +445,7 @@ channel = chat_type("channel")
 is_command = MessageFilter(_looks_like_command)
 has_reply = MessageFilter(lambda message: message.reply_to_message is not None)
 has_thread = MessageFilter(lambda message: message.message_thread_id is not None)
+has_media_group = MessageFilter(_has_media_group)
 # Unlike ~has_thread, this does not treat malformed topic data as absent.
 unthreaded = MessageFilter(lambda message: (
     isinstance(message.raw, dict) and dict.get(message.raw, "message_thread_id") is None
