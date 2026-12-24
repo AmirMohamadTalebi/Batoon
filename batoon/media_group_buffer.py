@@ -243,6 +243,41 @@ class MediaGroupBuffer:
             plan.append((item.file_id, destination, limit))
         return FileDownloadBatch(bot, plan, max_total_size=max_total_size)
 
+    def prepare_selected_download_batch(
+        self, bot: Bot, *, chat_id: int, media_group_id: str,
+        targets: dict[int, _TargetT], max_total_size: int,
+    ) -> FileDownloadBatch:
+        """Plan downloads for 1–32 retained items, in local acceptance order.
+
+        The buffer stays unchanged; only an explicit batch save performs I/O.
+        The caller supplies the trusted Bot, paths and byte limits.
+        """
+        key = (_id(chat_id), _identifier(media_group_id, limit=128)[0])
+        if type(targets) is not dict:
+            raise TypeError("Album download targets must be a plain dictionary.")
+        count = len(targets)
+        if not 1 <= count <= 32:
+            raise ValueError("Select between 1 and 32 retained album items to download.")
+        entries = self._groups.get(key)
+        if entries is None:
+            raise ValueError("Selected download targets must be currently retained in the group.")
+        checked: dict[int, tuple[Path | str, int]] = {}
+        for raw_id, target in targets.items():
+            message_id = _id(raw_id)
+            if message_id not in entries or len(checked) >= count:
+                raise ValueError("Selected download targets must be currently retained in the group.")
+            if type(target) is not tuple or len(target) != 2:
+                raise TypeError("Album download targets must be plain (destination, max_size) tuples.")
+            checked[message_id] = target
+        if len(checked) != count:
+            raise ValueError("Selected download targets must be currently retained in the group.")
+        plan: list[tuple[str, Path | str, int]] = []
+        for item, _ in entries.values():
+            if item.message_id in checked:
+                destination, limit = checked[item.message_id]
+                plan.append((item.file_id, destination, limit))
+        return FileDownloadBatch(bot, plan, max_total_size=max_total_size)
+
     def take_items(self, *message_ids: int, chat_id: int, media_group_id: str) -> tuple[MediaGroupItem, ...]:
         """Remove an explicitly selected subset, in local acceptance order."""
         key = (_id(chat_id), _identifier(media_group_id, limit=128)[0])

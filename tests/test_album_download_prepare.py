@@ -114,3 +114,59 @@ class AlbumDownloadPrepareTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(ValueError):
                 buffer.prepare_download_batch(bot, chat_id=-42, media_group_id='album', targets={}, max_total_size=0)
             self.assertEqual(len(buffer.peek(chat_id=-42, media_group_id='album')), 33)
+
+    async def test_selected_plan_preserves_order_and_retention(self):
+        calls = []
+        def respond(request):
+            if request.method == 'POST':
+                file_id = json.loads(request.content)['file_id']
+                calls.append(('info', file_id))
+                return httpx.Response(200, json={'ok': True, 'result': {'file_path': 'media/' + file_id}})
+            file_id = request.url.path.rsplit('/', 1)[-1]
+            calls.append(('get', file_id))
+            return httpx.Response(200, content=file_id.encode('ascii'))
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            async with httpx.AsyncClient(transport=httpx.MockTransport(respond), trust_env=False) as http:
+                bot = bt.Bot('SYNTHETIC_SELECTED', http_client=http)
+                buffer = bt.MediaGroupBuffer()
+                for mid, file_id in ((9, 'a'), (1, 'b'), (5, 'c')):
+                    collect(buffer, bot, mid, file_id)
+                first, third = root / 'first', root / 'third'
+                targets = {5: (third, 1), 9: (first, 1)}
+                existing = buffer.peek(chat_id=-42, media_group_id='album')
+                with patch.object(Path, 'stat', side_effect=AssertionError('no target stat')):
+                    batch = buffer.prepare_selected_download_batch(bot, chat_id=-42, media_group_id='album',
+                                                                   targets=targets, max_total_size=2)
+                self.assertEqual(buffer.peek(chat_id=-42, media_group_id='album'), existing)
+                self.assertEqual(calls, [])
+                targets.clear()
+                buffer.take_items(9, chat_id=-42, media_group_id='album')
+                collect(buffer, bot, 9, 'new')
+                result = await batch.save()
+                self.assertEqual([item.path for item in result], [first.absolute(), third.absolute()])
+                self.assertEqual(calls, [('info', 'a'), ('get', 'a'), ('info', 'c'), ('get', 'c')])
+                self.assertEqual([i.message_id for i in buffer.peek(chat_id=-42, media_group_id='album')], [1, 5, 9])
+
+    async def test_selected_plan_rejects_bad_keys_and_keeps_large_group(self):
+        def deny(request):
+            raise AssertionError('unexpected network')
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            async with httpx.AsyncClient(transport=httpx.MockTransport(deny), trust_env=False) as http:
+                bot = bt.Bot('SYNTHETIC_SELECTED', http_client=http)
+                buffer = bt.MediaGroupBuffer(max_items_per_group=40)
+                for mid in range(1, 34):
+                    collect(buffer, bot, mid, 'a')
+                existing = buffer.peek(chat_id=-42, media_group_id='album')
+                good = {3: (root / 'one', 1)}
+                batch = buffer.prepare_selected_download_batch(bot, chat_id=-42, media_group_id='album', targets=good, max_total_size=1)
+                self.assertEqual(batch.phase, 'idle')
+                for targets in ({}, {40: (root / 'one', 1)}, {True: (root / 'one', 1)},
+                                {2**63: (root / 'one', 1)}, [(3, (root / 'one', 1))],
+                                {3: [root / 'one', 1]}, {3: (root / 'one', 1), 4: (root / 'one', 1)},
+                                {i: (root / str(i), 1) for i in range(1, 34)}):
+                    with self.assertRaises((TypeError, ValueError)):
+                        buffer.prepare_selected_download_batch(bot, chat_id=-42, media_group_id='album', targets=targets, max_total_size=33)
+                self.assertEqual(buffer.peek(chat_id=-42, media_group_id='album'), existing)
+                self.assertFalse((root / 'one').exists())
