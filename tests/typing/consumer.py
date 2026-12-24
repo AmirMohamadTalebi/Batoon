@@ -800,3 +800,8 @@ async def use_transition_prune(state: bt.BoundState, store: bt.PruningTransition
     assert_type(await state.transition_prune("review", "done", remove=("summary",)), bool)
     assert_type(await store.transition_prune(42, 7, "collect", "review", remove=("temp",), data={"summary": "sample"}), bool)
     await state.transition_prune("collect", "review", remove=["temp"])  # type: ignore[call-overload]
+
+
+def use_media_type_filter_spec() -> None:
+    spec = assert_type(bt.FilterSpec.media_types("document", "photo", exact=True), bt.FilterSpec)
+    assert_type(spec.compile(), bt.filters.MessageFilter)

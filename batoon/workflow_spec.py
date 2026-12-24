@@ -5,8 +5,8 @@ from dataclasses import dataclass, field
 from typing import Any, Self, cast
 
 from .action_spec import ActionSpec, _action_palette, _json_nesting_is_bounded
-from .filter_spec import FilterSpec, _CHAT_TYPES, _MAX_FILTER_JSON_DEPTH, _filter_palette
-from .models import Message, WebAppData
+from .filter_spec import FilterSpec, _CHAT_TYPES, _MAX_FILTER_JSON_DEPTH, _MEDIA_KINDS, _filter_palette, _media_kind_list
+from .models import Message, WebAppData, _MediaKind
 
 
 _MAX_FIXTURE_TEXT = 4096
@@ -41,12 +41,14 @@ class _MessageFixture:
     text: str | None
     chat: _ChatFixture
     web_app_data: WebAppData | None
+    media_types: tuple[_MediaKind, ...]
 
     @classmethod
     def parse(cls, raw: object) -> Self:
-        if (type(raw) is not dict or len(raw) not in (2, 3)
+        if (type(raw) is not dict or not 2 <= len(raw) <= 4
                 or any(type(k) is not str for k in raw)
-                or raw.keys() not in ({"text", "chat_type"}, {"text", "chat_type", "web_app_data"})):
+                or not {"text", "chat_type"} <= raw.keys()
+                or not raw.keys() <= {"text", "chat_type", "web_app_data", "media_types"}):
             raise ValueError("Missing or unsupported workflow fixture fields.")
         obj = raw
         chat_type, text = obj["chat_type"], obj["text"]
@@ -59,7 +61,8 @@ class _MessageFixture:
         if web_data is not None and (type(web_data) is not str or len(web_data) > _MAX_FIXTURE_TEXT
                                      or any(0xD800 <= ord(c) <= 0xDFFF for c in web_data)):
             raise ValueError("Invalid synthetic Mini App data.")
-        return cls(text, _ChatFixture(chat_type), WebAppData(web_data) if web_data is not None else None)
+        media = _media_kind_list(obj.get("media_types", []), allow_empty=True)
+        return cls(text, _ChatFixture(chat_type), WebAppData(web_data) if web_data is not None else None, media)
 
 
 @dataclass(frozen=True, slots=True, init=False)
@@ -99,6 +102,9 @@ class WorkflowSpec:
                 "chat_type": {"type": "string", "required": True, "choices": list(_CHAT_TYPES)},
                 "web_app_data": {"type": "string", "nullable": True, "required": False,
                                  "max_codepoints": _MAX_FIXTURE_TEXT},
+                "media_types": {"type": "array", "items": "string", "required": False,
+                                "choices": list(_MEDIA_KINDS), "min_items": 0, "max_items": 7,
+                                "unique_items": True, "default": []},
             },
         }
 

@@ -1,20 +1,32 @@
 """Strict, local version-1 message filter descriptions. No Python object reconstruction."""
 import json
 from dataclasses import dataclass, field
-from typing import Any, Self
+from typing import Any, Self, cast, get_args
 
 from . import filters
 from .action_spec import _json_nesting_is_bounded
+from .models import _MediaKind
 
 _MAX_JSON_BYTES = 256 * 1024
 _MAX_DEPTH = 8
-_MAX_FILTER_JSON_DEPTH = 2 * _MAX_DEPTH  # Root object, each node object and up to depth-1 child arrays.
+_MAX_FILTER_JSON_DEPTH = 2 * _MAX_DEPTH + 1  # Includes the deepest media kinds array.
 _MAX_CHILDREN = 8
 _MAX_NODES = 64
 _MAX_TEXT = 512
 _TEXT_OPS = ("text_exact", "text_contains", "text_starts_with", "text_ends_with", "web_app_data_exact")
 _GROUP_OPS = ("and", "or")
 _CHAT_TYPES = ("private", "group", "channel")
+_MEDIA_KINDS = get_args(_MediaKind)
+
+
+def _media_kind_list(value: object, *, allow_empty: bool = False) -> tuple[_MediaKind, ...]:
+    if type(value) is not list or not (0 if allow_empty else 1) <= len(value) <= 7:
+        raise ValueError("Media kinds must be a bounded list.")
+    if any(type(kind) is not str or kind not in _MEDIA_KINDS for kind in value):
+        raise ValueError("Media kinds must be supported plain strings.")
+    if len(set(value)) != len(value):
+        raise ValueError("Media kinds must be distinct.")
+    return cast(tuple[_MediaKind, ...], tuple(value))
 
 
 def _filter_palette() -> dict[str, Any]:
@@ -25,6 +37,11 @@ def _filter_palette() -> dict[str, Any]:
                       "max_codepoints": _MAX_TEXT},
             "ignore_case": {"type": "boolean", "required": False, "default": False},
         } for op in _TEXT_OPS
+    }
+    operators["media_types"] = {
+        "kinds": {"type": "array", "items": "string", "required": True,
+                  "choices": list(_MEDIA_KINDS), "min_items": 1, "max_items": 7, "unique_items": True},
+        "exact": {"type": "boolean", "required": False, "default": False},
     }
     operators["chat_type"] = {
         "value": {"type": "string", "required": True, "choices": list(_CHAT_TYPES)},
@@ -73,6 +90,14 @@ def _canonical(document: object) -> dict[str, Any]:
             if type(option) is not bool:
                 raise ValueError("ignore_case must be a boolean.")
             return {"op": op, "value": text, "ignore_case": option}
+        if op == "media_types":
+            if node.keys() not in ({"op", "kinds"}, {"op", "kinds", "exact"}):
+                raise ValueError("Media types requires kinds and optional exact.")
+            kinds = _media_kind_list(node["kinds"])
+            exact = node.get("exact", False)
+            if type(exact) is not bool:
+                raise ValueError("exact must be a boolean.")
+            return {"op": op, "kinds": list(kinds), "exact": exact}
         if op == "chat_type":
             if (node.keys() != {"op", "value"} or type(node["value"]) is not str
                     or node["value"] not in _CHAT_TYPES):
@@ -115,6 +140,8 @@ def _compile(node: dict[str, Any]) -> filters.MessageFilter:
         return filters.text(starts_with=node["value"], ignore_case=node["ignore_case"])
     if op == "text_ends_with":
         return filters.text(ends_with=node["value"], ignore_case=node["ignore_case"])
+    if op == "media_types":
+        return filters.media_types(*node["kinds"], exact=node["exact"])
     if op == "chat_type":
         return filters.chat_type(node["value"])
     if op == "not":
@@ -175,6 +202,13 @@ class FilterSpec:
         """
         return cls({"schema_version": 1, "filter": {
             "op": "web_app_data_exact", "value": value, "ignore_case": ignore_case,
+        }})
+
+    @classmethod
+    def media_types(cls, *kinds: _MediaKind, exact: bool = False) -> Self:
+        """Describe a set of readable media kinds, not file data or authorization."""
+        return cls({"schema_version": 1, "filter": {
+            "op": "media_types", "kinds": list(kinds), "exact": exact,
         }})
 
     @classmethod

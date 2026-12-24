@@ -47,7 +47,7 @@ class WorkflowCapabilitiesTests(unittest.TestCase):
         palette = bt.WorkflowSpec.capabilities()
         operators = palette["filter"]["operators"]
         self.assertEqual(set(operators), {
-            "text_exact", "text_contains", "text_starts_with", "text_ends_with", "web_app_data_exact", "and", "or", "not", "chat_type",
+            "text_exact", "text_contains", "text_starts_with", "text_ends_with", "web_app_data_exact", "media_types", "and", "or", "not", "chat_type",
         })
         for op, fields in operators.items():
             with self.subTest(op=op):
@@ -58,14 +58,14 @@ class WorkflowCapabilitiesTests(unittest.TestCase):
                     if field["type"] == "filter_node":
                         node[name] = {"op": "text_exact", "value": "غیرمرتبط"}
                     elif field["type"] == "array":
-                        node[name] = [LEAF]
+                        node[name] = [field["choices"][0]] if field["items"] == "string" else [LEAF]
                     elif "choices" in field:
                         node[name] = field["choices"][0]
                     else:
                         self.assertEqual(field["type"], "string")
                         node[name] = "سلام"
                 candidate = rule(node)
-                self.assertEqual(plan([candidate]).preview({"text": "سلام", "chat_type": "private", "web_app_data": "سلام"})["matched_rule"], 1)
+                self.assertEqual(plan([candidate]).preview({"text": "سلام", "chat_type": "private", "web_app_data": "سلام", "media_types": [palette["fixture"]["media_types"]["choices"][0]]})["matched_rule"], 1)
                 for name in fields:
                     if fields[name]["required"]:
                         with self.assertRaises(ValueError):
