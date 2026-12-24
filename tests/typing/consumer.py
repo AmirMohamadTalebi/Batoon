@@ -575,3 +575,10 @@ def use_callback_group_helpers(callback: bt.CallbackQuery) -> None:
 
 def use_rename_callbacks(menu: bt.InlineKeyboard, labels: dict[str, str]) -> None:
     assert_type(menu.rename_callbacks(labels), bt.InlineKeyboard)
+
+
+def use_partial_form(schema: bt.FormSchema, patch: dict[str, str]) -> None:
+    result = schema.validate_partial(patch)
+    assert_type(result, bt.FormSchemaResult)
+    if result.ok:
+        assert_type(result.values, dict[str, int | str])

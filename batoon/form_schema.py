@@ -133,7 +133,9 @@ class FormSchemaResult:
     Unknown keys also prevent success. Issues interleave absent and invalid
     known fields in configured order, then unknown keys in submitted order.
     All successful values are available as a fresh detached dictionary only
-    if the entire schema passes.
+    if the chosen validation passes. Full validation checks completeness;
+    partial validation ignores absent fields. A partial result is not proof
+    of completeness, even when ok is True.
     """
 
     _results: tuple[tuple[str, _Result], ...] = field(repr=False)
@@ -163,7 +165,7 @@ class FormSchemaResult:
 
     @property
     def missing_keys(self) -> tuple[str, ...]:
-        """Required keys not supplied, in configured order."""
+        """Required absent keys in full mode; empty in partial mode."""
         return self._missing
 
     @property
@@ -187,11 +189,12 @@ class FormSchemaResult:
 
     @property
     def ok(self) -> bool:
+        """True for successful chosen validation; partial does not prove completeness."""
         return not self._missing and not self._unknown and all(result.ok for _, result in self._results)
 
     @property
     def values(self) -> dict[str, int | str]:
-        """Fresh configured-order values only after every required field is valid."""
+        """Fresh configured-order values only after the selected validation passes."""
         if not self.ok:
             raise ValueError("The complete form must validate before accessing its values.")
         values: dict[str, int | str] = {}
@@ -211,14 +214,15 @@ class FormSchemaResult:
 
 @dataclass(frozen=True, slots=True, init=False)
 class FormSchema:
-    """A detached ordered set of 1–32 required FormField rules.
+    """A detached ordered set of 1–32 FormField rules, required in full mode.
 
     Keys are exact, case-sensitive nonblank UTF-8 text (up to 128 bytes,
     excluding ASCII control characters). The configuration budget is 512 KiB
     across key and choice text bytes. Use the supported FormField factories;
     no optional fields, defaults, nested rules or user callbacks.
 
-    This is local completeness/validation only, not a workflow, permission
+    Full validation checks completeness; validate_partial explicitly checks
+    supplied fields only. This is local validation, not a workflow, permission
     check, persistence operation, or guarantee that a message can be sent.
     """
 
@@ -254,6 +258,20 @@ class FormSchema:
         unknown values are never inspected. This is not a bound on total size
         of arbitrary Python objects already owned by the caller.
         """
+        return FormSchema._validate(self, values, require_all=True)
+
+    def validate_partial(self, values: dict[str, _RawT]) -> FormSchemaResult:
+        """Validate only supplied fields using the same rules and input budgets.
+
+        Absent configured keys are intentionally ignored. Unknown keys and
+        invalid supplied values still prevent success. An empty dictionary
+        is a valid no-op with empty values. This is not a completeness,
+        cross-field consistency, authorization or persistence check; callers
+        choose if and how to merge a successful patch.
+        """
+        return FormSchema._validate(self, values, require_all=False)
+
+    def _validate(self, values: dict[str, _RawT], *, require_all: bool) -> FormSchemaResult:
         if type(values) is not dict:
             raise TypeError("Form schema values must be a plain dictionary.")
         if len(values) > _MAX_SUPPLIED:
@@ -288,7 +306,7 @@ class FormSchema:
                 results.append((key, result))
                 if result.reason is not None:
                     issues.append(FormIssue._create(key, "invalid", result.reason))
-            else:
+            elif require_all:
                 missing.append(key)
                 issues.append(FormIssue._create(key, "missing"))
         issues.extend(FormIssue._create(key, "unknown") for key in unknown)
