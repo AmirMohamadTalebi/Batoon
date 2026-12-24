@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from time import monotonic_ns
 from typing import Literal
 
-from .models import Chat, Message
+from .models import CallbackQuery, Chat, Message
 
 _AdmissionStatus = Literal["permitted", "limited", "no_current_actor", "capacity"]
 _SECOND = 1_000_000_000
@@ -141,6 +141,36 @@ class MessageRateGate:
         user_id = sender.get("id")
         if type(user_id) is not int or not -(2**63) <= user_id < 2**63:
             return MessageRateDecision._create("no_current_actor")
+        return MessageRateGate._admit_key(self, chat_id, user_id)
+
+    def admit_callback(self, callback: CallbackQuery) -> MessageRateDecision:
+        """Consume the same local bucket for a reported clicker and attached chat.
+
+        Only a usable attached message supplies the chat; never use its author
+        as the clicker. Missing/malformed metadata consumes nothing. This is
+        not callback authentication, acknowledgement, replay or a service limit.
+        """
+        if type(callback) is not CallbackQuery or type(callback.raw) is not dict:
+            raise TypeError("Native callback metadata is required.")
+        raw = callback.raw
+        sender = raw.get("from")
+        if type(sender) is not dict:
+            return MessageRateDecision._create("no_current_actor")
+        user_id = sender.get("id")
+        if type(user_id) is not int or not -(2**63) <= user_id < 2**63:
+            return MessageRateDecision._create("no_current_actor")
+        attached = raw.get("message")
+        if type(attached) is not dict or type(attached.get("chat")) is not dict:
+            return MessageRateDecision._create("no_current_actor")
+        message = callback.message
+        if type(message) is not Message or type(message.chat) is not Chat or type(message.message_id) is not int:
+            return MessageRateDecision._create("no_current_actor")
+        chat_id = message.chat_id
+        if type(chat_id) is not int or not -(2**63) <= chat_id < 2**63:
+            return MessageRateDecision._create("no_current_actor")
+        return MessageRateGate._admit_key(self, chat_id, user_id)
+
+    def _admit_key(self, chat_id: int, user_id: int) -> MessageRateDecision:
         now = self._now()
         key = (chat_id, user_id)
         events = self._events.get(key)

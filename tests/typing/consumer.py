@@ -773,3 +773,7 @@ def use_command_options(message: bt.Message) -> None:
     assert_type(result.values, dict[str, int | str] | None)
     assert_type(result.positionals, tuple[str, ...] | None)
     assert_type(result.ok, bool)
+
+
+def use_callback_rate_gate(gate: bt.MessageRateGate, callback: bt.CallbackQuery) -> None:
+    assert_type(gate.admit_callback(callback), bt.MessageRateDecision)
