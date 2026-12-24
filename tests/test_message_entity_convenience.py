@@ -33,6 +33,21 @@ class EntityConvenienceTests(unittest.TestCase):
         self.assertEqual(message.entities[1], bt.MessageEntity("broken", 1, 1))
         self.assertFalse(bot.mock_calls)
 
+    def test_invalid_entity_kind_is_omitted_but_unknown_valid_kind_is_preserved(self):
+        bot = AsyncMock(spec=bt.Bot)
+        entries = [entity("   ", 0, 1), entity("bad\ud800", 0, 1),
+                   entity("future-kind", 0, 1), entity("mention", 0, 1)]
+        raw = {"message_id": 1, "chat": {"id": 42}, "text": "a", "caption": "b",
+               "entities": entries, "caption_entities": entries}
+        message = bt.Message.from_dict(bot, raw)
+        for caption in (False, True):
+            self.assertEqual(message.entity_types(caption=caption), ("future-kind", "mention"))
+            self.assertEqual(message.entity_texts(caption=caption), ("b" if caption else "a",) * 2)
+        self.assertEqual([e.type for e in message.entities], ["future-kind", "mention"])
+        self.assertEqual([e.type for e in message.typed_caption_entities], ["future-kind", "mention"])
+        self.assertIs(message.raw["entities"], entries)
+        self.assertFalse(bot.mock_calls)
+
     def test_no_guessing_from_plain_text_or_malformed_payload_and_strict_options(self):
         bot = AsyncMock(spec=bt.Bot)
         raw = {"message_id": 1, "chat": {"id": 1}, "text": "@plain", "caption": "\ud800",

@@ -599,8 +599,14 @@ def _message_entities(value: object) -> tuple[MessageEntity, ...]:
         if not isinstance(item, dict):
             continue
         kind, offset, length = item.get("type"), item.get("offset"), item.get("length")
-        if (isinstance(kind, str) and kind and type(offset) is int and offset >= 0
+        if (isinstance(kind, str) and str.strip(kind) and type(offset) is int and offset >= 0
                 and type(length) is int and length >= 0):
+            # Preserve unknown valid wire kinds, but do not expose malformed
+            # labels through typed inspectors or filters (the raw list remains).
+            try:
+                str.encode(kind, "utf-8")
+            except UnicodeError:
+                continue
             entities.append(MessageEntity(kind, offset, length))
     return tuple(entities)
 
