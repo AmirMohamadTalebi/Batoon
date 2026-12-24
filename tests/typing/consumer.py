@@ -851,3 +851,11 @@ def use_workflow_cases(spec: bt.WorkflowSpec) -> None:
     assert_type(report.passed, int)
     assert_type(report.ok, bool)
     assert_type(report.mismatches, tuple[tuple[int, Literal["rule", "action"]], ...])
+
+
+def use_prompt_binding(bot: bt.Bot, message: bt.Message) -> None:
+    numeric = bt.PromptBinding(bot, chat_id=42, prompt_id=8, user_id=7, field=bt.FormField.integer(minimum=1, maximum=9))
+    result = assert_type(numeric.decode(message), bt.PromptResult[int])
+    assert_type(result.value, int | None)
+    text = bt.PromptBinding(bot, chat_id=42, prompt_id=8, user_id=7, field=bt.FormField.text())
+    assert_type(text.decode(message), bt.PromptResult[str])
