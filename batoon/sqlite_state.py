@@ -60,6 +60,10 @@ class SQLiteStateStore(
     async def get(self, chat_id: int, user_id: int) -> ConversationState | None:
         return await asyncio.to_thread(self._get, self._key(chat_id, user_id))
 
+    async def peek(self, chat_id: int, user_id: int) -> ConversationState | None:
+        """Read a saved conversation without creating a database or state table."""
+        return await asyncio.to_thread(self._peek, self._key(chat_id, user_id))
+
     async def set(
         self, chat_id: int, user_id: int, state: str, *, data: _StateData | None = None,
     ) -> None:
@@ -119,23 +123,53 @@ class SQLiteStateStore(
             # validation but before the original write transaction begins.
             if write:
                 db.execute("BEGIN IMMEDIATE")
+            self._table(db, create=True)
+            yield db
+
+    @staticmethod
+    def _table(db: sqlite3.Connection, *, create: bool) -> bool:
+        existing = db.execute(
+            "SELECT type, sql FROM sqlite_master WHERE name = ? COLLATE NOCASE",
+            (_TABLE_NAME,),
+        ).fetchone()
+        if existing is None:
+            if not create:
+                return False
+            db.execute(_TABLE_SQL.replace("CREATE TABLE ", "CREATE TABLE IF NOT EXISTS ", 1))
             existing = db.execute(
                 "SELECT type, sql FROM sqlite_master WHERE name = ? COLLATE NOCASE",
                 (_TABLE_NAME,),
             ).fetchone()
-            if existing is None:
-                db.execute(_TABLE_SQL.replace("CREATE TABLE ", "CREATE TABLE IF NOT EXISTS ", 1))
-                existing = db.execute(
-                    "SELECT type, sql FROM sqlite_master WHERE name = ? COLLATE NOCASE",
-                    (_TABLE_NAME,),
-                ).fetchone()
-            trigger = db.execute(
-                "SELECT 1 FROM sqlite_master WHERE type = 'trigger' AND tbl_name = ? COLLATE NOCASE LIMIT 1",
-                (_TABLE_NAME,),
-            ).fetchone()
-            if existing != ("table", _TABLE_SQL) or trigger is not None:
-                raise sqlite3.DatabaseError("Incompatible Batoon conversation state table.")
-            yield db
+        trigger = db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'trigger' AND tbl_name = ? COLLATE NOCASE LIMIT 1",
+            (_TABLE_NAME,),
+        ).fetchone()
+        if existing != ("table", _TABLE_SQL) or trigger is not None:
+            raise sqlite3.DatabaseError("Incompatible Batoon conversation state table.")
+        return True
+
+    def _peek(self, key: _RecordKey) -> ConversationState | None:
+        try:
+            self._path.stat()
+        except FileNotFoundError:
+            return None
+        try:
+            handle = sqlite3.connect(self._path.as_uri() + "?mode=ro", uri=True, timeout=5.0)
+        except sqlite3.OperationalError as error:
+            if getattr(error, "sqlite_errorcode", None) == sqlite3.SQLITE_CANTOPEN:
+                try:
+                    self._path.stat()
+                except FileNotFoundError:
+                    return None
+                except OSError:
+                    pass  # The diagnostic probe must not replace the original error.
+            raise
+        with closing(handle) as db:
+            db.text_factory = _decode_storage_text
+            db.execute("BEGIN")
+            if not self._table(db, create=False):
+                return None
+            return self._read(db, key)
 
     def _get(self, key: _RecordKey) -> ConversationState | None:
         with self._connect() as db:

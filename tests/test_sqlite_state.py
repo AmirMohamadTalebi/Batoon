@@ -32,6 +32,31 @@ class SQLiteStateTests(unittest.IsolatedAsyncioTestCase):
         with closing(sqlite3.connect(self.path)) as db:
             self.assertEqual(db.execute("PRAGMA integrity_check").fetchone(), ("ok",))
 
+    async def test_peek_does_not_initialize_missing_database_or_state_table(self):
+        path = self.path.with_name("state #%.sqlite3")
+        store = bt.SQLiteStateStore(path, project_key="course-support")
+        self.assertIsNone(await store.peek(-42, 5))
+        self.assertFalse(path.exists())
+        with closing(sqlite3.connect(path)) as db, db:
+            db.execute("CREATE TABLE unrelated (value TEXT)")
+            db.execute("INSERT INTO unrelated VALUES ('untouched')")
+        self.assertIsNone(await store.peek(-42, 5))
+        with closing(sqlite3.connect(path)) as db:
+            self.assertEqual(db.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall(),
+                             [("unrelated",)])
+        await store.set(-42, 5, "waiting", data={"choice": ["course"]})
+        snapshot = await store.peek(-42, 5)
+        self.assertEqual(snapshot, bt.ConversationState("waiting", {"choice": ["course"]}))
+        snapshot.data["choice"].clear()
+        self.assertEqual(await store.peek(-42, 5), bt.ConversationState("waiting", {"choice": ["course"]}))
+        self.assertIsNone(await store.peek(-42, 6))
+        other = bt.SQLiteStateStore(path, project_key="Course-support")
+        self.assertIsNone(await other.peek(-42, 5))
+        with closing(sqlite3.connect(path)) as db, db:
+            db.execute("UPDATE batoon_conversation_state_v1 SET data = ?", ("not-json",))
+        with self.assertRaisesRegex(ValueError, "Stored conversation state is invalid"):
+            await store.peek(-42, 5)
+
     async def test_new_app_recovers_injected_sqlite_state_without_contacting_bot(self):
         synthetic_bot = AsyncMock(spec=bt.Bot)
         first = bt.App(synthetic_bot, state_store=self.store)
