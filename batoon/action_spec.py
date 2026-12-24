@@ -65,6 +65,8 @@ class ActionSpec:
     _text: str = field(repr=False)
 
     def __init__(self, document: object):
+        if hasattr(self, "_text"):
+            raise TypeError("ActionSpec cannot be initialized more than once.")
         root = _fields(document, "schema_version", "action")
         if type(root["schema_version"]) is not int or root["schema_version"] != 1:
             raise ValueError("Unsupported action schema version.")

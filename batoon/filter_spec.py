@@ -178,6 +178,8 @@ class FilterSpec:
     _json: str = field(repr=False)
 
     def __init__(self, document: object):
+        if hasattr(self, "_json"):
+            raise TypeError("FilterSpec cannot be initialized more than once.")
         valid = _canonical(document)
         object.__setattr__(self, "_json", json.dumps(valid, ensure_ascii=False, separators=(",", ":")))
 

@@ -109,6 +109,8 @@ class WorkflowSpec:
     _rules: tuple[tuple[FilterSpec, ActionSpec], ...] = field(repr=False)
 
     def __init__(self, document: object):
+        if hasattr(self, "_rules"):
+            raise TypeError("WorkflowSpec cannot be initialized more than once.")
         root = _fields(document, "schema_version", "rules")
         if type(root["schema_version"]) is not int or root["schema_version"] != 1:
             raise ValueError("Unsupported workflow schema version.")

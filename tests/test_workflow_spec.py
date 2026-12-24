@@ -87,6 +87,23 @@ class WorkflowSpecTests(unittest.TestCase):
         with self.assertRaises(FrozenInstanceError):
             spec._rules = ()
 
+    def test_frozen_specs_reject_reinitialization_without_mutating_snapshot(self):
+        condition = bt.FilterSpec.text_exact("old")
+        action = bt.ActionSpec.reply_text("old response")
+        spec = bt.WorkflowSpec.from_rules((condition, action))
+        snapshots = (condition.to_dict(), action.to_dict(), spec.to_dict())
+        large_leaf = {"op": "text_exact", "value": "\x01" * 512}
+        large_filter = {"op": "or", "children": [{"op": "and", "children": [large_leaf] * 7}] * 7}
+        for item, replacement in ((condition, bt.FilterSpec.text_exact("new").to_dict()),
+                                  (action, bt.ActionSpec.reply_text("new").to_dict()),
+                                  (spec, workflow(rule({"op": "text_exact", "value": "new"}, "new"))),
+                                  (spec, workflow(*[rule(large_filter, "x")] * 4))):
+            for value in (replacement, None):
+                with self.assertRaisesRegex(TypeError, "initialized more than once"):
+                    item.__init__(value)
+            self.assertEqual((condition.to_dict(), action.to_dict(), spec.to_dict()), snapshots)
+        self.assertEqual(spec.preview(sample("old"))["action"]["text"], "old response")
+
     def test_validate_fixture_before_any_evaluation_and_no_untrusted_python_objects(self):
         def unexpected(*args, **kwargs):
             raise AssertionError("should not touch untrusted object or filter evaluation")
