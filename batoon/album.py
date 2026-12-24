@@ -1,7 +1,7 @@
 """Typed items accepted by Bale's sendMediaGroup (photos and videos only)."""
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import ExitStack, contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import os
 from pathlib import Path
 import stat
@@ -12,18 +12,18 @@ from ._upload import _open_upload_stream
 
 @dataclass(frozen=True, slots=True)
 class AlbumPhoto:
-    media: str | Path
-    caption: str | None = None
+    media: str | Path = field(repr=False)
+    caption: str | None = field(default=None, repr=False)
 
 
 @dataclass(frozen=True, slots=True)
 class AlbumVideo:
-    media: str | Path
-    caption: str | None = None
+    media: str | Path = field(repr=False)
+    caption: str | None = field(default=None, repr=False)
     width: int | None = None
     height: int | None = None
     duration: int | None = None
-    thumbnail: Path | None = None
+    thumbnail: Path | None = field(default=None, repr=False)
 
 
 _T = TypeVar("_T")
