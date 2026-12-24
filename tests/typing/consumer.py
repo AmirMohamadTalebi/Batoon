@@ -1075,3 +1075,9 @@ def use_update_batch_parser(app: bt.App) -> None:
     updates = assert_type(app.parse_update_batch([{"update_id": 1}]), tuple[bt.Update, ...])
     assert_type(updates[0].update_id, int)
     app.parse_update_batch(({"update_id": 1},))  # type: ignore[arg-type]
+
+
+def use_multi_select_callback(menu: bt.InlineMultiSelect, callback: bt.CallbackQuery, bot: bt.Bot) -> None:
+    step = assert_type(menu.toggle_callback(callback, bot=bot, chat_id=42, message_id=8, user_id=7,
+                                            next_revision=2), bt.InlineMultiSelectCallbackStep)
+    assert_type(step.menu, bt.InlineMultiSelect | None)

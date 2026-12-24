@@ -5,9 +5,13 @@ from dataclasses import dataclass, field
 from typing import Literal, NoReturn
 
 from .callback_revision import CallbackRevision
+from .client import Bot
+from .inline_menu_binding import InlineMenuBinding
 from .keyboard import InlineButton, InlineKeyboard, _check_button_text
+from .models import CallbackQuery
 
 _Reason = Literal["malformed", "stale", "out_of_range", "unknown_item", "selection_limit"]
+_CallbackReason = _Reason | Literal["wrong_target", "wrong_actor"]
 _MAX_ITEMS = 64
 _MAX_LABEL_BYTES = 512 * 1024
 
@@ -66,6 +70,46 @@ class InlineMultiSelectStep:
 
     def __setstate__(self, state: object) -> NoReturn:
         raise TypeError("InlineMultiSelectStep cannot be restored.")
+
+
+@dataclass(frozen=True, slots=True, init=False)
+class InlineMultiSelectCallbackStep:
+    """One local selection change after explicit reported callback correlation."""
+
+    menu: InlineMultiSelect | None = field(repr=False)
+    reason: _CallbackReason | None
+
+    def __init__(self) -> None:
+        raise TypeError("Use InlineMultiSelect.toggle_callback to obtain a result.")
+
+    @classmethod
+    def _create(cls, menu: InlineMultiSelect | None, reason: _CallbackReason | None) -> InlineMultiSelectCallbackStep:
+        result = object.__new__(cls)
+        object.__setattr__(result, "menu", menu)
+        object.__setattr__(result, "reason", reason)
+        return result
+
+    @property
+    def ok(self) -> bool:
+        return self.reason is None
+
+    def __copy__(self) -> InlineMultiSelectCallbackStep:
+        return self
+
+    def __deepcopy__(self, memo: object) -> InlineMultiSelectCallbackStep:
+        return self
+
+    def __getstate__(self) -> NoReturn:
+        raise TypeError("InlineMultiSelectCallbackStep cannot be serialized.")
+
+    def __reduce__(self) -> NoReturn:
+        raise TypeError("InlineMultiSelectCallbackStep cannot be serialized.")
+
+    def __reduce_ex__(self, protocol: int) -> NoReturn:
+        raise TypeError("InlineMultiSelectCallbackStep cannot be serialized.")
+
+    def __setstate__(self, state: object) -> NoReturn:
+        raise TypeError("InlineMultiSelectCallbackStep cannot be restored.")
 
 
 @dataclass(frozen=True, slots=True, init=False, repr=False)
@@ -173,8 +217,7 @@ class InlineMultiSelect:
         ]
         return InlineKeyboard.from_buttons(buttons, columns=self._columns)
 
-    def toggle(self, data: object, *, next_revision: int) -> InlineMultiSelectStep:
-        """Apply one decoded item toggle to a new snapshot at a caller-chosen revision."""
+    def _next_codec(self, next_revision: int) -> CallbackRevision:
         if type(next_revision) is not int:
             raise TypeError("Next multi-select revision must be an integer.")
         if next_revision <= self._codec.revision:
@@ -183,11 +226,19 @@ class InlineMultiSelect:
             self._codec.namespace, revision=next_revision, minimum=self._codec.minimum, maximum=self._codec.maximum
         )
         _check_render_budget(self._options, next_codec)
+        return next_codec
+
+    def toggle(self, data: object, *, next_revision: int) -> InlineMultiSelectStep:
+        """Apply one decoded item toggle to a new snapshot at a caller-chosen revision."""
+        next_codec = InlineMultiSelect._next_codec(self, next_revision)
         decoded = self._codec.decode(data)
         if decoded.reason is not None:
             return InlineMultiSelectStep._create(None, decoded.reason)
         item_id = decoded.value
         assert item_id is not None
+        return InlineMultiSelect._toggle_value(self, item_id, next_codec)
+
+    def _toggle_value(self, item_id: int, next_codec: CallbackRevision) -> InlineMultiSelectStep:
         if not any(key == item_id for key, _ in self._options):
             return InlineMultiSelectStep._create(None, "unknown_item")
         selected = set(self._selected)
@@ -205,6 +256,23 @@ class InlineMultiSelect:
         object.__setattr__(menu, "_columns", self._columns)
         object.__setattr__(menu, "_codec", next_codec)
         return InlineMultiSelectStep._create(menu, None)
+
+    def toggle_callback(
+        self, callback: CallbackQuery, *, bot: Bot, chat_id: int, message_id: int,
+        user_id: int, next_revision: int, thread_id: int | None = None,
+    ) -> InlineMultiSelectCallbackStep:
+        """Correlate a callback with an explicit target and actor before a local toggle."""
+        next_codec = InlineMultiSelect._next_codec(self, next_revision)
+        decoded = InlineMenuBinding(
+            bot, chat_id=chat_id, message_id=message_id, user_id=user_id,
+            thread_id=thread_id, codec=self._codec,
+        ).decode(callback)
+        if decoded.reason is not None:
+            return InlineMultiSelectCallbackStep._create(None, decoded.reason)
+        item_id = decoded.value
+        assert item_id is not None
+        step = InlineMultiSelect._toggle_value(self, item_id, next_codec)
+        return InlineMultiSelectCallbackStep._create(step.menu, step.reason)
 
     def __copy__(self) -> InlineMultiSelect:
         return self
