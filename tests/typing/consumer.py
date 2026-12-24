@@ -303,3 +303,14 @@ def use_persian_text_filter(router: bt.Router, message: bt.Message) -> None:
         await event.reply("درست")
 
     bt.filters.persian_text(None)  # type: ignore[arg-type]
+
+
+def use_immutable_helper_constructor_signatures() -> None:
+    result = assert_type(bt.CallbackRevisionResult(value=3, reason=None), bt.CallbackRevisionResult)
+    assert_type(result.value, int | None)
+    integer_result: bt.FormResult[int] = bt.FormResult(0, None)
+    text_result: bt.FormResult[str] = bt.FormResult(value="", reason=None)
+    assert_type(integer_result.value, int | None)
+    assert_type(text_result.value, str | None)
+    codec = assert_type(bt.CallbackRevision("menu", revision=1, minimum=0, maximum=9), bt.CallbackRevision)
+    assert_type(codec.decode(codec.encode(0)), bt.CallbackRevisionResult)

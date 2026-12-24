@@ -24,7 +24,7 @@ def _canonical_integer(text: str, *, minimum: int, maximum: int) -> int | None:
     return number if minimum <= number <= maximum else None
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, init=False)
 class CallbackRevisionResult:
     """A decoded integer or neutral rejection reason; its repr hides the value.
 
@@ -35,21 +35,25 @@ class CallbackRevisionResult:
     value: int | None = field(repr=False)
     reason: _Reason | None
 
-    def __post_init__(self) -> None:
-        if self.reason is None:
-            if type(self.value) is not int or not _MIN_I64 <= self.value <= _MAX_I64:
+    def __init__(self, value: int | None, reason: _Reason | None) -> None:
+        if hasattr(self, "value"):
+            raise TypeError("CallbackRevisionResult cannot be initialized more than once.")
+        if reason is None:
+            if type(value) is not int or not _MIN_I64 <= value <= _MAX_I64:
                 raise ValueError("A successful revisioned callback requires a signed 64-bit integer.")
-        elif (type(self.reason) is not str
-              or self.reason not in ("malformed", "stale", "out_of_range")
-              or self.value is not None):
+        elif (type(reason) is not str
+              or reason not in ("malformed", "stale", "out_of_range")
+              or value is not None):
             raise ValueError("A rejected revisioned callback requires a known reason and no value.")
+        object.__setattr__(self, "value", value)
+        object.__setattr__(self, "reason", reason)
 
     @property
     def ok(self) -> bool:
         return self.reason is None
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, init=False)
 class CallbackRevision:
     """Encode and decode an integer menu selection under an explicit revision.
 
@@ -73,18 +77,24 @@ class CallbackRevision:
     minimum: int = field(kw_only=True, repr=False)
     maximum: int = field(kw_only=True, repr=False)
 
-    def __post_init__(self) -> None:
-        _check_callback_namespace(self.namespace)
-        if any(type(number) is not int for number in (self.revision, self.minimum, self.maximum)):
+    def __init__(self, namespace: str, *, revision: int, minimum: int, maximum: int) -> None:
+        if hasattr(self, "namespace"):
+            raise TypeError("CallbackRevision cannot be initialized more than once.")
+        _check_callback_namespace(namespace)
+        if any(type(number) is not int for number in (revision, minimum, maximum)):
             raise TypeError("Revisioned callback revision and bounds must be integers.")
-        if not 0 <= self.revision <= _MAX_I64:
+        if not 0 <= revision <= _MAX_I64:
             raise ValueError("Revisioned callback revision must be a nonnegative signed 64-bit integer.")
-        if not _MIN_I64 <= self.minimum <= self.maximum <= _MAX_I64:
+        if not _MIN_I64 <= minimum <= maximum <= _MAX_I64:
             raise ValueError("Revisioned callback bounds must be ordered signed 64-bit integers.")
         # Every currently configured selection must fit, including the
         # longest signed spelling at either endpoint and the current revision.
-        longest = max((str(self.minimum), str(self.maximum)), key=len)
-        _check_callback_data(f"{self.namespace}:{self.revision}:{longest}")
+        longest = max((str(minimum), str(maximum)), key=len)
+        _check_callback_data(f"{namespace}:{revision}:{longest}")
+        object.__setattr__(self, "namespace", namespace)
+        object.__setattr__(self, "revision", revision)
+        object.__setattr__(self, "minimum", minimum)
+        object.__setattr__(self, "maximum", maximum)
 
     def encode(self, value: int) -> str:
         """Return full grouped data for InlineButton.callback(), without registering a route."""

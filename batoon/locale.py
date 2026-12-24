@@ -74,6 +74,8 @@ class LocaleCatalog:
     _translations: Mapping[str, Mapping[str, str]] = field(repr=False)
 
     def __init__(self, translations: dict[str, dict[str, str]], *, default: str) -> None:
+        if hasattr(self, "default"):
+            raise TypeError("LocaleCatalog cannot be initialized more than once.")
         default_tag = _configured_tag(default)
         if type(translations) is not dict:
             raise TypeError("Locale catalog translations must be a plain dictionary.")

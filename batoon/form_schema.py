@@ -159,6 +159,8 @@ class FormSchema:
     _fields: tuple[tuple[str, _Rule], ...] = field(repr=False)
 
     def __init__(self, fields: dict[str, _RuleT]) -> None:
+        if hasattr(self, "_fields"):
+            raise TypeError("FormSchema cannot be initialized more than once.")
         if type(fields) is not dict:
             raise TypeError("Form schema fields must be a plain dictionary.")
         if not 1 <= len(fields) <= _MAX_FIELDS:

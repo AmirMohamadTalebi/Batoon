@@ -20,7 +20,7 @@ _MAX_CHOICES = 128
 _MAX_CHOICE_BYTES = 512 * 1024
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, init=False)
 class FormResult(Generic[_ValueT]):
     """A result container; its repr never shows the value.
 
@@ -31,12 +31,16 @@ class FormResult(Generic[_ValueT]):
     value: _ValueT | None = field(repr=False)
     reason: FormReason | None
 
-    def __post_init__(self) -> None:
-        if self.reason is None:
-            if type(self.value) not in (int, str):
+    def __init__(self, value: _ValueT | None, reason: FormReason | None) -> None:
+        if hasattr(self, "value"):
+            raise TypeError("FormResult cannot be initialized more than once.")
+        if reason is None:
+            if type(value) not in (int, str):
                 raise ValueError("A successful form result requires a text or integer value.")
-        elif type(self.reason) is not str or self.reason not in _REASONS or self.value is not None:
+        elif type(reason) is not str or reason not in _REASONS or value is not None:
             raise ValueError("A rejected form result requires a known reason and no value.")
+        object.__setattr__(self, "value", value)
+        object.__setattr__(self, "reason", reason)
 
     @property
     def ok(self) -> bool:
