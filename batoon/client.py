@@ -151,6 +151,22 @@ def _file_download_retry_after(response: httpx.Response) -> int | None:
     return int(delay) if 0 < len(delay) <= 10 else None
 
 
+def _normalized_download_length(value: str) -> str:
+    """Compare HTTP length declarations without converting unbounded integers."""
+    expected = None
+    for declaration in value.split(","):
+        decimal = declaration.strip(" 	")
+        if not decimal.isascii() or not decimal.isdecimal():
+            raise ResponseError("File download returned an invalid Content-Length.")
+        normalized = decimal.lstrip("0") or "0"
+        if expected is not None and normalized != expected:
+            raise ResponseError("File download returned conflicting Content-Length values.")
+        expected = normalized
+    # split() always produces at least one declaration for validation above.
+    assert expected is not None
+    return expected
+
+
 def _check_file_download_status(status: int, *, retry_after: int | None = None) -> None:
     if status in {404, 410}:
         raise FileUnavailableError(status, None, "Bale file is unavailable.")
@@ -1138,12 +1154,11 @@ class Bot:
                 encoding = response.headers.get("Content-Encoding", "identity").lower().strip()
                 expected = None
                 if length is not None:
-                    # Compare decimal strings to avoid oversized integer conversion.
-                    length = length.strip()
-                    if not length.isascii() or not length.isdecimal():
-                        raise ResponseError("File download returned an invalid Content-Length.")
+                    # An intermediary may combine duplicate field lines. Only
+                    # identical numeric lengths describe an unambiguous body.
+                    declared = _normalized_download_length(length)
                     if encoding == "identity" or not response.is_stream_consumed:
-                        expected = length.lstrip("0") or "0"
+                        expected = declared
                 # HTTPX counts raw bytes before decompression. A custom client may
                 # supply already-decoded content with no recoverable raw count.
                 encoded = encoding != "identity"

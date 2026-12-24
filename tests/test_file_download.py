@@ -416,22 +416,41 @@ class CompleteDownloadTests(unittest.IsolatedAsyncioTestCase):
                 self.assertNotIn("private-", str(caught.exception))
                 self.assertEqual(list(Path(root).iterdir()), [])
 
+    async def test_repeated_content_lengths_must_describe_the_same_complete_body(self):
+        for headers in ([("Content-Length", "003"), ("Content-Length", "3")],
+                        {"Content-Length": "3, 003"}):
+            with self.subTest(headers=headers), tempfile.TemporaryDirectory() as root:
+                target = Path(root) / "result.bin"
+                async with self.client(httpx.Response(200, headers=headers, content=b"abc")) as http:
+                    saved = await bt.Bot("SYNTHETIC", http_client=http).download_file("demo", target)
+                self.assertEqual(saved.read_bytes(), b"abc")
+
+        with tempfile.TemporaryDirectory() as root:
+            target = Path(root) / "result.bin"
+            response = httpx.Response(200, headers={"Content-Length": "3, 003"}, content=b"ab")
+            async with self.client(response) as http:
+                with self.assertRaisesRegex(bt.ResponseError, "did not match Content-Length"):
+                    await bt.Bot("SYNTHETIC", http_client=http).download_file("demo", target)
+            self.assertEqual(list(Path(root).iterdir()), [])
+
     async def test_invalid_length_stops_before_body_or_directory_creation(self):
         class UnexpectedBody(httpx.AsyncByteStream):
             async def __aiter__(self):
                 self.fail_if_consumed()
                 yield b""
 
-        with tempfile.TemporaryDirectory() as root:
-            target = Path(root) / "new-directory" / "result.bin"
-            stream = UnexpectedBody()
-            stream.fail_if_consumed = lambda: self.fail("malformed length should not read the body")
-            response = httpx.Response(200, headers={"Content-Length": "private-marker"}, stream=stream)
-            async with self.client(response) as http:
-                with self.assertRaisesRegex(bt.ResponseError, "Content-Length") as caught:
-                    await bt.Bot("SYNTHETIC", http_client=http).download_file("demo", target)
-            self.assertNotIn("private-marker", str(caught.exception))
-            self.assertEqual(list(Path(root).iterdir()), [])
+        for header, reason in (("private-marker", "invalid"), ("2, private-marker", "invalid"),
+                               ("3,", "invalid"), ("3, 4", "conflicting")):
+            with self.subTest(reason=reason), tempfile.TemporaryDirectory() as root:
+                target = Path(root) / "new-directory" / "result.bin"
+                stream = UnexpectedBody()
+                stream.fail_if_consumed = lambda: self.fail("malformed length should not read the body")
+                response = httpx.Response(200, headers={"Content-Length": header}, stream=stream)
+                async with self.client(response) as http:
+                    with self.assertRaisesRegex(bt.ResponseError, f"{reason} Content-Length") as caught:
+                        await bt.Bot("SYNTHETIC", http_client=http).download_file("demo", target)
+                self.assertNotIn("private-marker", str(caught.exception))
+                self.assertEqual(list(Path(root).iterdir()), [])
 
     async def test_body_overrun_stops_stream_before_later_chunks(self):
         requested = []
