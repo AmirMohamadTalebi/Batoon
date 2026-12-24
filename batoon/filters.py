@@ -8,7 +8,7 @@ from typing import Any, Literal, TypeGuard, cast
 
 from ._persian_letters import _fold_persian_letters
 from .locale import _normalized_tag
-from .models import Message, WebAppData, _command_text_parts, _media_size
+from .models import Chat, Message, WebAppData, _command_text_parts, _media_size
 
 
 def _sync_filter_result(result: object) -> bool:
@@ -586,6 +586,40 @@ def sender_chat_ids(*ids: int) -> MessageFilter:
     def matches(message: Message) -> bool:
         chat = message.sender_chat
         return chat is not None and type(chat.id) is int and chat.id in allowed
+
+    return MessageFilter(matches)
+
+
+def _sender_chat_type_label(value: object) -> str | None:
+    if type(value) is not str or len(value) > 128 or not value.strip():
+        return None
+    try:
+        size = len(value.encode("utf-8"))
+    except UnicodeError:
+        return None
+    return value if size <= 512 else None
+
+
+def sender_chat_type(value: str) -> MessageFilter:
+    """Match the current reported sender chat's exact type, not its destination.
+
+    Plain nonblank UTF-8 labels up to 128 code points/512 bytes are permitted,
+    including unknown future types. No casefolding, trimming, or substitution
+    of a user, forwarded origin, or destination is performed. This describes
+    reported metadata, not verified sender identity or permissions.
+    """
+    if type(value) is not str:
+        raise TypeError("Sender chat type must be a plain string.")
+    configured = _sender_chat_type_label(value)
+    if configured is None:
+        raise ValueError("Sender chat type must be bounded, nonblank valid UTF-8 text.")
+
+    def matches(message: Message) -> bool:
+        chat = message.sender_chat
+        return (
+            isinstance(chat, Chat) and type(chat.id) is int
+            and _sender_chat_type_label(chat.type) == configured
+        )
 
     return MessageFilter(matches)
 

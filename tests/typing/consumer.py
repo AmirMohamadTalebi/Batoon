@@ -383,6 +383,12 @@ def use_caption_commands(message: bt.Message) -> None:
     bt.filters.caption_command("upload", username=1)  # type: ignore[arg-type]
 
 
+def use_sender_chat_type() -> None:
+    assert_type(bt.filters.sender_chat_type("channel"), bt.filters.MessageFilter)
+    assert_type(bt.filters.group & bt.filters.sender_chat_type("channel"), bt.filters.MessageFilter)
+    bt.filters.sender_chat_type(7)  # type: ignore[arg-type]
+
+
 def use_command_route_explanation(app: bt.App, router: bt.Router, message: bt.Message) -> None:
     report = assert_type(app.explain_command_route(message, username="MyBot"), bt.CommandRouteExplanation)
     assert_type(router.explain_command_route(message, edited=True), bt.CommandRouteExplanation)
