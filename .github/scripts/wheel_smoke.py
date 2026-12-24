@@ -293,6 +293,46 @@ def verify_doctor(python, scratch, env, expected_version):
     print("Verified installed doctor without Bale credentials or network requests.", flush=True)
 
 
+def verify_environment_doctor(run, expected_version):
+    """Check the documented metadata-only command in the installed environment."""
+    result = run("-m", "batoon", "doctor", "--environment-only", "--json", capture=True)
+    error = "Installed environment doctor did not confirm local package metadata."
+    try:
+        report = json.loads(result.stdout)
+    except ValueError:
+        pass
+    else:
+        if result.returncode == 0 and not result.stderr and isinstance(report, dict):
+            packages = report.get("packages")
+            httpx = packages.get("httpx") if isinstance(packages, dict) else None
+            version = httpx.get("version") if isinstance(httpx, dict) else None
+            if (isinstance(version, str)
+                    and re.fullmatch(r"(?:[0-9]+!)?" + _VERSION_FIELD.pattern, version)
+                    and report == {
+                        "schema_version": 1,
+                        "mode": "environment_only",
+                        "python_version": ".".join(str(part) for part in sys.version_info[:3]),
+                        "python_minimum": "3.11",
+                        "python_meets_minimum": True,
+                        "virtual_environment": True,
+                        "packages": {
+                            "batoon": {"status": "present", "version": expected_version},
+                            "httpx": {"status": "present", "version": version},
+                        },
+                        "metadata_ok": True,
+                        "token_checked": False,
+                        "online_validation_performed": False,
+                    }
+                    and type(report["schema_version"]) is int
+                    and all(type(report[key]) is bool for key in (
+                        "python_meets_minimum", "virtual_environment", "metadata_ok",
+                        "token_checked", "online_validation_performed",
+                    ))):
+                print("Verified installed environment doctor without checking a token.", flush=True)
+                return
+    raise ValueError(error)
+
+
 def verify_generated_project_layout(run, project):
     """Check the installed command the README recommends for its starter."""
     result = run("-m", "batoon", "project-check", "--with-test", "--json",
@@ -365,6 +405,7 @@ def smoke(scratch, wheelhouse, with_installed_full_suite, with_type_smoke, with_
         raise ValueError("Installed CLI help is missing the init command.")
     print(f"Verified installed {wheel.name}: {shown_version}", flush=True)
     print(f"Wheel SHA-256: {wheel_digest}", flush=True)
+    verify_environment_doctor(run, expected_version)
     verify_doctor(python, scratch, env, expected_version)
 
     project = scratch / "starter bot with spaces"

@@ -13,7 +13,8 @@ import tempfile
 from zipfile import BadZipFile, ZipFile
 
 import build_offline_bundle as builder
-from wheel_smoke import clean_environment, offline_install_args, readme_command, verify_generated_project_layout
+from wheel_smoke import (clean_environment, offline_install_args, readme_command,
+                         verify_environment_doctor, verify_generated_project_layout)
 
 
 _RETENTION_CLEANUP_NOTE = "Could not remove the temporary offline ZIP file."
@@ -109,23 +110,7 @@ def smoke(scratch, wheel_path, wheelhouse):
     version = builder.inspect_wheel(wheel_path.name, files[f"wheelhouse/{wheel_path.name}"]).version
     if run("-m", "batoon", "--version", capture=True).stdout.strip() != f"Batoon {version}":
         raise ValueError("Offline installed Batoon returned the wrong version.")
-    environment_doctor = run("-m", "batoon", "doctor", "--environment-only", "--json", capture=True)
-    environment_status = json.loads(environment_doctor.stdout)
-    if environment_doctor.stderr or not isinstance(environment_status, dict):
-        raise ValueError("Offline installed environment doctor returned an invalid report.")
-    packages = environment_status.get("packages")
-    if (environment_status.get("mode") != "environment_only"
-            or environment_status.get("python_meets_minimum") is not True
-            or environment_status.get("virtual_environment") is not True
-            or environment_status.get("metadata_ok") is not True
-            or environment_status.get("token_checked") is not False
-            or environment_status.get("online_validation_performed") is not False
-            or "token_configured" in environment_status
-            or not isinstance(packages, dict)
-            or packages.get("batoon") != {"status": "present", "version": str(version)}
-            or not isinstance(packages.get("httpx"), dict)
-            or packages["httpx"].get("status") != "present"):
-        raise ValueError("Offline installed environment doctor did not confirm local package metadata.")
+    verify_environment_doctor(run, str(version))
     doctor = run("-m", "batoon", "doctor", "--json", capture=True, check=False)
     status = json.loads(doctor.stdout)
     if (doctor.returncode != 1 or doctor.stderr or not isinstance(status, dict)

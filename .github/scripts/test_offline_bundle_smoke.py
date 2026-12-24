@@ -17,7 +17,7 @@ from build_offline_bundle import LockedWheel, main as build_main, zip_bundle
 from offline_bundle_smoke import main as smoke_main, retain_verified_zip, verify_bundle
 from test_build_offline_bundle import data_for, wheel
 from wheel_smoke import (INSTALL_WITHOUT_NETWORK, NETWORK_GUARD, clean_environment, main as wheel_main,
-                         offline_install_args, verify_generated_project_layout)
+                         offline_install_args, verify_environment_doctor, verify_generated_project_layout)
 
 
 class OfflineBundleSmokeTests(unittest.TestCase):
@@ -280,6 +280,45 @@ class OfflineBundleSmokeTests(unittest.TestCase):
         self.assertEqual(caught.exception.__notes__, ["Could not remove the temporary offline ZIP file."])
         self.assertIsNone(caught.exception.__context__)
         self.assertNotIn("synthetic-private-cleanup-path", str(caught.exception))
+
+    def test_installed_environment_doctor_requires_metadata_only_report(self):
+        command = ("-m", "batoon", "doctor", "--environment-only", "--json")
+        expected = {
+            "schema_version": 1,
+            "mode": "environment_only",
+            "python_version": ".".join(str(part) for part in sys.version_info[:3]),
+            "python_minimum": "3.11",
+            "python_meets_minimum": True,
+            "virtual_environment": True,
+            "packages": {
+                "batoon": {"status": "present", "version": "1.0.0b1"},
+                "httpx": {"status": "present", "version": "0.28.1"},
+            },
+            "metadata_ok": True,
+            "token_checked": False,
+            "online_validation_performed": False,
+        }
+        run = Mock(return_value=subprocess.CompletedProcess(command, 0, json.dumps(expected), ""))
+        with redirect_stdout(StringIO()):
+            verify_environment_doctor(run, "1.0.0b1")
+        run.assert_called_once_with(*command, capture=True)
+
+        wrong_package = {**expected["packages"], "batoon": {"status": "present", "version": "1.0.0"}}
+        malformed_dependency = {**expected["packages"], "httpx": {"status": "present", "version": None}}
+        for report, rc, stderr in (
+            ({**expected, "packages": wrong_package}, 0, ""),
+            ({**expected, "packages": malformed_dependency}, 0, ""),
+            ({**expected, "token_checked": 0}, 0, ""),
+            ({**expected, "token_configured": True}, 0, ""),
+            ({**expected, "online_validation_performed": True}, 0, ""),
+            (expected, 1, ""),
+            (expected, 0, "unexpected stderr"),
+            ([], 0, ""),
+        ):
+            with self.subTest(report=report, rc=rc, stderr=stderr):
+                run.return_value = subprocess.CompletedProcess(command, rc, json.dumps(report), stderr)
+                with self.assertRaisesRegex(ValueError, "environment doctor.*local package metadata"):
+                    verify_environment_doctor(run, "1.0.0b1")
 
     def test_installed_project_check_requires_exact_generated_layout(self):
         project = self.root / "starter with spaces"
