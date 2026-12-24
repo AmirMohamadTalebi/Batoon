@@ -8,7 +8,7 @@ from typing import Any, Literal, TypeGuard, cast
 
 from ._persian_letters import _fold_persian_letters
 from .locale import _normalized_tag
-from .models import Chat, Message, WebAppData, _command_text_parts, _media_size, _valid_wire_identifier
+from .models import Chat, Message, User, WebAppData, _command_text_parts, _media_size, _valid_wire_identifier
 
 
 def _sync_filter_result(result: object) -> bool:
@@ -620,7 +620,7 @@ def sender_chat_ids(*ids: int) -> MessageFilter:
     return MessageFilter(matches)
 
 
-def _sender_chat_type_label(value: object) -> str | None:
+def _bounded_sender_label(value: object) -> str | None:
     if type(value) is not str or len(value) > 128 or not value.strip():
         return None
     try:
@@ -640,7 +640,7 @@ def sender_chat_type(value: str) -> MessageFilter:
     """
     if type(value) is not str:
         raise TypeError("Sender chat type must be a plain string.")
-    configured = _sender_chat_type_label(value)
+    configured = _bounded_sender_label(value)
     if configured is None:
         raise ValueError("Sender chat type must be bounded, nonblank valid UTF-8 text.")
 
@@ -648,8 +648,34 @@ def sender_chat_type(value: str) -> MessageFilter:
         chat = message.sender_chat
         return (
             isinstance(chat, Chat) and type(chat.id) is int
-            and _sender_chat_type_label(chat.type) == configured
+            and _bounded_sender_label(chat.type) == configured
         )
+
+    return MessageFilter(matches)
+
+
+def sender_username(value: str, *, ignore_case: bool = False) -> MessageFilter:
+    """Match one reported current user username, never an identity or permission.
+
+    Compare bounded nonblank valid UTF-8 literally; optionally casefold both
+    strings. No trimming, @ handling, or substitution from a sender chat,
+    forwarded origin or destination is performed.
+    """
+    if type(value) is not str:
+        raise TypeError("Sender username must be a plain string.")
+    if type(ignore_case) is not bool:
+        raise TypeError("Sender username ignore_case must be a boolean.")
+    configured = _bounded_sender_label(value)
+    if configured is None:
+        raise ValueError("Sender username must be bounded, nonblank valid UTF-8 text.")
+    key = configured.casefold() if ignore_case else configured
+
+    def matches(message: Message) -> bool:
+        sender = message.sender
+        if not isinstance(sender, User) or type(sender.id) is not int:
+            return False
+        actual = _bounded_sender_label(sender.username)
+        return actual is not None and (actual.casefold() if ignore_case else actual) == key
 
     return MessageFilter(matches)
 

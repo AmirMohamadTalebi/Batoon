@@ -45,7 +45,7 @@ _MESSAGE_FILTER_FACTORIES = (
     _filters.joined_member_ids, _filters.left_member_ids,
     _filters.regex, _filters.reply_to, _filters.reply_to_id, _filters.sender_chat_id, _filters.sender_chat_ids,
     _filters.sender_chat_type, _filters.sender_id,
-    _filters.sender_ids, _filters.sender_is_bot, _filters.sender_language, _filters.thread_id, _filters.text, _filters.caption,
+    _filters.sender_ids, _filters.sender_is_bot, _filters.sender_language, _filters.sender_username, _filters.thread_id, _filters.text, _filters.caption,
     _filters.text_or_caption, _filters.persian_text, _filters.web_app_data,
     _filters.photo, _filters.video, _filters.animation, _filters.audio,
     _filters.voice, _filters.document, _filters.sticker,
