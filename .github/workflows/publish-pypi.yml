@@ -1,4 +1,4 @@
-name: PyPI release rehearsal (upload disabled)
+name: PyPI release rehearsal or approved Beta upload
 on:
   workflow_dispatch:
     inputs:
@@ -7,10 +7,14 @@ on:
         required: true
         type: string
       publish:
-        description: Reserved for a future approved publisher; true currently fails closed
+        description: Explicitly request protected upload of the already accepted Beta (no rehearsal/build)
         required: true
         default: false
         type: boolean
+      acceptance_receipt:
+        description: JSON receipt of accepted SHA, release ID and two exact asset IDs, lengths and SHA-256 digests (upload only)
+        required: false
+        type: string
       retain_artifacts:
         description: Save only the verified packages and checksums to this GitHub Actions run (7 days; not PyPI)
         required: false
@@ -22,6 +26,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   rehearsal:
+    if: ${{ !inputs.publish }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     permissions:
@@ -191,14 +196,252 @@ jobs:
           if-no-files-found: error
           retention-days: 7
           compression-level: 0
-  # Reserved job: permanently false until owner approves enabling a real publisher and
-  # configures GitHub environment protection plus the matching PyPI pending publisher.
-  # Even if this guard were removed, it has neither OIDC permission nor upload code.
-  publish-disabled:
-    if: ${{ false }}
-    needs: rehearsal
+  # First Beta upload only. This job does not check out, build, install or
+  # execute Batoon. The protected environment must approve this exact run.
+  publish-beta:
+    if: ${{ inputs.publish }}
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     environment: pypi
-    permissions: {}
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      RELEASE_TAG: ${{ inputs.tag }}
+      REQUESTED_PUBLISH: ${{ inputs.publish }}
+      RETAIN_ARTIFACTS: ${{ inputs.retain_artifacts }}
+      ACCEPTANCE_RECEIPT: ${{ inputs.acceptance_receipt }}
     steps:
-      - run: exit 1
+      - name: Verify approved commit, release and exact retained package bytes
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python -I - <<'PY'
+          import hashlib, json, os, re, stat, tarfile, zipfile
+          from datetime import datetime, timezone
+          from email.parser import BytesParser
+          from pathlib import Path
+          from urllib.error import HTTPError, URLError
+          from urllib.parse import urlsplit
+          from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+          REPO = "AmirMohamadTalebi/Batoon"
+          API = "https://api.github.com/repos/" + REPO
+          TAG = "v1.0.0b1"
+          VERSION = TAG[1:]
+          # Dec 25, 2026 18:00 in Tehran (UTC+03:30). Approval happens before
+          # this step, so a dispatch made early alone cannot admit an upload.
+          NOT_BEFORE = datetime(2026, 12, 25, 14, 30, tzinfo=timezone.utc)
+          MAX_BYTES = 64 * 1024 * 1024
+
+          def require(condition, reason):
+              if not condition:
+                  raise SystemExit(reason)
+
+          class NoRedirect(HTTPRedirectHandler):
+              def redirect_request(self, *args, **kwargs):
+                  return None
+
+          opener = build_opener(NoRedirect())
+
+          def get(url, headers):
+              # No redirect forwarding: even a GitHub-provided asset redirect
+              # is followed separately without an Authorization header.
+              return opener.open(Request(url, headers=headers), timeout=30)
+
+          auth = {"Authorization": "Bearer " + os.environ["GH_TOKEN"],
+                  "X-GitHub-Api-Version": "2022-11-28",
+                  "User-Agent": "Batoon-verified-release"}
+
+          def api(path):
+              with get(API + path, {**auth, "Accept": "application/vnd.github+json"}) as response:
+                  require(response.status == 200, "GitHub metadata was not confirmed.")
+                  return json.loads(response.read(4 * 1024 * 1024))
+
+          def parse_receipt(text):
+              def unique(pairs):
+                  obj = {}
+                  for key, value in pairs:
+                      require(key not in obj, "Receipt has duplicate keys.")
+                      obj[key] = value
+                  return obj
+              data = json.loads(text, object_pairs_hook=unique)
+              require(type(data) is dict and set(data) == {"sha", "release_id", "sdist", "wheel"},
+                      "Expected exact acceptance receipt fields.")
+              require(type(data["sha"]) is str and re.fullmatch(r"[0-9a-f]{40}", data["sha"]),
+                      "Expected full accepted commit SHA.")
+              require(type(data["release_id"]) is int and data["release_id"] > 0,
+                      "Invalid release ID.")
+              for name in ("sdist", "wheel"):
+                  asset = data[name]
+                  require(type(asset) is dict and set(asset) == {"id", "size", "sha256"},
+                          "Expected exact asset receipt fields.")
+                  require(type(asset["id"]) is int and asset["id"] > 0, "Invalid asset ID.")
+                  require(type(asset["size"]) is int and 0 < asset["size"] <= MAX_BYTES,
+                          "Invalid asset size.")
+                  require(type(asset["sha256"]) is str and re.fullmatch(r"[0-9a-f]{64}", asset["sha256"]),
+                          "Invalid asset digest.")
+              require(data["sdist"]["id"] != data["wheel"]["id"], "Asset IDs must differ.")
+              return data
+
+          def verify_release(receipt):
+              sha = receipt["sha"]
+              main = api("/git/ref/heads/main")["object"]
+              require(main.get("sha") == sha and main.get("type") == "commit",
+                      "Official main no longer equals the accepted commit.")
+              obj = api("/git/ref/tags/" + TAG)["object"]
+              for _ in range(5):
+                  if obj.get("type") == "commit":
+                      break
+                  require(obj.get("type") == "tag" and type(obj.get("sha")) is str
+                          and re.fullmatch(r"[0-9a-f]{40}", obj["sha"]), "Unexpected tag object.")
+                  obj = api("/git/tags/" + obj["sha"])["object"]
+              require(obj.get("type") == "commit" and obj.get("sha") == sha,
+                      "The peeled Beta tag is not the accepted commit.")
+              release = api("/releases/" + str(receipt["release_id"]))
+              require(release.get("id") == receipt["release_id"] and release.get("tag_name") == TAG
+                      and release.get("draft") is False and release.get("prerelease") is True
+                      and release.get("published_at"), "Expected the published Beta prerelease.")
+              assets = release.get("assets", [])
+              names = {"sdist": f"batoon-{VERSION}.tar.gz",
+                       "wheel": f"batoon-{VERSION}-py3-none-any.whl"}
+              for kind, filename in names.items():
+                  item = receipt[kind]
+                  matches = [asset for asset in assets
+                             if asset.get("id") == item["id"]]
+                  require(len(matches) == 1, "The accepted asset ID is not in this prerelease.")
+                  asset = matches[0]
+                  require(asset.get("name") == filename and asset.get("size") == item["size"]
+                          and asset.get("state") == "uploaded", "Release asset metadata differs.")
+                  digest = asset.get("digest")
+                  if digest is not None:
+                      require(digest == "sha256:" + item["sha256"], "GitHub asset digest differs.")
+              return names
+
+          def require_unclaimed_public_name():
+              # This workflow provisions the first project using the pending
+              # publisher. A 404 is not a reservation or guarantee of naming
+              # eligibility. If a project appears, stop for ownership review.
+              try:
+                  with get("https://pypi.org/pypi/batoon/json",
+                           {"Accept": "application/json", "User-Agent": "Batoon-verified-release"}):
+                      raise SystemExit("A public PyPI Batoon project already exists; review ownership before upload.")
+              except HTTPError as error:
+                  code = error.code
+                  error.close()
+                  require(code == 404, "Could not verify the public PyPI name status.")
+
+          def download(item, path):
+              url = API + "/releases/assets/" + str(item["id"])
+              try:
+                  response = get(url, {**auth, "Accept": "application/octet-stream"})
+              except HTTPError as error:
+                  location = error.headers.get("Location", "")
+                  code = error.code
+                  error.close()
+                  require(code in (301, 302, 303, 307, 308), "GitHub asset download did not succeed.")
+                  parts = urlsplit(location)
+                  require(parts.scheme == "https" and parts.hostname in {
+                      "release-assets.githubusercontent.com", "objects.githubusercontent.com",
+                      "github-releases.githubusercontent.com",
+                  } and parts.username is None and parts.password is None and parts.port in (None, 443),
+                      "Unexpected GitHub asset redirect destination.")
+                  response = get(location, {"Accept": "application/octet-stream",
+                                            "User-Agent": "Batoon-verified-release"})
+              with response, path.open("xb") as file:
+                  require(response.status == 200, "Asset bytes were not received.")
+                  digest = hashlib.sha256()
+                  count = 0
+                  while True:
+                      chunk = response.read(64 * 1024)
+                      if not chunk:
+                          break
+                      count += len(chunk)
+                      require(count <= item["size"], "Asset exceeds accepted length.")
+                      file.write(chunk)
+                      digest.update(chunk)
+                  require(count == item["size"] and digest.hexdigest() == item["sha256"],
+                          "Downloaded asset differs from the accepted bytes.")
+
+          def metadata(path, kind):
+              if kind == "sdist":
+                  with tarfile.open(path, "r:gz") as archive:
+                      wanted = f"batoon-{VERSION}/PKG-INFO"
+                      matches = [member for member in archive.getmembers() if member.name == wanted]
+                      require(len(matches) == 1 and matches[0].isreg() and matches[0].size <= 1024 * 1024,
+                              "Invalid source metadata entry.")
+                      member = archive.extractfile(matches[0])
+                      require(member is not None, "Source metadata is unavailable.")
+                      with member:
+                          raw = member.read(1024 * 1024 + 1)
+              else:
+                  with zipfile.ZipFile(path) as archive:
+                      wanted = f"batoon-{VERSION}.dist-info/METADATA"
+                      matches = [member for member in archive.infolist() if member.filename == wanted]
+                      require(len(matches) == 1 and not matches[0].is_dir()
+                              and matches[0].file_size <= 1024 * 1024
+                              and stat.S_IFMT(matches[0].external_attr >> 16) in (0, stat.S_IFREG),
+                              "Invalid wheel metadata entry.")
+                      raw = archive.read(matches[0])
+              meta = BytesParser().parsebytes(raw, headersonly=True)
+              require(meta.get_all("Name") == ["batoon"] and meta.get_all("Version") == [VERSION],
+                      "Package metadata does not match the first Beta.")
+
+          def main():
+              require(datetime.now(timezone.utc) >= NOT_BEFORE, "Outside authorized Beta publication date.")
+              require(os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch"
+                      and os.environ.get("GITHUB_REPOSITORY") == REPO
+                      and os.environ.get("GITHUB_REF") == "refs/heads/main"
+                      and os.environ.get("GITHUB_WORKFLOW_REF") == REPO + "/.github/workflows/publish-pypi.yml@refs/heads/main"
+                      and os.environ.get("GITHUB_RUN_ATTEMPT") == "1"
+                      and os.environ.get("REQUESTED_PUBLISH") == "true"
+                      and os.environ.get("RETAIN_ARTIFACTS") == "false"
+                      and os.environ.get("RELEASE_TAG") == TAG,
+                      "Publication requires a fresh explicit dispatch on official main for the first Beta.")
+              receipt = parse_receipt(os.environ["ACCEPTANCE_RECEIPT"])
+              require(receipt["sha"] == os.environ.get("GITHUB_SHA"), "Dispatch is not the accepted commit.")
+              names = verify_release(receipt)
+              require_unclaimed_public_name()
+              directory = Path(os.environ["GITHUB_WORKSPACE"]) / "publish-dist"
+              os.umask(0o077)
+              directory.mkdir()
+              for kind, filename in names.items():
+                  path = directory / filename
+                  download(receipt[kind], path)
+                  metadata(path, kind)
+              # Last-minute checks: a changed ref, release, or existing project
+              # since staging requires a new owner-reviewed publication decision.
+              verify_release(receipt)
+              require_unclaimed_public_name()
+              require({path.name for path in directory.iterdir()} == set(names.values()),
+                      "Unexpected staging contents.")
+              for kind, filename in names.items():
+                  path = directory / filename
+                  info = path.lstat()
+                  require(stat.S_ISREG(info.st_mode) and info.st_size == receipt[kind]["size"]
+                          and hashlib.sha256(path.read_bytes()).hexdigest() == receipt[kind]["sha256"],
+                          "Staged file no longer equals the accepted bytes.")
+              print("Approved commit and exactly two retained first Beta packages verified.")
+              with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+                  summary.write(f"Accepted commit: {receipt['sha']}\n")
+                  for kind, filename in names.items():
+                      summary.write(f"- {filename}: {receipt[kind]['size']} bytes; SHA-256 {receipt[kind]['sha256']}\n")
+
+          try:
+              main()
+          except (HTTPError, URLError, OSError, ValueError, TypeError, KeyError, AttributeError,
+                  tarfile.TarError, zipfile.BadZipFile):
+              # Never print a signed redirect URL, credentials, response body
+              # or a malformed externally supplied receipt.
+              raise SystemExit("Publication preflight could not be completed safely.") from None
+          PY
+      - name: Publish exactly the verified Beta distributions to PyPI (OIDC)
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # verified v1.14.3 pin
+        with:
+          packages-dir: publish-dist/
+          verify-metadata: true
+          skip-existing: false
+          print-hash: true
+          attestations: true
