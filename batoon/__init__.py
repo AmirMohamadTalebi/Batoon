@@ -5,7 +5,7 @@ from .filter_spec import FilterSpec
 from .forms import FormField, FormResult
 from .form_schema import FormIssue, FormSchema, FormSchemaResult
 from .date_range import DateRangeResult, validate_date_range
-from .workflow_spec import WorkflowSpec
+from .workflow_spec import WorkflowCaseReport, WorkflowSpec
 from .app import App
 from .callback_revision import CallbackRevision, CallbackRevisionResult
 from .inline_menu_binding import InlineMenuBinding, InlineMenuResult
@@ -63,7 +63,7 @@ __all__ = [
     "FormIssue", "FormSchema", "FormSchemaResult",
     "DateRangeResult", "validate_date_range",
     "SQLiteWebhookReceiptStore", "WebhookClaim", "WebhookReceiptCounts", "WebhookReceiptHandle", "WebhookReceiptStatus", "WebhookDispatchOutcome",
-    "WorkflowSpec", "ActionSpec", "FilterSpec", "CallbackLane", "CallbackRouteExplanation", "CommandRoute", "CommandRouteExplanation", "MessageLane", "RouteManifest", "RouteSummary",
+    "WorkflowSpec", "WorkflowCaseReport", "ActionSpec", "FilterSpec", "CallbackLane", "CallbackRouteExplanation", "CommandRoute", "CommandRouteExplanation", "MessageLane", "RouteManifest", "RouteSummary",
     "LabeledPrice", "MessageHandle",
     "LocaleCatalog",
     "MediaGroupBuffer", "MediaGroupItem",

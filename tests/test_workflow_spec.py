@@ -145,3 +145,89 @@ class WorkflowSpecTests(unittest.TestCase):
             self.assertEqual(restored.preview(sample(None))["action"]["text"],"سلام 👋")
             for attr in ("execute","run","send","compile","dispatch"):
                 self.assertFalse(hasattr(restored,attr))
+
+    def test_check_cases_reports_first_match_and_literal_action_regressions(self):
+        general = bt.ActionSpec.reply_text("private-answer")
+        specific = bt.ActionSpec.reply_text("ویژه")
+        spec = bt.WorkflowSpec.from_rules(
+            (bt.FilterSpec.text_contains("سلام"), general),
+            (bt.FilterSpec.text_exact("سلام 👋"), specific),
+        )
+        cases = ((sample("سلام 👋"), 1, general), (sample("bye"), None, None),
+                 (sample("سلام 👋"), 2, specific), (sample("سلام"), 1, specific),
+                 (sample("bye"), 16, specific), (sample("سلام"), None, None))
+        report = spec.check_cases(*cases)
+        self.assertEqual((report.total, report.passed, report.ok), (6, 2, False))
+        self.assertEqual(report.mismatches, ((3,"rule"),(4,"action"),(5,"rule"),(6,"rule")))
+        self.assertNotIn("private-answer", repr(report))
+        self.assertNotIn("سلام", repr(report))
+        self.assertTrue(spec.check_cases(*cases[:2]).ok)
+        self.assertEqual(spec.check_cases(*cases[:2]).mismatches, ())
+        self.assertEqual(bt.WorkflowSpec.from_json(spec.to_json()).check_cases(*cases), report)
+
+    def test_check_cases_prevalidates_complete_batch_strictly(self):
+        action = bt.ActionSpec.reply_text("secret-text")
+        spec = bt.WorkflowSpec.from_rules((bt.FilterSpec.chat_type("private"), action))
+        good = (sample("x"), 1, action)
+        invalid = ((sample("x"), True, action), (sample("x"), 0, action),
+                   (sample("x"), 17, action), (sample("x"), 1, None),
+                   (sample("x"), None, action), (sample("x"), 1, action.to_dict()),
+                   (sample("x"), 1, object.__new__(bt.ActionSpec)),
+                   (sample("x"), 1, action, None), [sample("x"), 1, action],
+                   (sample("\ud800"), 1, action), ({"text":"x"}, 1, action))
+        with patch.object(bt.FilterSpec, "compile", side_effect=AssertionError("early evaluation")):
+            for bad in invalid:
+                with self.assertRaises(ValueError) as ctx:
+                    spec.check_cases(good, bad)
+                self.assertNotIn("secret-text", str(ctx.exception))
+            with self.assertRaises(ValueError):
+                spec.check_cases()
+            with self.assertRaises(ValueError):
+                spec.check_cases(*([good] * 65))
+        self.assertEqual(spec.check_cases(*([good] * 64)).passed, 64)
+
+    def test_check_cases_uses_first_match_once_and_is_pure(self):
+        action = bt.ActionSpec.reply_text("first")
+        spec = bt.WorkflowSpec.from_rules((bt.FilterSpec.text_exact("x"), action),
+                                         (bt.FilterSpec.chat_type("private"), action))
+        def unexpected(*a, **kw):
+            raise AssertionError("unexpected execution or later evaluation")
+        with ExitStack() as stack:
+            for path in ("builtins.open", "socket.socket", "sqlite3.connect", "os.getenv",
+                         "batoon.Bot.__init__", "batoon.Bot.call", "batoon.App.dispatch",
+                         "batoon.Router.dispatch", "batoon.Message.reply",
+                         "batoon.ActionSpec.preview", "batoon.filters.chat_type"):
+                stack.enter_context(patch(path, side_effect=unexpected))
+            with patch.object(bt.FilterSpec, "compile", autospec=True,
+                              side_effect=bt.FilterSpec.compile) as compile_rule:
+                report = spec.check_cases((sample("x"), 1, action), (sample("x"), 1, action))
+            self.assertTrue(report.ok)
+            self.assertEqual(compile_rule.call_count, 2)
+
+    def test_check_case_report_immutable_and_detached(self):
+        action = bt.ActionSpec.reply_text("expected")
+        spec = bt.WorkflowSpec.from_rules((bt.FilterSpec.text_exact("x"), action))
+        fixture = sample("x")
+        report = spec.check_cases((fixture, 1, action))
+        fixture["text"] = "changed"
+        self.assertTrue(report.ok)
+        with self.assertRaises(FrozenInstanceError):
+            report.total = 7
+        with self.assertRaises(TypeError):
+            bt.WorkflowCaseReport()
+        with self.assertRaises(TypeError):
+            report.__init__()
+        with self.assertRaises(TypeError):
+            report.__setstate__([99, 99, ()])
+        self.assertEqual((report.total, report.passed, report.mismatches), (1,1,()))
+
+    def test_check_cases_rejects_custom_workflow_without_invoking_override(self):
+        class CustomWorkflow(bt.WorkflowSpec):
+            def _matching_rules(self, fixture):
+                raise AssertionError("custom evaluation")
+        action = bt.ActionSpec.reply_text("x")
+        spec = CustomWorkflow.from_rules((bt.FilterSpec.text_exact("x"), action))
+        with self.assertRaises(TypeError):
+            spec.check_cases((sample("x"), 1, action))
+        with self.assertRaisesRegex(AssertionError, "custom evaluation"):
+            spec.preview(sample("x"))

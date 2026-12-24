@@ -842,3 +842,12 @@ def use_inline_menu_binding(bot: bt.Bot, callback: bt.CallbackQuery) -> None:
     result = assert_type(binding.decode(callback), bt.InlineMenuResult)
     assert_type(result.value, int | None)
     assert_type(result.ok, bool)
+
+
+def use_workflow_cases(spec: bt.WorkflowSpec) -> None:
+    from typing import Literal
+    report = assert_type(spec.check_cases(({"text": "سلام", "chat_type": "private"}, 1, bt.ActionSpec.reply_text("سلام"))), bt.WorkflowCaseReport)
+    assert_type(report.total, int)
+    assert_type(report.passed, int)
+    assert_type(report.ok, bool)
+    assert_type(report.mismatches, tuple[tuple[int, Literal["rule", "action"]], ...])

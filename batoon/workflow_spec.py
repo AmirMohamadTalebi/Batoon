@@ -2,7 +2,7 @@
 import json
 from collections.abc import Iterator
 from dataclasses import dataclass, field
-from typing import Any, Self, cast
+from typing import Any, Literal, Self, cast
 
 from .action_spec import ActionSpec, _action_palette, _json_nesting_is_bounded
 from .filter_spec import FilterSpec, _CHAT_TYPES, _MAX_FILTER_JSON_DEPTH, _MEDIA_KINDS, _filter_palette, _media_kind_list
@@ -11,6 +11,8 @@ from .models import Message, WebAppData, _MediaKind
 
 _MAX_FIXTURE_TEXT = 4096
 _MAX_RULES = 16
+_MAX_CASES = 64
+_CaseMismatch = Literal["rule", "action"]
 _MAX_JSON_BYTES = 512 * 1024
 _MAX_WORKFLOW_JSON_DEPTH = _MAX_FILTER_JSON_DEPTH + 3  # Workflow object, rules array and rule object.
 
@@ -63,6 +65,42 @@ class _MessageFixture:
             raise ValueError("Invalid synthetic Mini App data.")
         media = _media_kind_list(obj.get("media_types", []), allow_empty=True)
         return cls(text, _ChatFixture(chat_type), WebAppData(web_data) if web_data is not None else None, media)
+
+
+@dataclass(frozen=True, slots=True, init=False)
+class WorkflowCaseReport:
+    """Only counts and 1-based mismatches for local synthetic cases."""
+
+    total: int
+    passed: int
+    mismatches: tuple[tuple[int, _CaseMismatch], ...]
+
+    def __init__(self) -> None:
+        raise TypeError("Use WorkflowSpec.check_cases to obtain a report.")
+
+    @classmethod
+    def _create(cls, total: int, mismatches: tuple[tuple[int, _CaseMismatch], ...]) -> Self:
+        result = object.__new__(cls)
+        object.__setattr__(result, "total", total)
+        object.__setattr__(result, "passed", total - len(mismatches))
+        object.__setattr__(result, "mismatches", mismatches)
+        return result
+
+    @property
+    def ok(self) -> bool:
+        return not self.mismatches
+
+    def __copy__(self) -> Self:
+        return self
+
+    def __deepcopy__(self, memo: object) -> Self:
+        return self
+
+    def __reduce_ex__(self, protocol: int) -> object:
+        raise TypeError("Workflow case reports cannot be serialized.")
+
+    def __setstate__(self, state: object) -> None:
+        raise TypeError("Workflow case reports cannot be restored.")
 
 
 @dataclass(frozen=True, slots=True, init=False)
@@ -167,3 +205,51 @@ class WorkflowSpec:
     def matching_rules(self, fixture: dict[str, Any]) -> tuple[int, ...]:
         """Return all 1-based matching positions for one synthetic sample, without actions."""
         return tuple(position for position, _ in self._matching_rules(_MessageFixture.parse(fixture)))
+
+
+    def check_cases(
+        self, *cases: tuple[dict[str, Any], int | None, ActionSpec | None],
+    ) -> WorkflowCaseReport:
+        """Check 1–64 synthetic first-match cases, without invoking handlers.
+
+        Each tuple is (fixture, expected 1-based rule or None, expected
+        ActionSpec or None). Validate every case before any comparison.
+        A mismatch reports only its case position and whether the rule or
+        action differed; a wrong rule takes precedence. No raw cases or
+        actions are retained in the report. Nothing is sent or authorized.
+        """
+        if type(self) is not WorkflowSpec:
+            raise TypeError("Workflow case checks require a native WorkflowSpec.")
+        if not 1 <= len(cases) <= _MAX_CASES:
+            raise ValueError("Workflow requires 1 to 64 synthetic cases.")
+        parsed: list[tuple[_MessageFixture, int | None, ActionSpec | None]] = []
+        for case in cases:
+            if type(case) is not tuple or len(case) != 3:
+                raise ValueError("Each workflow case must be a three-item tuple.")
+            fixture, position, action = case
+            sample = _MessageFixture.parse(fixture)
+            if position is None:
+                if action is not None:
+                    raise ValueError("Invalid expected workflow result.")
+                parsed.append((sample, None, None))
+                continue
+            if (type(position) is not int or not 1 <= position <= _MAX_RULES
+                    or type(action) is not ActionSpec):
+                raise ValueError("Invalid expected workflow result.")
+            try:
+                expected = ActionSpec.from_dict(action.to_dict())
+            except (AttributeError, TypeError, ValueError):
+                pass
+            else:
+                parsed.append((sample, position, expected))
+                continue
+            raise ValueError("Invalid expected workflow action.")
+        mismatches: list[tuple[int, _CaseMismatch]] = []
+        for index, (sample, expected_rule, expected_action) in enumerate(parsed, 1):
+            match = next(WorkflowSpec._matching_rules(self, sample), None)
+            rule_position, actual_action = match if match is not None else (None, None)
+            if rule_position != expected_rule:
+                mismatches.append((index, "rule"))
+            elif actual_action != expected_action:
+                mismatches.append((index, "action"))
+        return WorkflowCaseReport._create(len(parsed), tuple(mismatches))
