@@ -8,6 +8,7 @@ from .date_range import DateRangeResult, validate_date_range
 from .workflow_spec import WorkflowSpec
 from .app import App
 from .callback_revision import CallbackRevision, CallbackRevisionResult
+from .inline_menu_binding import InlineMenuBinding, InlineMenuResult
 from .callback_acknowledgement import CallbackAcknowledgement, CallbackAcknowledgementPhase
 from .web_app_json import WebAppJSONResult
 from .client import (
@@ -55,7 +56,7 @@ __all__ = [
     "FileDownloadBatch", "FileDownloadBatchPhase", "FileDownloadReceipt",
     "ProjectStores",
     "PollingRetryDecision", "explain_polling_retry",
-    "CallbackRevision", "CallbackRevisionResult",
+    "CallbackRevision", "CallbackRevisionResult", "InlineMenuBinding", "InlineMenuResult",
     "CallbackAcknowledgement", "CallbackAcknowledgementPhase",
     "WebAppJSONResult",
     "FormField", "FormResult",

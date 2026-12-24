@@ -834,3 +834,11 @@ def use_update_payload_info(payload: dict[str, Any]) -> None:
     info = assert_type(bt.inspect_update_payload(payload), bt.UpdatePayloadInfo)
     assert_type(info.update_id, int)
     assert_type(info.kind, Literal["message", "edited_message", "callback_query", "pre_checkout_query", "unknown"])
+
+
+def use_inline_menu_binding(bot: bt.Bot, callback: bt.CallbackQuery) -> None:
+    codec = bt.CallbackRevision("catalog", revision=2, minimum=0, maximum=3)
+    binding = bt.InlineMenuBinding(bot, chat_id=42, message_id=8, user_id=7, codec=codec)
+    result = assert_type(binding.decode(callback), bt.InlineMenuResult)
+    assert_type(result.value, int | None)
+    assert_type(result.ok, bool)
