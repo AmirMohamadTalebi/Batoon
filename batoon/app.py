@@ -128,8 +128,17 @@ class App:
 
     def command(
         self, name: str, *, aliases: str | Iterable[str] = (), filter: MessageFilter | None = None,
-        description: str | None = None,
+        description: str | None = None, replace_aliases: bool = False,
     ) -> Callable[[_MessageHandlerT], _MessageHandlerT]:
+        if type(replace_aliases) is not bool:
+            raise TypeError("replace_aliases must be a boolean.")
+        # Omit the new option when it is off, preserving old custom Router
+        # overrides as well as the existing description omission.
+        if replace_aliases:
+            if description is None:
+                return self.router.command(name, aliases=aliases, filter=filter, replace_aliases=True)
+            return self.router.command(name, aliases=aliases, filter=filter, description=description,
+                                       replace_aliases=True)
         if description is None:
             return self.router.command(name, aliases=aliases, filter=filter)
         return self.router.command(name, aliases=aliases, filter=filter, description=description)

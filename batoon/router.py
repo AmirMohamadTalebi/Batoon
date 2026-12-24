@@ -524,9 +524,23 @@ class Router:
 
     def command(
         self, name: str, *, aliases: str | Iterable[str] = (), filter: MessageFilter | None = None,
-        description: str | None = None,
+        description: str | None = None, replace_aliases: bool = False,
     ) -> Callable[[_MessageHandlerT], _MessageHandlerT]:
-        """Register a command, optionally giving it a public-facing menu description."""
+        """Register a command, optionally giving it a public-facing menu description.
+
+        By default omitted aliases keep their current registrations. With
+        replace_aliases=True, remove only omitted aliases whose current
+        recorded owner is this normalized primary command name. Promoted
+        primary commands and aliases reassigned to another primary are
+        retained unless explicitly requested as a new key. This is logical
+        name ownership, not handler or source-router identity; old aliases
+        still mapped to the name are included even if its primary key was
+        overwritten. Cleanup is local and nonrecursive. Explicit requested
+        keys retain the existing registration/overwrite behavior.
+        """
+        if type(replace_aliases) is not bool:
+            raise TypeError("replace_aliases must be a boolean.")
+
         def register(handler: _MessageHandlerT) -> _MessageHandlerT:
             primary = _command_registration_key(name, "Command name")
             if filter is not None and not _filters._has_message_matcher(filter):
@@ -548,6 +562,19 @@ class Router:
             keys = [primary]
             for alias in alias_names:
                 keys.append(_command_registration_key(alias, "Each command alias"))
+
+            # Complete existing validation (including the entire alias
+            # iterable) before removing any effective registration.
+            if replace_aliases:
+                requested = set(keys)
+                stale = tuple(
+                    key for key, owner in self._command_alias_of.items()
+                    if owner == primary and key not in requested
+                )
+                for key in stale:
+                    self._commands.pop(key, None)
+                    self._command_alias_of.pop(key, None)
+                    self._command_descriptions.pop(key, None)
 
             for key in keys:
                 self._commands[key] = (handler, filter)
