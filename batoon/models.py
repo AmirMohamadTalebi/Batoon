@@ -451,7 +451,15 @@ def _media_size(raw: dict[str, Any]) -> int | None:
 
 def _media_text(raw: dict[str, Any], key: str) -> str | None:
     value = raw.get(key)
-    return value if isinstance(value, str) else None
+    if not isinstance(value, str):
+        return None
+    # Malformed optional text (e.g. a lone surrogate from a JSON escape)
+    # must not prevent using the otherwise valid attachment.
+    try:
+        str.encode(value, "utf-8")
+    except UnicodeError:
+        return None
+    return value
 
 
 @dataclass(frozen=True, slots=True)

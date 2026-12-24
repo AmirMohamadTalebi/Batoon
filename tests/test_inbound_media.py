@@ -53,6 +53,21 @@ class InboundMediaTests(unittest.IsolatedAsyncioTestCase):
                                  (size, "  نمونه  ", "example/test"))
         self.assertFalse(self.bot.mock_calls)
 
+    async def test_unencodable_media_labels_do_not_discard_attachment(self):
+        invalid = "label\ud800"
+        raw = {**IDS, "duration": 3, "title": invalid, "mime_type": invalid,
+               "file_name": "  نمونه 🎧.m4a  "}
+        message = self.message(audio=raw)
+        self.assertIsNone(message.audio.title)
+        self.assertIsNone(message.audio.mime_type)
+        self.assertEqual(message.audio.file_name, raw["file_name"])
+        self.assertIs(message.raw["audio"], raw)
+        self.assertEqual(message.raw["audio"]["title"], invalid)
+        self.assertEqual(message.media_types, ("audio",))
+        self.assertFalse(self.bot.mock_calls)
+        await message.download_audio("example.m4a")
+        self.bot.download_file.assert_awaited_once_with(IDS["file_id"], "example.m4a", max_size=None)
+
     def test_voice_only_documented_fields_and_keeps_provider_extras(self):
         raw = {**IDS, "duration": 4, "future": "kept"}
         msg = self.message(voice=raw)
