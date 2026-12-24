@@ -1,6 +1,7 @@
 """One-read conversation queries with precise missing and falsy semantics."""
 
 from pathlib import Path
+import sys
 import tempfile
 import unittest
 from unittest.mock import AsyncMock, call
@@ -54,6 +55,22 @@ class StateReadConvenienceTests(unittest.IsolatedAsyncioTestCase):
                 await state.data_value(key)
             self.assertNotIn("private-key", str(caught.exception))
         self.assertEqual(store.mock_calls, [])
+
+    async def test_excessively_nested_state_rejection_has_no_original_error_context(self):
+        value = "synthetic-private-state"
+        for _ in range(sys.getrecursionlimit() + 10):
+            value = [value]
+        for store in (bt.MemoryStateStore(), bt.SQLiteStateStore(self.path, project_key="state-fixture")):
+            state = bt.BoundState(store, (42, 7))
+            await state.set("waiting", data={"count": 1})
+            for operation in (lambda: state.set("new", data={"nested": value}),
+                              lambda: state.update_data({"nested": value}),
+                              lambda: state.transition("waiting", "new", data={"nested": value})):
+                with self.assertRaisesRegex(ValueError, "nested too deeply") as caught:
+                    await operation()
+                self.assertIsNone(caught.exception.__context__)
+                self.assertIsNone(caught.exception.__cause__)
+                self.assertEqual(await state.get(), bt.ConversationState("waiting", {"count": 1}))
 
     async def test_builtin_stores_preserve_exact_stages_missing_falsy_and_detached_data(self):
         missing = object()

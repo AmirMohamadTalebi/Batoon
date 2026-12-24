@@ -337,7 +337,9 @@ def _encode_data(data: _StateData) -> str:
         _validate_json(data, set())
         return json.dumps(data, allow_nan=False)
     except RecursionError:
-        raise ValueError("State data is nested too deeply.") from None
+        pass
+    # A chained traceback can keep the caller's deeply nested state alive.
+    raise ValueError("State data is nested too deeply.")
 
 
 def _transition_data(expected: str | None, new_state: str, data: _StateData | None) -> tuple[str, str]:
