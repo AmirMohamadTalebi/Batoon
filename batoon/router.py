@@ -749,6 +749,8 @@ def _validate_polling_error_handler(on_error: PollingErrorHandler | None) -> Non
         return
     if not callable(on_error):
         raise TypeError("Polling on_error must be callable. Pass the handler itself, not its result.")
+    if _is_message_filter_factory(on_error):
+        raise TypeError("Polling on_error does not accept message filter factories. Pass an async error reporter.")
     _require_handler_arity(on_error, "Polling on_error", ("update_id", "error"))
 
 

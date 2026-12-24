@@ -67,6 +67,25 @@ class PollingLifecycleTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(bot.mock_calls, [])
         self.assertEqual(store.mock_calls, [])
 
+    async def test_filter_factories_cannot_be_polling_error_reporters(self):
+        bot = AsyncMock(spec=bt.Bot)
+        store = AsyncMock(spec=bt.OffsetStore)
+        app = bt.App(bot)
+        for start in (
+            lambda **options: bt.start_polling(bot, app.router, **options),
+            app.start,
+            lambda **options: asyncio.to_thread(bt.run_polling, bot, app.router, **options),
+            lambda **options: asyncio.to_thread(app.run, **options),
+        ):
+            for reporter in (
+                bt.filters.chat_ids, bt.filters.chat_threads, bt.filters.text_or_caption,
+                partial(bt.filters.chat_ids, -42), partial(bt.filters.text, starts_with="example"),
+            ):
+                with self.assertRaisesRegex(TypeError, "on_error does not accept message filter factories"):
+                    await start(offset_store=store, on_error=reporter)
+        self.assertEqual(bot.mock_calls, [])
+        self.assertEqual(store.mock_calls, [])
+
     async def test_invalid_direct_polling_router_fails_before_network_or_lease(self):
         class CustomRouter(bt.Router):
             pass
