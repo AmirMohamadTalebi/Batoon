@@ -2,7 +2,7 @@
 import asyncio
 from collections.abc import Awaitable
 from pathlib import Path
-from typing import assert_type
+from typing import Any, assert_type
 
 import batoon as bt
 
@@ -827,3 +827,10 @@ def use_album_download_prepare(buffer: bt.MediaGroupBuffer, bot: bt.Bot, destina
 
 def use_revision_observe(tracker: bt.MessageRevisionTracker, message: bt.Message) -> None:
     assert_type(tracker.observe(message), bt.MessageRevisionObservation)
+
+
+def use_update_payload_info(payload: dict[str, Any]) -> None:
+    from typing import Literal
+    info = assert_type(bt.inspect_update_payload(payload), bt.UpdatePayloadInfo)
+    assert_type(info.update_id, int)
+    assert_type(info.kind, Literal["message", "edited_message", "callback_query", "pre_checkout_query", "unknown"])

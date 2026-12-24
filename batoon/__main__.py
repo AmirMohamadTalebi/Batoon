@@ -481,6 +481,35 @@ def _doctor(variable: str | None, *, as_json: bool, parser: _CLIParser, check_to
     return 0 if configured and format_status != "malformed" else 1
 
 
+def _inspect_update() -> int:
+    from .update_payload import inspect_update_payload
+    from .webhook_body import _DEFAULT_MAX_BYTES, parse_webhook_body
+
+    status = "invalid"
+    kind: str | None = None
+    try:
+        stream = getattr(sys.stdin, "buffer", None)
+        if stream is None:
+            raise ValueError
+        body = bytearray()
+        limit = _DEFAULT_MAX_BYTES + 1
+        while len(body) < limit:
+            remaining = limit - len(body)
+            chunk = stream.read(remaining)
+            if type(chunk) is not bytes or len(chunk) > remaining:
+                raise ValueError
+            if not chunk:
+                break
+            body.extend(chunk)
+        info = inspect_update_payload(parse_webhook_body(bytes(body)))
+    except (OSError, ValueError, TypeError, AttributeError):
+        pass
+    else:
+        status, kind = "valid", info.kind
+    print(json.dumps({"status": status, "kind": kind}))
+    return 0 if status == "valid" else 1
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = _CLIParser(prog="python -m batoon", description="Offline Batoon project helpers.")
     parser.add_argument("--version", action="store_true", help="show the installed Batoon version")
@@ -511,13 +540,18 @@ def main(argv: Sequence[str] | None = None) -> int:
     project_check.add_argument("--check-import-shadowing", action="store_true",
                                help="inspect two known Batoon-named entries without importing them")
     project_check.add_argument("--json", action="store_true", help="print machine-readable layout status only")
+    inspect_update = commands.add_parser("inspect-update", allow_abbrev=False,
+                                         help="inspect one UTF-8 JSON update from binary stdin without dispatch")
+    inspect_update.redact_command = "inspect-update"
     arguments = list(sys.argv[1:] if argv is None else argv)
-    first_command = next((argument for argument in arguments if argument in {"init", "doctor", "project-check"}), None)
+    first_command = next((argument for argument in arguments if argument in {"init", "doctor", "project-check", "inspect-update"}), None)
     parser.redact_command = first_command
     args, extra = parser.parse_known_args(arguments)
     if extra:
         if args.command == "doctor":
             doctor.error("unrecognized arguments")
+        if args.command == "inspect-update":
+            inspect_update.error("unrecognized arguments")
         parser.error("unrecognized arguments")
 
     if args.version:
@@ -561,6 +595,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             project_check.error("supply a valid project directory")
         return _project_check(Path(args.directory), require_test=args.with_test, as_json=args.json,
                               check_import_shadowing=args.check_import_shadowing)
+    if args.command == "inspect-update":
+        return _inspect_update()
     parser.print_help()
     return 0
 

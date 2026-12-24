@@ -10,6 +10,7 @@ from .client import _reject_update_json_constant, _unique_json_object
 from .models import _raw_update_problem
 
 _MAX_BYTES = 4 * 1024 * 1024
+_DEFAULT_MAX_BYTES = 1024 * 1024
 _MAX_DEPTH = 32
 _MAX_INTEGER_DIGITS = 256
 
@@ -38,7 +39,7 @@ def _valid_unicode(value: object) -> bool:
     return True
 
 
-def parse_webhook_body(body: bytes, *, max_bytes: int = 1024 * 1024) -> dict[str, Any]:
+def parse_webhook_body(body: bytes, *, max_bytes: int = _DEFAULT_MAX_BYTES) -> dict[str, Any]:
     """Decode one already-read UTF-8 JSON object and validate its update structure.
 
     The caller owns transport read limits, HTTP authentication and dispatch.

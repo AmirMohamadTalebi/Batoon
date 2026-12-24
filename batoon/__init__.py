@@ -31,6 +31,7 @@ from .message_handle import MessageHandle
 from .locale import LocaleCatalog
 from .media_group_buffer import MediaGroupBuffer, MediaGroupItem
 from .webhook_body import parse_webhook_body
+from .update_payload import UpdatePayloadInfo, inspect_update_payload
 from .message_revision_tracker import MessageRevisionObservation, MessageRevisionTracker
 from .reply_choice_menu import ReplyChoiceMenu
 from .message_rate_gate import MessageRateDecision, MessageRateGate
@@ -65,7 +66,7 @@ __all__ = [
     "LabeledPrice", "MessageHandle",
     "LocaleCatalog",
     "MediaGroupBuffer", "MediaGroupItem",
-    "parse_webhook_body",
+    "parse_webhook_body", "UpdatePayloadInfo", "inspect_update_payload",
     "MessageRevisionObservation", "MessageRevisionTracker",
     "ReplyChoiceMenu",
     "MessageRateDecision", "MessageRateGate",

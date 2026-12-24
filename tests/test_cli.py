@@ -1022,3 +1022,65 @@ class CLITests(unittest.TestCase):
                 self.assertIn("Local token format: malformed", out)
                 self.assertIn("no Bale request was made", out)
                 self.assertNotIn(marker, out+err)
+
+    def test_inspect_update_binary_stdin_only_and_neutral_output(self):
+        marker = 'synthetic-private-update'
+        valid = b'{"update_id":123456789,"message":{"message_id":9,"chat":{"id":42},"text":"synthetic-private-update"}}'
+        unknown = b'{"update_id":123456789,"future":{"data":"synthetic-private-update"}}'
+        cases = [(valid, 'valid', 'message', 0), (unknown, 'valid', 'unknown', 0),
+                 (b'{"update_id":123456789,"update_id":2}', 'invalid', None, 1),
+                 (b'{"update_id":123456789,"message":{}}', 'invalid', None, 1),
+                 (b'\xffsynthetic-private-update', 'invalid', None, 1),
+                 (b'', 'invalid', None, 1), (b' '*(1024*1024+1), 'invalid', None, 1)]
+        def unexpected(*args, **kwargs):
+            raise AssertionError('inspect-update must not read token, files or connect')
+        with (patch.object(bt.Bot, '__init__', side_effect=unexpected),
+              patch.object(bt.Bot, 'from_env', side_effect=unexpected),
+              patch.object(httpx.AsyncClient, '__init__', side_effect=unexpected),
+              patch.object(Path, 'open', side_effect=unexpected),
+              patch.object(socket.socket, 'connect', side_effect=unexpected),
+              patch.object(cli, '_doctor', side_effect=unexpected)):
+            for body, status, kind, expected in cases:
+                stream = io.BytesIO(body)
+                with (patch.object(stream, 'read', wraps=stream.read) as read,
+                      patch.object(cli.sys, 'stdin', types.SimpleNamespace(buffer=stream))):
+                    code, out, err = self.call_local('inspect-update')
+                self.assertEqual([call.args for call in read.call_args_list], [(1024*1024+1,)] + ([(1024*1024+1-len(body),)] if 0 < len(body) < 1024*1024+1 else []))
+                self.assertEqual((code, err), (expected, ''))
+                self.assertEqual(json.loads(out), {'status': status, 'kind': kind})
+                self.assertNotIn(marker, out+err)
+                self.assertNotIn('123456789', out+err)
+
+    def test_inspect_update_unavailable_input_and_parser_privacy(self):
+        marker = 'synthetic-private-input'
+        unavailable = types.SimpleNamespace(buffer=types.SimpleNamespace(read=lambda n: marker))
+        broken = types.SimpleNamespace(buffer=io.BytesIO(b''))
+        broken.buffer.close()
+        for stream in (io.StringIO(marker), None, unavailable, broken):
+            with patch.object(cli.sys, 'stdin', stream):
+                code, out, err = self.call_local('inspect-update')
+            self.assertEqual((code, err), (1, ''))
+            self.assertEqual(json.loads(out), {'status':'invalid','kind':None})
+            self.assertNotIn(marker, out+err)
+        output, error = io.StringIO(), io.StringIO()
+        stream = io.BytesIO(b'{}')
+        with (contextlib.redirect_stdout(output), contextlib.redirect_stderr(error),
+              patch.object(stream, 'read', side_effect=AssertionError('unexpected stdin read')),
+              patch.object(cli.sys, 'stdin', types.SimpleNamespace(buffer=stream)),
+              self.assertRaises(SystemExit) as stopped):
+            cli.main(('inspect-update', '--input='+marker))
+        self.assertEqual(stopped.exception.code, 2)
+        self.assertEqual(output.getvalue(), '')
+        self.assertIn('Invalid inspect-update arguments.', error.getvalue())
+        self.assertNotIn(marker, error.getvalue())
+
+    def test_inspect_update_short_reads_wait_for_eof(self):
+        from unittest.mock import Mock
+        body = b'{"update_id":7,"future":{}}'
+        read = Mock(side_effect=[body[:12], body[12:], b''])
+        with patch.object(cli.sys, 'stdin', types.SimpleNamespace(buffer=types.SimpleNamespace(read=read))):
+            code, out, err = self.call_local('inspect-update')
+        self.assertEqual((code, err), (0, ''))
+        self.assertEqual(json.loads(out), {'status':'valid','kind':'unknown'})
+        cap = 1024*1024+1
+        self.assertEqual([call.args for call in read.call_args_list], [(cap,), (cap-12,), (cap-len(body),)])
