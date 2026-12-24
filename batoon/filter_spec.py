@@ -43,6 +43,10 @@ def _filter_palette() -> dict[str, Any]:
                   "choices": list(_MEDIA_KINDS), "min_items": 1, "max_items": 7, "unique_items": True},
         "exact": {"type": "boolean", "required": False, "default": False},
     }
+    operators["command_for"] = {
+        "username": {"type": "string", "required": True, "min_codepoints": 1, "max_codepoints": 128},
+        "include_unaddressed": {"type": "boolean", "required": False, "default": True},
+    }
     operators["chat_type"] = {
         "value": {"type": "string", "required": True, "choices": list(_CHAT_TYPES)},
     }
@@ -98,6 +102,16 @@ def _canonical(document: object) -> dict[str, Any]:
             if type(exact) is not bool:
                 raise ValueError("exact must be a boolean.")
             return {"op": op, "kinds": list(kinds), "exact": exact}
+        if op == "command_for":
+            if node.keys() not in ({"op", "username"}, {"op", "username", "include_unaddressed"}):
+                raise ValueError("command_for requires a username and optional include_unaddressed.")
+            username = node["username"]
+            if filters._bounded_sender_label(username) is None or not filters._is_bare_username(username):
+                raise ValueError("Command username must be a valid bounded bare username.")
+            include = node.get("include_unaddressed", True)
+            if type(include) is not bool:
+                raise ValueError("include_unaddressed must be a boolean.")
+            return {"op": op, "username": username, "include_unaddressed": include}
         if op == "chat_type":
             if (node.keys() != {"op", "value"} or type(node["value"]) is not str
                     or node["value"] not in _CHAT_TYPES):
@@ -142,6 +156,8 @@ def _compile(node: dict[str, Any]) -> filters.MessageFilter:
         return filters.text(ends_with=node["value"], ignore_case=node["ignore_case"])
     if op == "media_types":
         return filters.media_types(*node["kinds"], exact=node["exact"])
+    if op == "command_for":
+        return filters.command_for(node["username"], include_unaddressed=node["include_unaddressed"])
     if op == "chat_type":
         return filters.chat_type(node["value"])
     if op == "not":
@@ -209,6 +225,13 @@ class FilterSpec:
         """Describe a set of readable media kinds, not file data or authorization."""
         return cls({"schema_version": 1, "filter": {
             "op": "media_types", "kinds": list(kinds), "exact": exact,
+        }})
+
+    @classmethod
+    def command_for(cls, username: str, *, include_unaddressed: bool = True) -> Self:
+        """Describe a bounded local text command destination, not authentication."""
+        return cls({"schema_version": 1, "filter": {
+            "op": "command_for", "username": username, "include_unaddressed": include_unaddressed,
         }})
 
     @classmethod

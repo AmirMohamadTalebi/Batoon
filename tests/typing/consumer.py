@@ -1006,3 +1006,8 @@ async def use_message_handle_reply(handle: bt.MessageHandle) -> None:
 
 def use_state_for_update(app: bt.App, update: bt.Update) -> None:
     assert_type(app.state_for_update(update), bt.BoundState)
+
+
+def use_saved_command_for(message: bt.Message) -> None:
+    spec = assert_type(bt.FilterSpec.command_for("MyBot", include_unaddressed=False), bt.FilterSpec)
+    assert_type(spec.compile().matches(message), bool)
