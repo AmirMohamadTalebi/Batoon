@@ -337,6 +337,12 @@ def use_typed_media_filters() -> None:
     bt.filters.video(require_typed=1)  # type: ignore[arg-type]
 
 
+def use_passive_payment_filters(app: bt.App) -> None:
+    assert_type(bt.filters.invoice, bt.filters.MessageFilter)
+    assert_type(bt.filters.successful_payment & bt.filters.chat_id(82), bt.filters.MessageFilter)
+    app.on_message(bt.filters.successful_payment)
+
+
 def use_command_route_explanation(app: bt.App, router: bt.Router, message: bt.Message) -> None:
     report = assert_type(app.explain_command_route(message, username="MyBot"), bt.CommandRouteExplanation)
     assert_type(router.explain_command_route(message, edited=True), bt.CommandRouteExplanation)

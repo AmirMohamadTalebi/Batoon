@@ -393,6 +393,10 @@ unthreaded = MessageFilter(lambda message: (
 contact = MessageFilter(lambda message: message.contact is not None)
 location = MessageFilter(lambda message: message.location is not None)
 web_app_data = MessageFilter(lambda message: message.web_app_data is not None)
+# Passive typed event presence only. These filters do not verify a payment,
+# authenticate a receipt, answer a pre-checkout query, or make API requests.
+invoice = MessageFilter(lambda message: message.invoice is not None)
+successful_payment = MessageFilter(lambda message: message.successful_payment is not None)
 new_chat_members = MessageFilter(lambda message: bool(message.new_chat_members))
 left_chat_member = MessageFilter(lambda message: message.left_chat_member is not None)
 forum_topic_created = MessageFilter(lambda message: message.forum_topic_created is not None)
