@@ -546,7 +546,10 @@ class Bot:
             error_type = APIError
             if (
                 files is None
-                and method.casefold() in {"getfile", "sendphoto", "sendvideo", "senddocument"}
+                and method.casefold() in {
+                    "getfile", "sendphoto", "sendvideo", "senddocument",
+                    "sendaudio", "sendvoice", "sendanimation", "sendsticker",
+                }
                 and response.status_code in {200, 400, 404, 410}
                 and isinstance(description, str)
                 and description.casefold().strip().removeprefix("bad request:").strip().rstrip(".")

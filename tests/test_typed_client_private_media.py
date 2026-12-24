@@ -1,6 +1,7 @@
 """Deferred, synthetic transport checks for typed media and file requests."""
 import json
 from pathlib import Path
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -86,6 +87,41 @@ class TypedPrivateMediaTests(unittest.IsolatedAsyncioTestCase):
             with self.subTest(method=method.__name__), self.assertRaises(bt.FileUnavailableError) as missing:
                 await method(*args)
             self.assertEqual(missing.exception.description, "Bale file is unavailable.")
+
+    async def test_remote_audio_voice_animation_and_sticker_share_file_unavailable_error(self):
+        methods = (
+            (self.bot.send_audio, "sendAudio"),
+            (self.bot.send_voice, "sendVoice"),
+            (self.bot.send_animation, "sendAnimation"),
+            (self.bot.send_sticker, "sendSticker"),
+        )
+        self.respond = lambda request: httpx.Response(400, json={
+            "ok": False, "error_code": 400, "description": "Bad Request: File not found.",
+        })
+        for method, api_name in methods:
+            with self.subTest(method=api_name), self.assertRaises(bt.FileUnavailableError) as missing:
+                await method(4, "expired-file-ID")
+            self.assertEqual(missing.exception.description, "Bale file is unavailable.")
+            self.assertEqual(missing.exception.status_code, 400)
+        self.assertEqual(
+            [request.url.path.rsplit("/", 1)[-1] for request, _ in self.calls],
+            [api_name for _, api_name in methods],
+        )
+
+        # A local upload or a generic failure is not proof of an unavailable
+        # remote file, even when it uses one of these same media methods.
+        with tempfile.TemporaryDirectory() as directory:
+            local = Path(directory, "voice.ogg")
+            local.write_bytes(b"synthetic upload")
+            with self.assertRaises(bt.APIError) as upload:
+                await self.bot.send_voice(4, local)
+        self.assertNotIsInstance(upload.exception, bt.FileUnavailableError)
+        self.respond = lambda request: httpx.Response(400, json={
+            "ok": False, "error_code": 400, "description": "Bad Request: Could not send file.",
+        })
+        with self.assertRaises(bt.APIError) as generic:
+            await self.bot.send_voice(4, "possibly-valid-file-ID")
+        self.assertNotIsInstance(generic.exception, bt.FileUnavailableError)
 
     async def test_unknown_delivery_has_no_transport_context_and_is_not_retried(self):
         def timeout(request):
