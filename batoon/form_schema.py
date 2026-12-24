@@ -142,6 +142,7 @@ class FormSchemaResult:
     _missing: tuple[str, ...] = field(repr=False)
     _unknown: tuple[str, ...] = field(repr=False)
     _issues: tuple[FormIssue, ...] = field(repr=False, compare=False)
+    _is_partial: bool = field(repr=False, compare=False)
 
     def __init__(self) -> None:
         raise TypeError("Use FormSchema.validate() to obtain a form schema result.")
@@ -150,13 +151,20 @@ class FormSchemaResult:
     def _create(
         cls, results: tuple[tuple[str, _Result], ...],
         missing: tuple[str, ...], unknown: tuple[str, ...], issues: tuple[FormIssue, ...],
+        *, is_partial: bool = False,
     ) -> Self:
         value = object.__new__(cls)
         object.__setattr__(value, "_results", results)
         object.__setattr__(value, "_missing", missing)
         object.__setattr__(value, "_unknown", unknown)
         object.__setattr__(value, "_issues", issues)
+        object.__setattr__(value, "_is_partial", is_partial)
         return value
+
+    @property
+    def is_partial(self) -> bool:
+        """Whether the caller validated only supplied fields, not completeness."""
+        return self._is_partial
 
     @property
     def results(self) -> dict[str, _Result]:
@@ -196,6 +204,8 @@ class FormSchemaResult:
     def values(self) -> dict[str, int | str]:
         """Fresh configured-order values only after the selected validation passes."""
         if not self.ok:
+            if self._is_partial:
+                raise ValueError("The supplied form fields must validate before accessing their values.")
             raise ValueError("The complete form must validate before accessing its values.")
         values: dict[str, int | str] = {}
         for key, result in self._results:
@@ -310,4 +320,5 @@ class FormSchema:
                 missing.append(key)
                 issues.append(FormIssue._create(key, "missing"))
         issues.extend(FormIssue._create(key, "unknown") for key in unknown)
-        return FormSchemaResult._create(tuple(results), tuple(missing), tuple(unknown), tuple(issues))
+        return FormSchemaResult._create(tuple(results), tuple(missing), tuple(unknown), tuple(issues),
+                                        is_partial=not require_all)

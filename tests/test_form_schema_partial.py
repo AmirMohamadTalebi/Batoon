@@ -88,3 +88,19 @@ class FormSchemaPartialTests(unittest.TestCase):
         schema = Custom({'name': bt.FormField.text()})
         self.assertEqual(schema.validate({'name': 'A'}).values, {'name': 'A'})
         self.assertTrue(schema.validate_partial({}).ok)
+
+    def test_explicit_partial_mode_metadata_does_not_change_value_equality(self):
+        schema = bt.FormSchema({"name": bt.FormField.text()})
+        partial = schema.validate_partial({"name": "A"})
+        full = schema.validate({"name": "A"})
+        self.assertTrue(partial.is_partial)
+        self.assertFalse(full.is_partial)
+        self.assertEqual(partial, full)
+        self.assertEqual(repr(partial), repr(full))
+        self.assertTrue(schema.validate_partial({}).is_partial)
+        self.assertFalse(schema.validate({}).is_partial)
+        invalid = schema.validate_partial({"name": None})
+        with self.assertRaisesRegex(ValueError, "supplied form fields"):
+            _ = invalid.values
+        with self.assertRaisesRegex(ValueError, "complete form"):
+            _ = schema.validate({}).values
