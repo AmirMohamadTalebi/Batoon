@@ -3,6 +3,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 import re
 from types import MappingProxyType
+from typing import Literal, Self
 
 _MAX_LOCALES = 32
 _MAX_KEYS = 128
@@ -52,6 +53,61 @@ def _key_size(key: str) -> int:
     if not key.strip() or any(ord(char) < 32 or ord(char) == 127 for char in key):
         raise ValueError("Locale catalog keys must be nonblank text without ASCII control characters.")
     return size
+
+
+_LocaleSource = Literal["exact", "primary", "default"]
+
+
+def _resolve_locale_messages(
+    translations: Mapping[str, Mapping[str, str]],
+    default_messages: Mapping[str, str],
+    key: str,
+    tag: str | None,
+) -> tuple[_LocaleSource, Mapping[str, str]]:
+    if tag is not None:
+        messages = translations.get(tag)
+        if messages is not None and key in messages:
+            return "exact", messages
+        primary = tag.split("-", 1)[0]
+        if primary != tag:
+            messages = translations.get(primary)
+            if messages is not None and key in messages:
+                return "primary", messages
+    return "default", default_messages
+
+
+@dataclass(frozen=True, slots=True, init=False)
+class LocaleCoverage:
+    """Counts of configured keys resolved by each local fallback source."""
+
+    exact: int
+    primary: int
+    default: int
+    total: int
+
+    def __init__(self) -> None:
+        raise TypeError("Use LocaleCatalog.coverage to obtain a report.")
+
+    @classmethod
+    def _create(cls, exact: int, primary: int, default: int) -> Self:
+        result = object.__new__(cls)
+        object.__setattr__(result, "exact", exact)
+        object.__setattr__(result, "primary", primary)
+        object.__setattr__(result, "default", default)
+        object.__setattr__(result, "total", exact + primary + default)
+        return result
+
+    def __copy__(self) -> Self:
+        return self
+
+    def __deepcopy__(self, memo: object) -> Self:
+        return self
+
+    def __reduce_ex__(self, protocol: int) -> object:
+        raise TypeError("Locale coverage reports cannot be serialized.")
+
+    def __setstate__(self, state: object) -> None:
+        raise TypeError("Locale coverage reports cannot be restored.")
 
 
 @dataclass(frozen=True, slots=True, init=False)
@@ -124,11 +180,26 @@ class LocaleCatalog:
         default_messages = self._translations[self.default]
         if key not in default_messages:
             raise KeyError("Locale catalog key is not configured.")
+        _, messages = _resolve_locale_messages(
+            self._translations, default_messages, key, _normalized_tag(language_code)
+        )
+        return messages[key]
+
+    def coverage(self, *, language_code: object = None) -> LocaleCoverage:
+        """Count exact, primary, and default resolutions of all configured keys.
+
+        Only the fallback source counts are retained, not text, keys, or the
+        language hint. This does not assess translation quality.
+        """
         tag = _normalized_tag(language_code)
-        if tag is not None:
-            primary = tag.split("-", 1)[0]
-            for candidate in (tag, primary):
-                messages = self._translations.get(candidate)
-                if messages is not None and key in messages:
-                    return messages[key]
-        return default_messages[key]
+        default_messages = self._translations[self.default]
+        exact = primary = default = 0
+        for key in default_messages:
+            source, _ = _resolve_locale_messages(self._translations, default_messages, key, tag)
+            if source == "exact":
+                exact += 1
+            elif source == "primary":
+                primary += 1
+            else:
+                default += 1
+        return LocaleCoverage._create(exact, primary, default)

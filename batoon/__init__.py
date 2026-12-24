@@ -31,7 +31,7 @@ from .models import (
 )
 from .invoices import LabeledPrice
 from .message_handle import MessageHandle
-from .locale import LocaleCatalog
+from .locale import LocaleCatalog, LocaleCoverage
 from .media_group_buffer import MediaGroupBuffer, MediaGroupItem
 from .webhook_body import parse_webhook_body
 from .update_payload import UpdatePayloadInfo, inspect_update_payload
@@ -67,7 +67,7 @@ __all__ = [
     "SQLiteWebhookReceiptStore", "WebhookClaim", "WebhookReceiptCounts", "WebhookReceiptHandle", "WebhookReceiptStatus", "WebhookDispatchOutcome",
     "WorkflowSpec", "WorkflowCaseReport", "ActionSpec", "FilterSpec", "CallbackLane", "CallbackRouteExplanation", "CommandRoute", "CommandRouteExplanation", "MessageLane", "RouteManifest", "RouteSummary",
     "LabeledPrice", "MessageHandle",
-    "LocaleCatalog",
+    "LocaleCatalog", "LocaleCoverage",
     "MediaGroupBuffer", "MediaGroupItem",
     "parse_webhook_body", "UpdatePayloadInfo", "inspect_update_payload",
     "MessageRevisionObservation", "MessageRevisionTracker",

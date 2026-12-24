@@ -904,3 +904,11 @@ def use_reply_choice_snapshot(menu: bt.ReplyChoiceMenu, record: bt.ConversationS
 async def use_message_handle_transfer(handle: bt.MessageHandle) -> None:
     assert_type(await handle.forward_to(43), bt.Message)
     assert_type(await handle.copy_to("43"), int)
+
+
+def use_locale_coverage(catalog: bt.LocaleCatalog, user: bt.User) -> None:
+    report = assert_type(catalog.coverage(language_code=user.language_code), bt.LocaleCoverage)
+    assert_type(report.exact, int)
+    assert_type(report.primary, int)
+    assert_type(report.default, int)
+    assert_type(report.total, int)

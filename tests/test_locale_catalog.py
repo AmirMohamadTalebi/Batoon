@@ -176,3 +176,53 @@ class LocaleCatalogTests(unittest.TestCase):
                 catalog.text(key)
             self.assertNotIn(missing, str(malformed.exception))
             self.assertIsNone(malformed.exception.__context__)
+
+    def test_coverage_counts_same_exact_primary_default_resolution(self):
+        catalog = bt.LocaleCatalog(translations(), default="EN")
+        for hint, expected in (
+            ("FA-ir", (2, 1, 2)), ("fa", (3, 0, 2)), ("fa-AF", (0, 3, 2)),
+            ("en", (5, 0, 0)), ("en-US", (1, 4, 0)), ("en-GB", (0, 5, 0)),
+            ("sr-Latn-ME", (0, 1, 4)), ("sr-Latn", (1, 0, 4)),
+            ("sr-Cyrl-RS", (1, 0, 4)), ("ar-EG", (0, 1, 4)), ("xy", (0, 0, 5)),
+        ):
+            with self.subTest(hint=hint):
+                report = catalog.coverage(language_code=hint)
+                self.assertEqual((report.exact, report.primary, report.default), expected)
+                self.assertEqual(report.total, 5)
+        self.assertEqual(catalog.text("empty", language_code="fa"), "")
+        self.assertEqual(catalog.text("empty", language_code="FA-ir"), " ")
+        self.assertFalse(self.bot.mock_calls)
+
+    def test_coverage_invalid_hint_neutral_and_regional_default(self):
+        class UnexpectedString(str):
+            def lower(self):
+                raise AssertionError("Should not invoke custom locale operations")
+
+        catalog = bt.LocaleCatalog(
+            {"en-US": {"private-key": "secret-answer", "b": ""}, "en": {"b": ""}, "fa": {}},
+            default="en-US"
+        )
+        for hint in (None, "fa_IR", " en-US", "private\ud800", True, [], UnexpectedString("en-US"), "fa"):
+            report = catalog.coverage(language_code=hint)
+            self.assertEqual((report.exact, report.primary, report.default, report.total), (0, 0, 2, 2))
+            self.assertNotIn("private-key", repr(report))
+            self.assertNotIn("secret-answer", repr(report))
+        report = catalog.coverage(language_code="en-GB")
+        self.assertEqual((report.exact, report.primary, report.default), (0, 1, 1))
+        self.assertEqual(catalog.coverage(language_code="EN-us").exact, 2)
+        self.assertFalse(self.bot.mock_calls)
+
+    def test_coverage_bounded_detached_immutable_report(self):
+        values = {"en": {f"k{i}": "x" for i in range(128)}, "fa": {"k0": ""}}
+        catalog = bt.LocaleCatalog(values, default="en")
+        values["fa"].clear()
+        report = catalog.coverage(language_code="fa")
+        self.assertEqual((report.exact, report.primary, report.default, report.total), (1, 0, 127, 128))
+        with self.assertRaises((AttributeError, TypeError)):
+            report.exact = 0
+        with self.assertRaises(TypeError):
+            bt.LocaleCoverage()
+        with self.assertRaises(TypeError):
+            report.__init__()
+        with self.assertRaises(TypeError):
+            report.__setstate__([])
