@@ -1173,8 +1173,9 @@ class Bot:
                 # supply already-decoded content with no recoverable raw count.
                 encoded = encoding != "identity"
                 target.parent.mkdir(parents=True, exist_ok=True)
-                with NamedTemporaryFile(dir=target.parent, suffix=".part", delete=False) as stream:
-                    temporary = Path(stream.name)
+                stream = NamedTemporaryFile(dir=target.parent, suffix=".part", delete=False)
+                temporary = Path(stream.name)
+                try:
                     received_size = 0
                     async for chunk in response.aiter_bytes():
                         received_size += len(chunk)
@@ -1185,10 +1186,24 @@ class Bot:
                             if (len(observed), observed) > (len(expected), expected):
                                 raise ResponseError("File download did not match Content-Length.")
                         stream.write(chunk)
-                if expected is not None:
-                    observed = str(response.num_bytes_downloaded if encoded else received_size)
-                    if expected != observed:
-                        raise ResponseError("File download did not match Content-Length.")
+                    if expected is not None:
+                        observed = str(response.num_bytes_downloaded if encoded else received_size)
+                        if expected != observed:
+                            raise ResponseError("File download did not match Content-Length.")
+                except BaseException as error:
+                    try:
+                        stream.close()
+                    except OSError:
+                        # A failed flush/close must not obscure the reason the
+                        # download stopped, or disclose the temporary filename.
+                        note = "Could not close the temporary download file."
+                        _add_cleanup_note(error, note)
+                        translated_error_notes.append(note)
+                    raise
+                else:
+                    # If the body succeeded, a close/flush failure is itself
+                    # the primary error: never publish a possibly partial file.
+                    stream.close()
             if os.name == "nt":
                 temporary.rename(target)
             else:

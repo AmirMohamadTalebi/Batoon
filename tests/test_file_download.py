@@ -356,6 +356,57 @@ class CompleteDownloadTests(unittest.IsolatedAsyncioTestCase):
                 part, = Path(root).iterdir()
                 self.assertEqual(part.suffix, ".part")
 
+    async def test_temporary_file_close_failure_preserves_download_error(self):
+        class Chunks(httpx.AsyncByteStream):
+            def __init__(self, failure):
+                self.failure = failure
+
+            async def __aiter__(self):
+                yield b"abc"
+                if self.failure is not None:
+                    raise self.failure
+
+        cases = (
+            (None, {}, 1, bt.FileTooLargeError),
+            (None, {"Content-Length": "5"}, None, bt.ResponseError),
+            (asyncio.CancelledError(), {}, None, asyncio.CancelledError),
+            (httpx.ReadError("private-network-details"), {}, None, bt.NetworkError),
+            (None, {}, None, OSError),
+        )
+        for failure, headers, max_size, expected in cases:
+            with self.subTest(expected=expected), tempfile.TemporaryDirectory() as root:
+                target = Path(root) / "saved.bin"
+                response = httpx.Response(200, headers=headers, stream=Chunks(failure))
+                closed = []
+
+                class CloseFails:
+                    def __init__(self, **options):
+                        self.stream = tempfile.NamedTemporaryFile(**options)
+                        self.name = self.stream.name
+
+                    def write(self, data):
+                        return self.stream.write(data)
+
+                    def close(self):
+                        self.stream.close()
+                        closed.append(True)
+                        raise OSError("private-close-details")
+
+                async with self.client(response) as http:
+                    with patch("batoon.client.NamedTemporaryFile", side_effect=CloseFails):
+                        with self.assertRaises(expected) as caught:
+                            await bt.Bot("SYNTHETIC", http_client=http).download_file(
+                                "demo", target, max_size=max_size,
+                            )
+                self.assertEqual(closed, [True])
+                self.assertIsNone(caught.exception.__context__)
+                if expected is not OSError:
+                    self.assertEqual(caught.exception.__notes__, [
+                        "Could not close the temporary download file.",
+                    ])
+                    self.assertNotIn("private-close-details", str(caught.exception))
+                self.assertEqual(list(Path(root).iterdir()), [])
+
     async def test_response_close_failure_keeps_original_download_error(self):
         for defaults in ({}, {"Range": "bytes=0-0"}):
             with self.subTest(defaults=defaults), tempfile.TemporaryDirectory() as root:
