@@ -584,3 +584,7 @@ def use_partial_form(schema: bt.FormSchema, patch: dict[str, str]) -> None:
     assert_type(result, bt.FormSchemaResult)
     if result.ok:
         assert_type(result.values, dict[str, int | str])
+
+
+async def use_get_if_stage(bound: bt.BoundState) -> None:
+    assert_type(await bound.get_if_stage("review"), bt.ConversationState | None)

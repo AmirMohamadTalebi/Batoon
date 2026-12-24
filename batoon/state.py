@@ -159,6 +159,16 @@ class BoundState:
         current = await self.get()
         return current is not None and current.state == name
 
+    async def get_if_stage(self, name: str) -> ConversationState | None:
+        """Return one validated snapshot only if its saved stage matches.
+
+        This read does not reserve the stage or make a later change atomic.
+        Use a conditional mutation when the stage must still match at write time.
+        """
+        _validate_state_name(name)
+        current = await self.get()
+        return current if current is not None and current.state == name else None
+
     async def is_any_stage(self, *names: str) -> bool:
         """Check multiple permitted stage names against one saved snapshot."""
         if not names:
