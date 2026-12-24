@@ -1,6 +1,7 @@
 """Deferred offline regressions for atomic message handler registration diagnostics."""
 import unittest
-from functools import wraps
+from functools import partial, wraps
+from types import coroutine
 from unittest.mock import AsyncMock
 
 import batoon as bt
@@ -71,3 +72,30 @@ class MessageHandlerRegistrationBoundaryTests(unittest.IsolatedAsyncioTestCase):
         await app.dispatch(self.event(index=2, edited=True))
         previous.assert_not_called()
         self.assertEqual([call.args[0] for call in sink.await_args_list], ["normal", "edited"])
+
+    async def test_plain_generators_cannot_replace_handlers_but_legacy_coroutines_work(self):
+        app = bt.App(self.bot)
+        existing, body = AsyncMock(), AsyncMock()
+        app.on_message(existing)
+        before = app.describe_routes()
+
+        def not_a_handler(*args):
+            body(*args)
+            yield None
+
+        for decorate in (app.on_message, app.command("sample"), app.callback("sample")):
+            for handler in (not_a_handler, partial(not_a_handler)):
+                with self.assertRaisesRegex(TypeError, "not a generator"):
+                    decorate(handler)
+        self.assertEqual(app.describe_routes(), before)
+        body.assert_not_called()
+        await app.dispatch(self.event())
+        existing.assert_awaited_once()
+
+        @coroutine
+        def generator_based_handler(message):
+            yield from body(message).__await__()
+
+        self.assertIs(app.on_message(generator_based_handler), generator_based_handler)
+        await app.dispatch(self.event(index=2))
+        body.assert_awaited_once()

@@ -3,7 +3,7 @@ from collections.abc import Awaitable, Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from enum import Enum
 from functools import partial
-from inspect import CO_ASYNC_GENERATOR, CO_VARARGS
+from inspect import CO_ASYNC_GENERATOR, CO_GENERATOR, CO_ITERABLE_COROUTINE, CO_VARARGS
 from types import FunctionType, MethodType
 from typing import Any, Literal, Protocol, TypedDict, TypeVar, overload
 
@@ -106,6 +106,9 @@ def _require_awaitable_signature(handler: object, label: str, arguments: tuple[s
     code = function.__code__
     if code.co_flags & CO_ASYNC_GENERATOR:
         raise TypeError(f"{label} must be awaitable, not an async generator. Use return instead of yield.")
+    # Unlike a generator-based coroutine, a plain generator cannot be awaited.
+    if code.co_flags & CO_GENERATOR and not (code.co_flags & CO_ITERABLE_COROUTINE):
+        raise TypeError(f"{label} must be awaitable, not a generator. Use return instead of yield.")
     if is_partial:
         return
     defaults = function.__defaults__
