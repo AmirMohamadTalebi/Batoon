@@ -35,6 +35,27 @@ class IncomingDataTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(malformed.user_id)
         self.assertIsNone(malformed.last_name)
 
+    def test_contact_full_name_uses_only_available_card_names(self):
+        for first, last, expected in (
+            ("  علی  ", " رضایی ", "علی رضایی"),
+            ("علی", None, "علی"),
+            ("  ", "رضایی", "رضایی"),
+            ("bad\ud800", "رضایی", "رضایی"),
+            ("", "  ", None),
+        ):
+            with self.subTest(expected=expected):
+                body = {"message_id": 12, "chat": {"id": 42},
+                        "from": {"id": 55, "first_name": "Sender"},
+                        "contact": {"phone_number": "00-SYNTHETIC", "first_name": first,
+                                    "last_name": last, "user_id": 17}}
+                message = bt.Message.from_dict(self.bot, body)
+                self.assertEqual(message.contact.full_name, expected)
+                self.assertEqual(message.contact.first_name, first)
+                self.assertEqual(message.sender.first_name, "Sender")
+                self.assertEqual(message.contact.user_id, 17)
+                self.assertIs(message.raw, body)
+        self.assertFalse(self.bot.mock_calls)
+
     def test_location_axes_zero_and_bounds(self):
         for lat, lon in ((0, 0), (12.5, -150.25), (90, -180), (-90, 180)):
             msg = self.message("location", {"latitude": lat, "longitude": lon, "extra": True})

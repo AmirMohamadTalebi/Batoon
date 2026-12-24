@@ -40,6 +40,11 @@ class Contact:
     last_name: str | None = field(default=None, repr=False)
     user_id: int | None = field(default=None, repr=False)
 
+    @property
+    def full_name(self) -> str | None:
+        """Display available contact name parts; never infer the sender or identity."""
+        return _join_name_parts(self.first_name, self.last_name)
+
 
 @dataclass(frozen=True, slots=True)
 class Location:
