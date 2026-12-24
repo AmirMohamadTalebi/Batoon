@@ -14,13 +14,14 @@ from .client import (APIError, Bot, NetworkError, ResponseError, _add_cleanup_no
                      _NATIVE_BOT_CALL, _NATIVE_BOT_GET_ME, _NATIVE_BOT_REQUEST,
                      _validated_update_batch, _webhook_info)
 from .filters import MessageFilter, _command_target_parts, _is_bare_username, _is_local_command_token
-from .keyboard import _check_callback_data
+from .keyboard import InlineButton, InlineKeyboard, InlineRow, _check_callback_data
+from .inline_keyboard_snapshot import _TextParser, _MAX_ROWS, _MAX_BUTTONS
 from .models import (BotCommand, CallbackQuery, Chat, Message, PreCheckoutQuery, Update, _has_mixed_update_types,
                      _raw_event_problem, _raw_update_problem, _valid_typed_callback, _valid_typed_message, _valid_update_id,
                      _valid_wire_identifier)
 from .offset_store import AdvancingOffsetStore, SQLiteOffsetStore, _check_next_offset, _check_sqlite_offset
 from .project_stores import ProjectStores
-from .route_manifest import CallbackLane, CallbackRouteExplanation, CommandRoute, CommandRouteExplanation, MessageLane, RouteManifest, RouteSummary
+from .route_manifest import CallbackLane, CallbackRouteExplanation, CommandRoute, CommandRouteExplanation, KeyboardRouteIssue, KeyboardRouteReport, MessageLane, RouteManifest, RouteSummary, _KeyboardIssueReason
 from .sqlite_state import SQLiteStateStore
 from .state import MemoryStateStore
 from .webhook_receipts import SQLiteWebhookReceiptStore
@@ -845,6 +846,65 @@ class Router:
             except ValueError:
                 return CallbackRouteExplanation._create("invalid_data", fallback, has_fallback)
         return CallbackRouteExplanation._create("unregistered", fallback, has_fallback)
+
+    def inspect_inline_keyboard(self, keyboard: InlineKeyboard) -> KeyboardRouteReport:
+        """Check configured routes for a bounded keyboard without executing any."""
+        if type(self) is not Router or type(keyboard) is not InlineKeyboard:
+            raise TypeError("Keyboard route inspection requires a native Router and InlineKeyboard.")
+        rows = getattr(keyboard, "_rows", None)
+        if type(rows) is not list:
+            raise TypeError("Invalid native inline keyboard rows.")
+        if len(rows) > _MAX_ROWS:
+            raise ValueError("Inline keyboard inspection exceeds its row limit.")
+        snapshot = tuple(rows[:_MAX_ROWS+1])
+        if len(snapshot) > _MAX_ROWS:
+            raise ValueError("Inline keyboard inspection exceeds its row limit.")
+        parser = _TextParser("Inline keyboard inspection")
+        positions: list[tuple[int, int, str | None]] = []
+        for row_number, row in enumerate(snapshot, 1):
+            if type(row) is not InlineRow:
+                raise TypeError("Inline keyboard inspection requires native rows.")
+            buttons = getattr(row, "buttons", None)
+            if type(buttons) is not tuple:
+                raise TypeError("Invalid native inline row buttons.")
+            if not 1 <= len(buttons) <= InlineRow.MAX_BUTTONS or len(positions) + len(buttons) > _MAX_BUTTONS:
+                raise ValueError("Inline keyboard inspection exceeds its button limit.")
+            for column, button in enumerate(buttons, 1):
+                if type(button) is not InlineButton:
+                    raise TypeError("Inline keyboard inspection requires native buttons.")
+                try:
+                    parser.text(button.text)
+                    for value in (button.callback_data, button.url, button.copy_value, button.web_app_url, button.style):
+                        if value is not None:
+                            parser.text(value)
+                    InlineButton.__post_init__(button)
+                    data = button.callback_data
+                except AttributeError:
+                    pass
+                else:
+                    positions.append((row_number, column, data))
+                    continue
+                raise ValueError("Inline keyboard inspection requires initialized buttons.")
+        exact = group = fallback = unhandled = noncallback = 0
+        issues: list[KeyboardRouteIssue] = []
+        for row_number, column, data in positions:
+            if data is None:
+                noncallback += 1
+                continue
+            explanation = Router.explain_callback_route(self, data)
+            if explanation.route == "exact":
+                exact += 1
+            elif explanation.route == "group":
+                group += 1
+            else:
+                reason = cast(_KeyboardIssueReason, explanation.reason)
+                if explanation.route == "fallback":
+                    fallback += 1
+                    issues.append(KeyboardRouteIssue._create(row_number, column, reason, "fallback"))
+                else:
+                    unhandled += 1
+                    issues.append(KeyboardRouteIssue._create(row_number, column, reason, None))
+        return KeyboardRouteReport._create(exact, group, fallback, unhandled, noncallback, tuple(issues))
 
     async def dispatch(
         self, bot: Bot, update: Update | dict[str, Any], *, username: str | None = None,

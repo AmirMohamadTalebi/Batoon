@@ -8,13 +8,14 @@ import httpx
 
 from .client import Bot, ResponseError, _add_cleanup_note
 from .filters import MessageFilter
+from .keyboard import InlineKeyboard
 from .command_menu_diff import CommandMenuDiff, _snapshot as _command_menu_snapshot
 from .models import (
     BotCommand, CallbackQuery, Chat, Message, Update, User,
     _raw_update_problem, _valid_callback_fields,
 )
 from .offset_store import SQLiteOffsetStore
-from .route_manifest import CallbackRouteExplanation, CommandRoute, CommandRouteExplanation, RouteManifest, RouteSummary
+from .route_manifest import CallbackRouteExplanation, CommandRoute, CommandRouteExplanation, KeyboardRouteReport, RouteManifest, RouteSummary
 from .router import (
     CallbackGroupHandler as CallbackGroupHandler, CallbackHandler as CallbackHandler,
     PreCheckoutHandler as PreCheckoutHandler, UnknownUpdateHandler,
@@ -352,6 +353,10 @@ class App:
     def explain_callback_route(self, data: str | None) -> CallbackRouteExplanation:
         """Explain native configured callback priority without executing it."""
         return self.router.explain_callback_route(data)
+
+    def inspect_inline_keyboard(self, keyboard: InlineKeyboard) -> KeyboardRouteReport:
+        """Check configured callback routes without sending the keyboard."""
+        return Router.inspect_inline_keyboard(self.router, keyboard)
 
     def callback_group(
         self, namespace: str,

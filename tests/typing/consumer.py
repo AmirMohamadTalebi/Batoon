@@ -1033,3 +1033,15 @@ def use_form_reply(draft: bt.FormDraft, message: bt.Message, bot: bt.Bot) -> Non
 async def use_handle_media_reply(handle: bt.MessageHandle, path: Path) -> None:
     assert_type(await handle.reply_media("document", path, caption="sample"), bt.Message)
     assert_type(await handle.reply_media("photo", "file_id"), bt.Message)
+
+
+def use_keyboard_route_inspection(router: bt.Router, app: bt.App, keyboard: bt.InlineKeyboard) -> None:
+    from typing import Literal
+    report = assert_type(router.inspect_inline_keyboard(keyboard), bt.KeyboardRouteReport)
+    assert_type(app.inspect_inline_keyboard(keyboard), bt.KeyboardRouteReport)
+    assert_type(report.total, int)
+    assert_type(report.issues, tuple[bt.KeyboardRouteIssue, ...])
+    for issue in report.issues:
+        assert_type(issue.row, int)
+        assert_type(issue.column, int)
+        assert_type(issue.route, Literal["fallback"] | None)

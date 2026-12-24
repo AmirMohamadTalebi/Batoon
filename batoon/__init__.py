@@ -48,7 +48,7 @@ from .command_tokens import CommandTokens
 from .command_options import CommandOptions, CommandOptionsResult
 from .offset_store import AdvancingOffsetStore, OffsetCheckpoint, SQLiteOffsetStore
 from .project_stores import ProjectStores
-from .route_manifest import CallbackLane, CallbackRouteExplanation, CommandRoute, CommandRouteExplanation, MessageLane, RouteManifest, RouteSummary
+from .route_manifest import CallbackLane, CallbackRouteExplanation, CommandRoute, CommandRouteExplanation, KeyboardRouteIssue, KeyboardRouteReport, MessageLane, RouteManifest, RouteSummary
 from .router import MessageRoute, OffsetStore, PollingRetryDecision, Router, RouterIncludeConflict, explain_polling_retry, run_polling, start_polling
 from .sqlite_state import SQLiteStateStore
 from .state import BoundState, ConversationState, InspectingStateStore, ConditionalClearStateStore, MergingTransitionStateStore, PruningTransitionStateStore, RemovingStateStore, UpdatingStateStore, MemoryStateStore, StateStore, TakenStateData, TakingTransitionStateStore, TransitionStateStore
@@ -67,7 +67,7 @@ __all__ = [
     "FormIssue", "FormSchema", "FormSchemaResult", "FormDraft", "FormDraftStep", "FormDraftReplyStep",
     "DateRangeResult", "validate_date_range",
     "SQLiteWebhookReceiptStore", "WebhookClaim", "WebhookReceiptCounts", "WebhookReceiptHandle", "WebhookReceiptStatus", "WebhookDispatchOutcome",
-    "WorkflowSpec", "WorkflowCaseReport", "ActionSpec", "FilterSpec", "CallbackLane", "CallbackRouteExplanation", "CommandRoute", "CommandRouteExplanation", "MessageLane", "RouteManifest", "RouteSummary",
+    "WorkflowSpec", "WorkflowCaseReport", "ActionSpec", "FilterSpec", "CallbackLane", "CallbackRouteExplanation", "CommandRoute", "CommandRouteExplanation", "KeyboardRouteIssue", "KeyboardRouteReport", "MessageLane", "RouteManifest", "RouteSummary",
     "LabeledPrice", "MessageHandle",
     "LocaleCatalog", "LocaleCoverage",
     "MediaGroupBuffer", "MediaGroupItem",

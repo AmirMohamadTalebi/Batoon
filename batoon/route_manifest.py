@@ -1,6 +1,6 @@
 """Read-only descriptions of configured routes, without executable objects."""
 from dataclasses import dataclass, field
-from typing import Any, Literal
+from typing import Any, Literal, Self
 
 
 @dataclass(frozen=True, slots=True)
@@ -63,6 +63,90 @@ class CallbackRouteExplanation:
 
     def __reduce_ex__(self, protocol: int) -> object:
         raise TypeError("Callback explanations cannot be serialized.")
+
+
+_KeyboardIssueReason = Literal["missing_data", "invalid_data", "unregistered"]
+
+
+@dataclass(frozen=True, slots=True, init=False)
+class KeyboardRouteIssue:
+    """One position without a dedicated callback route; no raw button data."""
+
+    row: int
+    column: int
+    reason: _KeyboardIssueReason
+    route: Literal["fallback"] | None
+
+    def __init__(self) -> None:
+        raise TypeError("Use Router.inspect_inline_keyboard to obtain route issues.")
+
+    @classmethod
+    def _create(
+        cls, row: int, column: int, reason: _KeyboardIssueReason, route: Literal["fallback"] | None,
+    ) -> Self:
+        result = object.__new__(cls)
+        object.__setattr__(result, "row", row)
+        object.__setattr__(result, "column", column)
+        object.__setattr__(result, "reason", reason)
+        object.__setattr__(result, "route", route)
+        return result
+
+    def __copy__(self) -> Self:
+        return self
+
+    def __deepcopy__(self, memo: object) -> Self:
+        return self
+
+    def __reduce_ex__(self, protocol: int) -> object:
+        raise TypeError("Keyboard route issues cannot be serialized.")
+
+    def __setstate__(self, state: object) -> None:
+        raise TypeError("Keyboard route issues cannot be restored.")
+
+
+@dataclass(frozen=True, slots=True, init=False)
+class KeyboardRouteReport:
+    """Counts of configured routes for one bounded local keyboard snapshot."""
+
+    exact: int
+    group: int
+    fallback: int
+    unhandled: int
+    noncallback: int
+    issues: tuple[KeyboardRouteIssue, ...]
+
+    def __init__(self) -> None:
+        raise TypeError("Use Router.inspect_inline_keyboard to obtain a report.")
+
+    @classmethod
+    def _create(
+        cls, exact: int, group: int, fallback: int, unhandled: int,
+        noncallback: int, issues: tuple[KeyboardRouteIssue, ...],
+    ) -> Self:
+        result = object.__new__(cls)
+        object.__setattr__(result, "exact", exact)
+        object.__setattr__(result, "group", group)
+        object.__setattr__(result, "fallback", fallback)
+        object.__setattr__(result, "unhandled", unhandled)
+        object.__setattr__(result, "noncallback", noncallback)
+        object.__setattr__(result, "issues", issues)
+        return result
+
+    @property
+    def total(self) -> int:
+        return self.exact + self.group + self.fallback + self.unhandled + self.noncallback
+
+    def __copy__(self) -> Self:
+        return self
+
+    def __deepcopy__(self, memo: object) -> Self:
+        return self
+
+    def __reduce_ex__(self, protocol: int) -> object:
+        raise TypeError("Keyboard route reports cannot be serialized.")
+
+    def __setstate__(self, state: object) -> None:
+        raise TypeError("Keyboard route reports cannot be restored.")
 
 
 @dataclass(frozen=True, slots=True)
