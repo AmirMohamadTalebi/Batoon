@@ -3,7 +3,7 @@ from collections.abc import Awaitable, Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from enum import Enum
 from functools import partial
-from inspect import CO_ASYNC_GENERATOR, CO_GENERATOR, CO_ITERABLE_COROUTINE, CO_VARARGS, CO_VARKEYWORDS
+from inspect import CO_ASYNC_GENERATOR, CO_GENERATOR, CO_ITERABLE_COROUTINE, CO_VARARGS, CO_VARKEYWORDS, getattr_static
 from types import FunctionType, MethodType
 from typing import Any, Literal, Protocol, TypedDict, TypeVar, overload
 
@@ -103,6 +103,13 @@ def _require_awaitable_signature(
     if type(function) is MethodType:
         function = function.__func__
         positional += 1
+    elif type(function) is not FunctionType and not issubclass(type(function), type):
+        # A regular Python __call__ on a callable instance has a known binding.
+        # Do not resolve descriptors, instance attributes, or user __signature__.
+        call_method = getattr_static(type(function), "__call__", None)
+        if type(call_method) is FunctionType:
+            function = call_method
+            positional += 1
     if type(function) is not FunctionType:
         return
     code = function.__code__

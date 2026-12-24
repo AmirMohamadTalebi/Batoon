@@ -186,6 +186,10 @@ class AtomicOffsetTests(unittest.IsolatedAsyncioTestCase):
             self.fail("An invalid offset store generator must not run")
             yield 1
 
+        class GeneratorMethod:
+            def __call__(self, *args):
+                yield from plain_generator(*args)
+
         bot = AsyncMock(spec=bt.Bot)
         app = bt.App(bot)
         for cls, method, incompatible in (
@@ -199,6 +203,8 @@ class AtomicOffsetTests(unittest.IsolatedAsyncioTestCase):
                 (partial(generator), "not an async generator"),
                 (plain_generator, "not a generator"),
                 (partial(plain_generator), "not a generator"),
+                (GeneratorMethod(), "not a generator"),
+                (partial(GeneratorMethod()), "not a generator"),
             ):
                 store = cls()
                 setattr(store, method, replacement)

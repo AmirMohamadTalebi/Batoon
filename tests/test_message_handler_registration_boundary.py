@@ -99,3 +99,49 @@ class MessageHandlerRegistrationBoundaryTests(unittest.IsolatedAsyncioTestCase):
         self.assertIs(app.on_message(generator_based_handler), generator_based_handler)
         await app.dispatch(self.event(index=2))
         body.assert_awaited_once()
+
+    async def test_callable_instance_preflight_keeps_valid_wrappers_without_resolving_descriptors(self):
+        app = bt.App(self.bot)
+        existing, sink = AsyncMock(), AsyncMock()
+        app.on_message(existing)
+
+        class BadArity:
+            async def __call__(self, message, required):
+                await sink(message, required)
+
+        class AsyncGenerator:
+            async def __call__(self, message):
+                await sink(message)
+                yield None
+
+        for handler, reason in ((BadArity(), "must accept"), (AsyncGenerator(), "not an async generator")):
+            with self.assertRaisesRegex(TypeError, reason):
+                app.on_message(handler)
+        await app.dispatch(self.event())
+        existing.assert_awaited_once()
+        sink.assert_not_called()
+
+        class Wrapper:
+            def __call__(self, message):
+                return sink("wrapper", message)
+
+        class InheritedWrapper(Wrapper):
+            pass
+
+        class CallDescriptor:
+            def __get__(self, instance, owner):
+                looked_up.append(instance)
+                return lambda message: sink("descriptor", message)
+
+        class Opaque:
+            __call__ = CallDescriptor()
+
+        looked_up = []
+        wrapper, opaque = InheritedWrapper(), Opaque()
+        self.assertIs(app.on_message(wrapper), wrapper)
+        await app.dispatch(self.event(index=2))
+        self.assertIs(app.on_message(opaque), opaque)
+        self.assertEqual(looked_up, [])
+        await app.dispatch(self.event(index=3))
+        self.assertEqual(looked_up, [opaque])
+        self.assertEqual([call.args[0] for call in sink.await_args_list], ["wrapper", "descriptor"])
