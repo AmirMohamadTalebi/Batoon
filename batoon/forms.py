@@ -1,0 +1,191 @@
+"""Small opt-in validators for ordinary message text, independent of routing/state."""
+from dataclasses import dataclass, field
+from typing import Generic, Literal, TypeVar, cast
+
+_ValueT = TypeVar("_ValueT", int, str)
+_Kind = Literal["integer", "text", "choice"]
+FormReason = Literal[
+    "missing", "not_text", "invalid_unicode", "input_too_large", "invalid_integer",
+    "out_of_range", "too_short", "too_long", "not_a_choice",
+]
+_REASONS = (
+    "missing", "not_text", "invalid_unicode", "input_too_large", "invalid_integer",
+    "out_of_range", "too_short", "too_long", "not_a_choice",
+)
+_MAX_INPUT_CHARS = 4096
+_MAX_INPUT_BYTES = 16 * 1024
+_MAX_INTEGER_DIGITS = 64
+_MAX_INTEGER = 10**_MAX_INTEGER_DIGITS - 1
+_MAX_CHOICES = 128
+_MAX_CHOICE_BYTES = 512 * 1024
+
+
+@dataclass(frozen=True, slots=True)
+class FormResult(Generic[_ValueT]):
+    """A result container; its repr never shows the value.
+
+    Only FormField.parse() applies a configured rule. Direct construction
+    checks type/reason consistency, not a field rule or authorization.
+    """
+
+    value: _ValueT | None = field(repr=False)
+    reason: FormReason | None
+
+    def __post_init__(self) -> None:
+        if self.reason is None:
+            if type(self.value) not in (int, str):
+                raise ValueError("A successful form result requires a text or integer value.")
+        elif type(self.reason) is not str or self.reason not in _REASONS or self.value is not None:
+            raise ValueError("A rejected form result requires a known reason and no value.")
+
+    @property
+    def ok(self) -> bool:
+        """True even for a legitimately accepted empty string or zero."""
+        return self.reason is None
+
+
+def _inspect_text(value: object) -> tuple[FormReason | None, int]:
+    if value is None:
+        return "missing", 0
+    if type(value) is not str:
+        return "not_text", 0
+    # Bound before encoding or trimming, not just the normalized result.
+    if len(value) > _MAX_INPUT_CHARS:
+        return "input_too_large", 0
+    try:
+        size = len(value.encode("utf-8"))
+    except UnicodeError:
+        return "invalid_unicode", 0
+    if size > _MAX_INPUT_BYTES:
+        return "input_too_large", 0
+    return None, size
+
+
+def _check_trim(trim: bool) -> None:
+    if type(trim) is not bool:
+        raise TypeError("Form field trim must be a boolean.")
+
+
+@dataclass(frozen=True, slots=True, init=False)
+class FormField(Generic[_ValueT]):
+    """A reusable, immutable validation rule; create through its three factories.
+
+    Pass ordinary message text explicitly (e.g. field.parse(message.text)).
+    This does not route commands/callbacks, answer messages, mutate state,
+    infer identity/permissions, or perform I/O. Invalid user input returns a
+    result, while invalid developer configuration raises a neutral exception.
+    Raw input is limited to 4096 Unicode code points and 16 KiB UTF-8 before
+    any optional whitespace trimming.
+    """
+
+    _kind: _Kind
+    _minimum: int = field(repr=False)
+    _maximum: int = field(repr=False)
+    _trim: bool = field(repr=False)
+    _choices: tuple[str, ...] = field(repr=False)
+
+    def __init__(self) -> None:
+        raise TypeError("Use FormField.integer(), FormField.text(), or FormField.choice().")
+
+    @staticmethod
+    def _create(
+        kind: _Kind, *, minimum: int, maximum: int, trim: bool, choices: tuple[str, ...] = (),
+    ) -> "FormField[int] | FormField[str]":
+        value = object.__new__(FormField)
+        object.__setattr__(value, "_kind", kind)
+        object.__setattr__(value, "_minimum", minimum)
+        object.__setattr__(value, "_maximum", maximum)
+        object.__setattr__(value, "_trim", trim)
+        object.__setattr__(value, "_choices", choices)
+        return cast("FormField[int] | FormField[str]", value)
+
+    @staticmethod
+    def integer(*, minimum: int, maximum: int, trim: bool = False) -> "FormField[int]":
+        """Inclusive signed integer bounds; optional ASCII +/- and Unicode decimal digits.
+
+        Human-entered integers may mix decimal digit scripts, include leading
+        zeroes, or have negative zero. Up to 64 digits are accepted. No implicit
+        trimming, NFKC, separator removal, or callback-format normalization.
+        """
+        _check_trim(trim)
+        if type(minimum) is not int or type(maximum) is not int:
+            raise TypeError("Form integer bounds must be integers.")
+        if not -_MAX_INTEGER <= minimum <= maximum <= _MAX_INTEGER:
+            raise ValueError("Form integer bounds must be ordered and fit 64 decimal digits.")
+        return cast("FormField[int]", FormField._create(
+            "integer", minimum=minimum, maximum=maximum, trim=trim,
+        ))
+
+    @staticmethod
+    def text(*, min_length: int = 1, max_length: int = 4096, trim: bool = False) -> "FormField[str]":
+        """Validate inclusive Unicode code-point length and preserve text unless trim is requested."""
+        _check_trim(trim)
+        if type(min_length) is not int or type(max_length) is not int:
+            raise TypeError("Form text length bounds must be integers.")
+        if not 0 <= min_length <= max_length <= _MAX_INPUT_CHARS:
+            raise ValueError("Form text length bounds must be ordered within 0 to 4096.")
+        return cast("FormField[str]", FormField._create(
+            "text", minimum=min_length, maximum=max_length, trim=trim,
+        ))
+
+    @staticmethod
+    def choice(choices: list[str] | tuple[str, ...], *, trim: bool = False) -> "FormField[str]":
+        """Choose from detached exact strings, with no case folding or fuzzy matching.
+
+        A provided empty string is a legitimate choice. When trim=True the
+        configured choices must already be stripped, so none is unreachable.
+        """
+        _check_trim(trim)
+        if type(choices) is not list and type(choices) is not tuple:
+            raise TypeError("Form choices must be a plain list or tuple of text.")
+        if not 1 <= len(choices) <= _MAX_CHOICES:
+            raise ValueError("Form choices must contain between 1 and 128 entries.")
+        total = 0
+        seen: set[str] = set()
+        detached: list[str] = []
+        for choice in choices:
+            if len(detached) >= _MAX_CHOICES:
+                raise ValueError("Form choices exceed their entry limit.")
+            reason, size = _inspect_text(choice)
+            if reason in ("missing", "not_text"):
+                raise TypeError("Form choices must be plain strings.")
+            if reason is not None:
+                raise ValueError("Form choices must contain bounded, valid UTF-8 text.")
+            if trim and choice != choice.strip():
+                raise ValueError("Form choices must be stripped when trim is enabled.")
+            if choice in seen:
+                raise ValueError("Form choices must be unique.")
+            total += size
+            if total > _MAX_CHOICE_BYTES:
+                raise ValueError("Form choices exceed their total UTF-8 byte limit.")
+            seen.add(choice)
+            detached.append(choice)
+        if not detached:
+            raise ValueError("Form choices must contain at least one entry.")
+        return cast("FormField[str]", FormField._create(
+            "choice", minimum=0, maximum=0, trim=trim, choices=tuple(detached),
+        ))
+
+    def parse(self, value: object) -> FormResult[_ValueT]:
+        """Validate one raw value and return a detached result without any side effect."""
+        reason, _ = _inspect_text(value)
+        if reason is not None:
+            return FormResult(value=None, reason=reason)
+        assert type(value) is str
+        text = value.strip() if self._trim else value
+        if self._kind == "integer":
+            digits = text[1:] if text.startswith(("+", "-")) else text
+            if not 1 <= len(digits) <= _MAX_INTEGER_DIGITS or not digits.isdecimal():
+                return FormResult(value=None, reason="invalid_integer")
+            number = int(text)
+            if not self._minimum <= number <= self._maximum:
+                return FormResult(value=None, reason="out_of_range")
+            return FormResult(value=cast(_ValueT, number), reason=None)
+        if self._kind == "text":
+            if len(text) < self._minimum:
+                return FormResult(value=None, reason="too_short")
+            if len(text) > self._maximum:
+                return FormResult(value=None, reason="too_long")
+        elif text not in self._choices:
+            return FormResult(value=None, reason="not_a_choice")
+        return FormResult(value=cast(_ValueT, text), reason=None)

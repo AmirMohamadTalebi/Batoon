@@ -215,3 +215,14 @@ def use_locale_catalog(user: bt.User) -> None:
     assert_type(catalog.default, str)
     assert_type(catalog.text("welcome", language_code=user.language_code), str)
     assert_type(catalog.text("welcome"), str)
+
+
+def use_form_inputs(message: bt.Message) -> None:
+    quantity = assert_type(bt.FormField.integer(minimum=0, maximum=10), bt.FormField[int])
+    result = assert_type(quantity.parse(message.text), bt.FormResult[int])
+    assert_type(result.value, int | None)
+    assert_type(result.ok, bool)
+    free_text = assert_type(bt.FormField.text(min_length=0), bt.FormField[str])
+    assert_type(free_text.parse(message.text).value, str | None)
+    choices = assert_type(bt.FormField.choice(("yes", "no")), bt.FormField[str])
+    assert_type(choices.parse(message.text), bt.FormResult[str])
