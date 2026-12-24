@@ -351,6 +351,20 @@ def verify_generated_project_layout(run, project):
     print("Verified installed project-check against the generated starter.", flush=True)
 
 
+def require_installed_unittest_report(result, *, expected_count=None):
+    """Preserve diagnostics and require an actual nonempty installed-wheel run."""
+    print(result.stdout, end="", flush=True)
+    print(result.stderr, end="", file=sys.stderr, flush=True)
+    result.check_returncode()
+    # unittest's own runner reports to stderr; a printed message from a test
+    # on stdout must not substitute for the runner's summary.
+    counts = re.findall(r"^Ran ([0-9]+) tests? in [0-9.]+s\s*$", result.stderr, re.MULTILINE)
+    if len(counts) != 1 or int(counts[0]) < 1:
+        raise ValueError("The installed-wheel unittest run did not report a nonempty suite.")
+    if expected_count is not None and int(counts[0]) != expected_count:
+        raise ValueError("The installed-wheel documentation exercise did not run exactly one test.")
+
+
 def smoke(scratch, wheelhouse, with_installed_full_suite, with_type_smoke, with_offline_bundle_smoke):
     env = clean_environment()
     project_metadata = tomllib.loads((REPO / "pyproject.toml").read_text(encoding="utf-8"))["project"]
@@ -389,9 +403,9 @@ def smoke(scratch, wheelhouse, with_installed_full_suite, with_type_smoke, with_
                    cwd=scratch, env=env, check=True, timeout=90)
     python = venv / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
 
-    def run(*args, cwd=scratch, capture=False, timeout=90):
+    def run(*args, cwd=scratch, capture=False, timeout=90, check=True):
         return subprocess.run([str(python), "-I", "-X", "utf8", *args],
-                              cwd=cwd, env=env, check=True, timeout=timeout,
+                              cwd=cwd, env=env, check=check, timeout=timeout,
                               capture_output=capture, text=True, encoding="utf-8")
 
     run(*offline_install_args("--find-links", str(wheelhouse), str(wheel)))
@@ -431,11 +445,9 @@ def smoke(scratch, wheelhouse, with_installed_full_suite, with_type_smoke, with_
         print("Running the documented offline echo exercise against the verified installed wheel.", flush=True)
         echoed = run("-m", "unittest", "discover", "-s", str(REPO / "tests"),
                      "-p", "test_docs_examples.py", "-k",
-                     "test_documented_offline_echo_does_not_need_a_token_or_source_checkout", "-v", capture=True)
-        report = echoed.stdout + echoed.stderr
-        print(report, end="", flush=True)
-        if not re.search(r"\bRan 1 test\b", report):
-            raise ValueError("The installed-wheel documentation exercise did not run exactly one test.")
+                     "test_documented_offline_echo_does_not_need_a_token_or_source_checkout", "-v",
+                     capture=True, check=False)
+        require_installed_unittest_report(echoed, expected_count=1)
 
     if with_type_smoke:
         run(*offline_install_args("--find-links", str(wheelhouse), "--requirement",
@@ -465,7 +477,9 @@ def smoke(scratch, wheelhouse, with_installed_full_suite, with_type_smoke, with_
         # A single discovery includes every library module and preserves intentional skips.
         # Run from scratch with the same isolated interpreter as the verified wheel probe.
         print("Running the full library suite against the verified installed wheel.", flush=True)
-        run("-m", "unittest", "discover", "-s", str(REPO / "tests"), "-v", timeout=240)
+        tested = run("-m", "unittest", "discover", "-s", str(REPO / "tests"), "-v",
+                     timeout=240, capture=True, check=False)
+        require_installed_unittest_report(tested)
 
 
 def main(argv=None):

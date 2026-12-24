@@ -1,6 +1,7 @@
 """Synthetic, deferred fixtures for exact candidate identity before installation."""
 from base64 import urlsafe_b64encode
 import csv
+from contextlib import redirect_stderr, redirect_stdout
 from hashlib import sha256
 from io import BytesIO, StringIO
 from pathlib import Path
@@ -13,7 +14,7 @@ import unittest
 from zipfile import ZipFile
 
 from sdist_smoke import SOURCE_ROOT_FILES, regular_files, verify_sdist
-from wheel_smoke import select_wheel, verify_wheel_artifact
+from wheel_smoke import require_installed_unittest_report, select_wheel, verify_wheel_artifact
 
 
 BETA = "1.0.0b1"
@@ -78,6 +79,30 @@ class ReleaseArtifactIdentityTests(unittest.TestCase):
 
     def verify_wheel(self, filename, data, license_bytes=LICENSE):
         verify_wheel_artifact(filename, data, BETA, license_bytes, ">=3.11", source_root=self.source)
+
+    def test_installed_suite_requires_one_nonempty_runner_report_and_preserves_diagnostics(self):
+        def report(status, stdout, stderr, *, count=None):
+            completed = subprocess.CompletedProcess(["unittest"], status, stdout, stderr)
+            with redirect_stdout(StringIO()) as output, redirect_stderr(StringIO()) as errors:
+                try:
+                    require_installed_unittest_report(completed, expected_count=count)
+                finally:
+                    self.assertEqual(output.getvalue(), stdout)
+                    self.assertEqual(errors.getvalue(), stderr)
+
+        report(0, "", "Ran 25 tests in 0.125s\n\nOK (skipped=2)\n")
+        report(0, "test output\n", "Ran 1 test in 0.001s\n\nOK\n", count=1)
+        for stdout, stderr in (
+            ("Ran 25 tests in 0.125s\n", "Ran 0 tests in 0.000s\n\nOK\n"),
+            ("Ran 25 tests in 0.125s\n", ""),
+            ("", "Ran 1 test in 0.001s\nRan 2 tests in 0.002s\nOK\n"),
+        ):
+            with self.subTest(stderr=stderr), self.assertRaisesRegex(ValueError, "nonempty suite"):
+                report(0, stdout, stderr)
+        with self.assertRaisesRegex(ValueError, "exactly one"):
+            report(0, "", "Ran 2 tests in 0.001s\n\nOK\n", count=1)
+        with self.assertRaises(subprocess.CalledProcessError):
+            report(1, "test output\n", "FAIL: synthetic failure\nRan 1 test in 0.001s\n")
 
     def test_exact_canonical_beta_wheel_and_sdist_pass_static_identity(self):
         self.verify_wheel(WHEEL_NAME, wheel_data())
