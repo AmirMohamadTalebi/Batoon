@@ -58,6 +58,25 @@ class TransitionTests(unittest.IsolatedAsyncioTestCase):
             reader = self.sqlite() if isinstance(stores[0], bt.SQLiteStateStore) else stores[0]
             self.assertEqual(await reader.get(7, 4), bt.ConversationState("moved", {"winner": second}))
 
+    async def test_start_if_missing_keeps_an_existing_conversation_untouched(self):
+        for stores in ((self.memory, self.memory), (self.sqlite(), self.sqlite())):
+            first, second = (bt.BoundState(store, (23, 40)) for store in stores)
+            results = await asyncio.gather(
+                first.start_if_missing("first", data={"answer": 0}),
+                second.start_if_missing("second", data={"answer": 1}),
+            )
+            self.assertEqual(sorted(results), [False, True])
+            index = results.index(True)
+            expected = bt.ConversationState(("first", "second")[index], {"answer": index})
+            self.assertEqual(await first.get(), expected)
+            self.assertFalse(await second.start_if_missing("restart", data={"answer": 2}))
+            self.assertEqual(await second.get(), expected)
+
+        legacy = AsyncMock(spec=bt.StateStore)
+        with self.assertRaisesRegex(NotImplementedError, "atomic"):
+            await bt.BoundState(legacy, (23, 40)).start_if_missing("first")
+        self.assertEqual(legacy.mock_calls, [])
+
     async def test_namespaces_and_validation_before_io(self):
         for store in (self.memory, self.disk):
             for expected, target, data in ((False, "next", {}), ("", "next", {}),

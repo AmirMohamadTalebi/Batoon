@@ -200,6 +200,10 @@ class BoundState:
             await self._store.transition(*key, expected, name, data=snapshot), "transition",
         )
 
+    async def start_if_missing(self, stage: str, *, data: _StateData | None = None) -> bool:
+        """Atomically start a new conversation only when no state exists."""
+        return await self.transition(None, stage, data=data)
+
     async def transition_merge(
         self, expected: str | None, new_state: str, *, data: _StateData | None = None,
     ) -> bool:
