@@ -499,6 +499,43 @@ class CompleteDownloadTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(calls, [("POST", "tapi.bale.ai"), ("GET", "tapi.bale.ai")])
                 self.assertFalse(target.parent.exists())
 
+    async def test_download_retry_delay_is_safe_metadata_not_an_automatic_retry(self):
+        async def hook(response):
+            response.raise_for_status()
+
+        cases = (
+            (429, " 0008 ", 8), (503, "12", 12), (404, "12", None),
+            (429, "0", None), (429, "8, 9", None), (503, "Wed, 21 Oct 2015 07:28:00 GMT", None),
+            (429, "9" * 100, None), (429, "synthetic-private-header", None),
+        )
+        for use_hook in (False, True):
+            for status, value, expected in cases:
+                with self.subTest(hook=use_hook, status=status, value=value), tempfile.TemporaryDirectory() as root:
+                    calls = []
+
+                    def serve(request):
+                        calls.append(request.method)
+                        if request.method == "POST":
+                            return httpx.Response(200, json={"ok": True, "result": {"file_path": "demo.bin"}})
+                        return httpx.Response(status, headers={"Retry-After": value})
+
+                    target = Path(root) / "new-directory" / "result.bin"
+                    async with httpx.AsyncClient(
+                        transport=httpx.MockTransport(serve),
+                        event_hooks={"response": [hook]} if use_hook else None,
+                        trust_env=False,
+                    ) as http:
+                        with self.assertRaises(bt.APIError) as caught:
+                            await bt.Bot("SYNTHETIC", http_client=http).download_file("demo", target)
+                    error = caught.exception
+                    self.assertEqual(error.status_code, status)
+                    self.assertEqual(error.retry_after, expected)
+                    self.assertIsNone(error.__context__)
+                    self.assertIsNone(error.__cause__)
+                    self.assertNotIn("synthetic-private-header", str(error))
+                    self.assertEqual(calls, ["POST", "GET"])
+                    self.assertFalse(target.parent.exists())
+
     async def test_impossible_destination_parent_fails_without_request(self):
         def unexpected(request):
             self.fail("must not contact the API when the output parent is a file")

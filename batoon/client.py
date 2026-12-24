@@ -116,11 +116,23 @@ def _remote_file_parts(value: object) -> list[str] | None:
     return None if any(part in {"", ".", ".."} for part in parts) else parts
 
 
-def _check_file_download_status(status: int) -> None:
+def _file_download_retry_after(response: httpx.Response) -> int | None:
+    if response.status_code not in {429, 503}:
+        return None
+    delay = response.headers.get("Retry-After", "").strip()
+    if not delay.isascii() or not delay.isdecimal():
+        return None
+    # Match APIError's positive delay-seconds contract. Do not interpret dates,
+    # combined fields or huge numbers from the server.
+    delay = delay.lstrip("0")
+    return int(delay) if 0 < len(delay) <= 10 else None
+
+
+def _check_file_download_status(status: int, *, retry_after: int | None = None) -> None:
     if status in {404, 410}:
         raise FileUnavailableError(status, None, "Bale file is unavailable.")
     if not 200 <= status < 300:
-        raise APIError(status, None, "Bale file download failed.")
+        raise APIError(status, None, "Bale file download failed.", retry_after=retry_after)
     if status != 200:
         raise ResponseError(f"Expected a complete file download (HTTP 200), got HTTP {status}.")
 
@@ -1073,6 +1085,7 @@ class Bot:
         temporary = None
         network_failed = False
         rejected_status = None
+        retry_after = None
         original_error: BaseException | None = None
         translated_error_notes: list[str] = []
         try:
@@ -1080,7 +1093,9 @@ class Bot:
             # Servers may still return an encoded representation; keep the
             # existing decoding and wire-length checks for those responses.
             async with self._stream_whole_file(url, translated_error_notes) as response:
-                _check_file_download_status(response.status_code)
+                _check_file_download_status(
+                    response.status_code, retry_after=_file_download_retry_after(response),
+                )
                 if "Content-Range" in response.headers:
                     raise ResponseError("A complete file download must not include Content-Range.")
                 length = response.headers.get("Content-Length")
@@ -1120,6 +1135,7 @@ class Bot:
         except httpx.HTTPStatusError as error:
             # A custom response hook can raise before the stream context is entered.
             rejected_status = error.response.status_code
+            retry_after = _file_download_retry_after(error.response)
         except httpx.RequestError:
             network_failed = True
         except BaseException as error:
@@ -1140,7 +1156,7 @@ class Bot:
         try:
             if rejected_status is not None:
                 # Do not chain the HTTPX exception; its URL includes the bot token.
-                _check_file_download_status(rejected_status)
+                _check_file_download_status(rejected_status, retry_after=retry_after)
                 raise ResponseError("The HTTP client rejected the file download response.")
             if network_failed:
                 raise NetworkError("Network error while downloading a Bale file.")
