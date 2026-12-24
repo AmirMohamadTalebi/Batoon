@@ -759,3 +759,9 @@ def use_remove_callbacks(menu: bt.InlineKeyboard) -> None:
 def use_media_file_size(message: bt.Message) -> None:
     assert_type(message.media_file_size(), int | None)
     assert_type(message.media_file_size("document"), int | None)
+
+
+async def use_callback_attached_actions(callback: bt.CallbackQuery) -> None:
+    assert_type(await callback.delete_attached_message(), bool)
+    assert_type(await callback.pin_attached_message(), bool)
+    assert_type(await callback.unpin_attached_message(), bool)

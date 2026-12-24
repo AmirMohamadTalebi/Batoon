@@ -1971,6 +1971,18 @@ class CallbackQuery:
         """Change or clear the attached message's inline keyboard."""
         return await self._require_attached_message().edit_reply_markup(reply_markup)
 
+    async def delete_attached_message(self) -> bool:
+        """Delete the attached message explicitly; does not answer the click."""
+        return await self._require_attached_message().delete()
+
+    async def pin_attached_message(self) -> bool:
+        """Pin the attached message explicitly; does not answer the click."""
+        return await self._require_attached_message().pin()
+
+    async def unpin_attached_message(self) -> bool:
+        """Unpin the attached message explicitly; does not answer the click."""
+        return await self._require_attached_message().unpin()
+
     @classmethod
     def from_dict(
         cls, bot: Bot, data: dict[str, Any], *, update_id: int | None = None,
