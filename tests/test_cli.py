@@ -612,8 +612,8 @@ class CLITests(unittest.TestCase):
                 self.assertEqual(self.call_local("init", str(project), *flags)[0], 0)
                 guide = (project / "README.md").read_text(encoding="utf-8")
                 suffix = " --with-test" if with_test else ""
-                self.assertIn(r"& '..\.venv\Scripts\python.exe' -m batoon project-check" + suffix + "\u0060", guide)
-                self.assertIn("'../.venv/bin/python' -m batoon project-check" + suffix + "\u0060", guide)
+                self.assertIn(r"& '..\.venv\Scripts\python.exe' -I -m batoon project-check" + suffix + "\u0060", guide)
+                self.assertIn("'../.venv/bin/python' -I -m batoon project-check" + suffix + "\u0060", guide)
                 code, out, err = self.call_local("project-check", str(project), *flags)
                 self.assertEqual((code, err), (0, ""))
                 self.assertIn("Layout status does not validate bot code.", out)
@@ -628,6 +628,36 @@ class CLITests(unittest.TestCase):
         self.assertEqual((code, err), (1, ""))
         self.assertIn("select the actual starter directory", out)
         self.assertNotIn("unknown private project", out)
+
+    def test_generated_layout_check_imports_venv_batoon_not_local_shadow(self):
+        virtual_env = self.root / ".venv"
+        venv.EnvBuilder(with_pip=False).create(virtual_env)
+        project = self.root / "project with a local module"
+        self.assertEqual(self.call_local("init", str(project), "--with-test")[0], 0)
+        (project / "batoon.py").write_text(
+            'raise AssertionError("project-local module must not execute")\n', encoding="utf-8",
+        )
+        python = virtual_env / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+        site_packages = Path(sysconfig.get_path("purelib", scheme="venv", vars={"base": str(virtual_env)}))
+        package_paths = list(dict.fromkeys((
+            str(PACKAGE_PARENT), str(Path(httpx.__file__).resolve().parents[1]),
+            sysconfig.get_path("purelib"), sysconfig.get_path("platlib"),
+        )))
+        (site_packages / "synthetic-runner-packages.pth").write_text(
+            "import sys; sys.path.extend(" + ascii(package_paths) + ")\n", encoding="ascii",
+        )
+        env = {**os.environ, "PYTHONPATH": str(project)}
+        for name in ("BALE_BOT_TOKEN", "PYTHONHOME"):
+            env.pop(name, None)
+        result = subprocess.run(
+            [python, "-I", "-m", "batoon", "project-check", "--with-test", "--json"],
+            cwd=project, env=env, capture_output=True, text=True, encoding="utf-8",
+            timeout=30, check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(result.stdout)
+        self.assertTrue(report["layout_ok"])
+        self.assertFalse(report["project_code_executed"])
 
     def test_project_check_reports_layout_without_opening_source_or_env(self):
         project = self.root / "synthetic-private-path"
