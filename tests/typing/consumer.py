@@ -1081,3 +1081,8 @@ def use_multi_select_callback(menu: bt.InlineMultiSelect, callback: bt.CallbackQ
     step = assert_type(menu.toggle_callback(callback, bot=bot, chat_id=42, message_id=8, user_id=7,
                                             next_revision=2), bt.InlineMultiSelectCallbackStep)
     assert_type(step.menu, bt.InlineMultiSelect | None)
+
+
+async def use_saved_album_reply(handle: bt.MessageHandle) -> None:
+    assert_type(await handle.reply_media_group([bt.AlbumPhoto("file_id"), bt.AlbumVideo("video_id")]),
+                list[bt.Message])

@@ -1,11 +1,13 @@
 """Explicit saved-message operations without fabricating an incoming message."""
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import FrozenInstanceError
 from enum import Enum
 from pathlib import Path
 from typing import Any, Literal, Self
 
+from .album import AlbumPhoto, AlbumVideo
 from .client import Bot, ResponseError, _check_sent_topic
 from .keyboard import InlineKeyboard, ReplyKeyboardMarkup, ReplyKeyboardRemove
 from .models import Chat, Message, _SendMarkup, _edit_bound_target, _reported_receipt_identity_conflicts, _validate_wire_text
@@ -175,6 +177,28 @@ class MessageHandle:
             sent = await self._bot.send_document(self.chat_id, media, **params)
             method = "sendDocument"
         return MessageHandle._validate_reply_receipt(self, sent, method)
+
+    async def reply_media_group(self, media: Sequence[AlbumPhoto | AlbumVideo]) -> list[Message]:
+        """Reply to a saved message with a native album, without a configured topic."""
+        if self.thread_id is not None:
+            raise ValueError("Saved album replies do not support a configured topic.")
+        if not isinstance(media, Sequence) or isinstance(media, (str, bytes, bytearray, memoryview)):
+            raise TypeError("media must be a sequence of AlbumPhoto or AlbumVideo items.")
+        items = tuple(media)
+        if not items:
+            raise ValueError("Add at least one photo or video to the album.")
+        sent = await self._bot.send_media_group(self.chat_id, items, reply_to_message_id=self.message_id)
+        if type(sent) is not list or len(sent) != len(items):
+            raise ResponseError("sendMediaGroup returned an unexpected message list.")
+        message_ids: set[int] = set()
+        for item in sent:
+            receipt = MessageHandle._validate_reply_receipt(self, item, "sendMediaGroup")
+            if type(receipt.raw) is not dict or receipt._bot is not self._bot:
+                raise ResponseError("sendMediaGroup returned an invalid saved-album receipt.")
+            if receipt.message_id in message_ids:
+                raise ResponseError("sendMediaGroup returned duplicate message IDs.")
+            message_ids.add(receipt.message_id)
+        return sent
 
     def _validate_reply_receipt(self, sent: Message, method: str) -> Message:
         if not issubclass(type(sent), Message) or type(sent.message_id) is not int:
