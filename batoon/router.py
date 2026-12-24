@@ -29,12 +29,14 @@ MessageHandler = Callable[[Message], Awaitable[None]]
 CallbackHandler = Callable[[CallbackQuery], Awaitable[None]]
 CallbackGroupHandler = Callable[[CallbackQuery, str], Awaitable[None]]
 PreCheckoutHandler = Callable[[PreCheckoutQuery], Awaitable[None]]
+UnknownUpdateHandler = Callable[[Update], Awaitable[None]]
 PollingErrorHandler = Callable[[int, Exception], Awaitable[None]]
 
 _MessageHandlerT = TypeVar("_MessageHandlerT", bound=MessageHandler)
 _CallbackGroupHandlerT = TypeVar("_CallbackGroupHandlerT", bound=CallbackGroupHandler)
 _CallbackHandlerT = TypeVar("_CallbackHandlerT", bound=CallbackHandler)
 _PreCheckoutHandlerT = TypeVar("_PreCheckoutHandlerT", bound=PreCheckoutHandler)
+_UnknownUpdateHandlerT = TypeVar("_UnknownUpdateHandlerT", bound=UnknownUpdateHandler)
 _MAX_RATE_LIMIT_WAIT = 60
 _MAX_POLL_RETRIES = 3
 _PARTIAL_PLACEHOLDER = getattr(functools, "Placeholder", None)
@@ -67,6 +69,10 @@ class _CallbackDecorator(Protocol):
 
 class _PreCheckoutDecorator(Protocol):
     def __call__(self, handler: _PreCheckoutHandlerT, /) -> _PreCheckoutHandlerT: ...
+
+
+class _UnknownUpdateDecorator(Protocol):
+    def __call__(self, handler: _UnknownUpdateHandlerT, /) -> _UnknownUpdateHandlerT: ...
 
 
 class OffsetStore(Protocol):
@@ -179,7 +185,7 @@ class RouterIncludeConflict:
 
     kind: Literal[
         "self", "source", "command", "callback", "callback_group",
-        "on_pre_checkout_query", "on_message", "on_edited_message", "on_callback",
+        "on_pre_checkout_query", "on_message", "on_edited_message", "on_callback", "on_unknown_update",
     ]
     count: int = 1
     command_names: tuple[str, ...] | None = field(default=None, repr=False)
@@ -200,6 +206,8 @@ def _include_error_message(conflict: RouterIncludeConflict) -> str:
         return f"Duplicate callback group ({conflict.count} conflicting namespaces)."
     if kind == "on_pre_checkout_query":
         return "Duplicate on_pre_checkout_query handler."
+    if kind == "on_unknown_update":
+        return "Duplicate on_unknown_update handler."
     return f"Duplicate {kind} fallback."
 
 
@@ -300,6 +308,7 @@ class Router:
         self._edited_message: MessageHandler | None = None
         self._filtered_edited_messages: list[tuple[MessageFilter, MessageHandler]] = []
         self._pre_checkout: PreCheckoutHandler | None = None
+        self._unknown_update: UnknownUpdateHandler | None = None
         self._callback: CallbackHandler | None = None
         self._callbacks_by_data: dict[str, CallbackHandler] = {}
         self._callback_groups: dict[str, CallbackGroupHandler] = {}
@@ -351,6 +360,8 @@ class Router:
             yield RouterIncludeConflict("on_edited_message")
         if self._callback is not None and other._callback is not None:
             yield RouterIncludeConflict("on_callback")
+        if getattr(self, "_unknown_update", None) is not None and getattr(other, "_unknown_update", None) is not None:
+            yield RouterIncludeConflict("on_unknown_update")
 
     def include_router(self, other: "Router") -> None:
         """Copy a configured Router's registrations, rejecting conflicts before changing this Router."""
@@ -375,6 +386,8 @@ class Router:
             self._callback = other._callback
         if other._pre_checkout is not None:
             self._pre_checkout = other._pre_checkout
+        if (unknown_handler := getattr(other, "_unknown_update", None)) is not None:
+            self._unknown_update = unknown_handler
         self._router_sources.update(other._router_sources)
 
     def route_summary(self) -> RouteSummary:
@@ -391,6 +404,7 @@ class Router:
             edited_message_fallback=self._edited_message is not None,
             callback_fallback=self._callback is not None,
             pre_checkout_handler=self._pre_checkout is not None,
+            unknown_update_handler=getattr(self, "_unknown_update", None) is not None,
         )
 
     def describe_routes(self, *, include_callback_data: bool = False) -> RouteManifest:
@@ -409,6 +423,7 @@ class Router:
                 tuple(range(1, len(self._filtered_edited_messages) + 1)), self._edited_message is not None,
             ),
             pre_checkout_registered=self._pre_checkout is not None,
+            unknown_update_registered=getattr(self, "_unknown_update", None) is not None,
             callbacks=CallbackLane(
                 len(self._callbacks_by_data), self._callback is not None,
                 tuple(self._callbacks_by_data) if include_callback_data else None,
@@ -687,6 +702,41 @@ class Router:
         return register(handler)
 
     @overload
+    def on_unknown_update(self) -> _UnknownUpdateDecorator: ...
+
+    @overload
+    def on_unknown_update(self, handler: _UnknownUpdateHandlerT) -> _UnknownUpdateHandlerT: ...
+
+    def on_unknown_update(
+        self, handler: UnknownUpdateHandler | Literal[_OmittedHandler.VALUE] = _OmittedHandler.VALUE,
+    ) -> UnknownUpdateHandler | _UnknownUpdateDecorator:
+        """Register one opt-in handler for accepted events with no supported lane.
+
+        A plain decoded payload with a valid update ID and no non-null known
+        event is unknown, even if it contains no extra fields. Opaque future
+        fields are not evidence of a supported Bale feature, and the unknown
+        Update has no bound Bot event model. For manually supplied built-in
+        Updates, the raw dictionary must be plain and its update_id, when
+        present, must equal the typed ID as an exact integer. The original raw
+        fields are untrusted; registration neither authenticates the event nor
+        automatically sends replies or logs the payload.
+        """
+        def register(unknown_handler: _UnknownUpdateHandlerT) -> _UnknownUpdateHandlerT:
+            if getattr(self, "_unknown_update", None) is not None:
+                raise ValueError("Duplicate on_unknown_update handler.")
+            if _is_message_filter_factory(unknown_handler) or isinstance(unknown_handler, MessageFilter):
+                raise TypeError("on_unknown_update does not accept message filters. Register an async Update handler instead.")
+            if not callable(unknown_handler):
+                raise TypeError("on_unknown_update expects an async handler.")
+            _require_awaitable_signature(unknown_handler, "on_unknown_update handler", ("update",))
+            self._unknown_update = unknown_handler
+            return unknown_handler
+
+        if handler is _OmittedHandler.VALUE:
+            return register
+        return register(handler)
+
+    @overload
     def on_callback(self) -> _CallbackDecorator: ...
 
     @overload
@@ -863,6 +913,15 @@ class Router:
             edited_handler, _ = self._select_message_handler(edited, edited=True)
             if edited_handler is not None:
                 await edited_handler(edited)
+        elif (type(update) is Update and type(update.raw) is dict
+              and (unknown_handler := getattr(self, "_unknown_update", None)) is not None
+              and update.kind == "unknown"):
+            # Preserve the old no-op for a manually constructed Update with an
+            # inconsistent supplied raw ID. Known typed lanes retain their
+            # established validation and do not fall through to this branch.
+            raw_id = update.raw.get("update_id", update.update_id)
+            if type(raw_id) is int and raw_id == update.update_id:
+                await unknown_handler(update)
 
 
 def _validate_polling_timeout(timeout: int) -> None:

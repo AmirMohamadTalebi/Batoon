@@ -16,10 +16,10 @@ from .offset_store import SQLiteOffsetStore
 from .route_manifest import CallbackRouteExplanation, CommandRoute, CommandRouteExplanation, RouteManifest, RouteSummary
 from .router import (
     CallbackGroupHandler as CallbackGroupHandler, CallbackHandler as CallbackHandler,
-    PreCheckoutHandler as PreCheckoutHandler,
+    PreCheckoutHandler as PreCheckoutHandler, UnknownUpdateHandler,
     MessageHandler, MessageRoute, OffsetStore, PollingErrorHandler, Router, RouterIncludeConflict,
     _CallbackGroupHandlerT, _CallbackHandlerT, _MessageDecorator, _MessageHandlerT,
-    _PreCheckoutHandlerT, _OmittedHandler, _CallbackDecorator, _PreCheckoutDecorator, _managed_polling, _rate_limit_options, _require_no_running_loop, run_polling,
+    _PreCheckoutHandlerT, _UnknownUpdateHandlerT, _OmittedHandler, _CallbackDecorator, _PreCheckoutDecorator, _UnknownUpdateDecorator, _managed_polling, _rate_limit_options, _require_no_running_loop, run_polling,
 )
 from .sqlite_state import SQLiteStateStore
 from .project_stores import ProjectStores
@@ -331,6 +331,20 @@ class App:
         if handler is _OmittedHandler.VALUE:
             return self.router.on_pre_checkout_query()
         return self.router.on_pre_checkout_query(handler)
+
+    @overload
+    def on_unknown_update(self) -> _UnknownUpdateDecorator: ...
+
+    @overload
+    def on_unknown_update(self, handler: _UnknownUpdateHandlerT) -> _UnknownUpdateHandlerT: ...
+
+    def on_unknown_update(
+        self, handler: UnknownUpdateHandler | Literal[_OmittedHandler.VALUE] = _OmittedHandler.VALUE,
+    ) -> UnknownUpdateHandler | _UnknownUpdateDecorator:
+        """Opt into accepted unknown events; neither authenticate nor reply automatically."""
+        if handler is _OmittedHandler.VALUE:
+            return self.router.on_unknown_update()
+        return self.router.on_unknown_update(handler)
 
     @overload
     def on_callback(self) -> _CallbackDecorator: ...

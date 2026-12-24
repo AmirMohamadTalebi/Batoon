@@ -96,6 +96,7 @@ class RouteSummary:
     edited_message_fallback: bool
     callback_fallback: bool
     pre_checkout_handler: bool
+    unknown_update_handler: bool = field(default=False, kw_only=True, repr=False)
 
     @property
     def route_count(self) -> int:
@@ -103,7 +104,7 @@ class RouteSummary:
         return sum((
             self.command_keys, self.message_filters, self.edited_message_filters, self.callback_keys,
             self.callback_groups, self.message_fallback, self.edited_message_fallback,
-            self.callback_fallback, self.pre_checkout_handler,
+            self.callback_fallback, self.pre_checkout_handler, self.unknown_update_handler,
         ))
 
     def to_dict(self) -> dict[str, int | bool]:
@@ -121,6 +122,7 @@ class RouteSummary:
             "callback_fallback": self.callback_fallback,
             "pre_checkout_handler": self.pre_checkout_handler,
             "route_count": self.route_count,
+            **({"unknown_update_handler": True} if self.unknown_update_handler else {}),
         }
 
 
@@ -132,6 +134,7 @@ class RouteManifest:
     edited_messages: MessageLane
     callbacks: CallbackLane
     pre_checkout_registered: bool = False
+    unknown_update_registered: bool = field(default=False, kw_only=True, repr=False)
 
     def to_dict(self) -> dict[str, Any]:
         """Build a fresh JSON-safe payload. Opted-in callback data is included."""
@@ -159,4 +162,5 @@ class RouteManifest:
                 "has_fallback": self.edited_messages.has_fallback,
             },
             "callbacks": callbacks,
+            **({"unknown_update": {"has_handler": True}} if self.unknown_update_registered else {}),
         }

@@ -883,3 +883,13 @@ def use_command_menu_diff(app: bt.App, current: list[bt.BotCommand]) -> None:
     assert_type(report.changed, tuple[str, ...])
     assert_type(report.order_changed, bool)
     assert_type(report.has_changes, bool)
+
+
+def use_unknown_update_lane(app: bt.App, router: bt.Router) -> None:
+    @app.on_unknown_update
+    async def receive(update: bt.Update) -> None:
+        assert_type(update.update_id, int)
+    router.on_unknown_update(receive)
+    assert_type(app.route_summary().unknown_update_handler, bool)
+    assert_type(app.describe_routes().unknown_update_registered, bool)
+    app.on_unknown_update(bt.filters.text)  # type: ignore[arg-type]
