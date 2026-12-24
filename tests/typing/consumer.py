@@ -703,3 +703,11 @@ async def use_callback_acknowledgement(callback: bt.CallbackQuery) -> None:
     assert_type(tracker.phase, bt.CallbackAcknowledgementPhase)
     assert_type(await tracker.answer("ok", show_alert=True), bool)
     await tracker.answer(show_alert=1)  # type: ignore[arg-type]
+
+
+def use_web_app_filter_spec(message: bt.Message) -> None:
+    condition = assert_type(bt.FilterSpec.web_app_data_exact("preview", ignore_case=True), bt.FilterSpec)
+    restored = bt.FilterSpec.from_json(condition.to_json())
+    assert_type(restored.compile().matches(message), bool)
+    plan = bt.WorkflowSpec.from_rules((restored, bt.ActionSpec.reply_text("preview")))
+    assert_type(plan.matching_rules({"text": None, "chat_type": "private", "web_app_data": "PREVIEW"}), tuple[int, ...])

@@ -50,6 +50,8 @@ class SpecAuthoringTests(unittest.TestCase):
              {"op": "text_starts_with", "value": "پرونده: ", "ignore_case": False}),
             (bt.FilterSpec.text_ends_with(".PDF", ignore_case=True),
              {"op": "text_ends_with", "value": ".PDF", "ignore_case": True}),
+            (bt.FilterSpec.web_app_data_exact("preview", ignore_case=True),
+             {"op": "web_app_data_exact", "value": "preview", "ignore_case": True}),
             (bt.FilterSpec.chat_type("channel"), {"op": "chat_type", "value": "channel"}),
         ):
             expected = {"schema_version": 1, "filter": node}
@@ -65,7 +67,7 @@ class SpecAuthoringTests(unittest.TestCase):
                 raise AssertionError("expected exact built-in str validation")
 
         for make in (bt.FilterSpec.text_exact, bt.FilterSpec.text_contains,
-                     bt.FilterSpec.text_starts_with, bt.FilterSpec.text_ends_with):
+                     bt.FilterSpec.text_starts_with, bt.FilterSpec.text_ends_with, bt.FilterSpec.web_app_data_exact):
             for bad in ("", "x" * 513, "\ud800", False, None, StringSubclass("x")):
                 with self.assertRaises(ValueError):
                     make(bad)

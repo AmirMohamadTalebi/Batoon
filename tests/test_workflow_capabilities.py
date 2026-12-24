@@ -47,7 +47,7 @@ class WorkflowCapabilitiesTests(unittest.TestCase):
         palette = bt.WorkflowSpec.capabilities()
         operators = palette["filter"]["operators"]
         self.assertEqual(set(operators), {
-            "text_exact", "text_contains", "text_starts_with", "text_ends_with", "and", "or", "not", "chat_type",
+            "text_exact", "text_contains", "text_starts_with", "text_ends_with", "web_app_data_exact", "and", "or", "not", "chat_type",
         })
         for op, fields in operators.items():
             with self.subTest(op=op):
@@ -65,7 +65,7 @@ class WorkflowCapabilitiesTests(unittest.TestCase):
                         self.assertEqual(field["type"], "string")
                         node[name] = "سلام"
                 candidate = rule(node)
-                self.assertEqual(plan([candidate]).preview({"text": "سلام", "chat_type": "private"})["matched_rule"], 1)
+                self.assertEqual(plan([candidate]).preview({"text": "سلام", "chat_type": "private", "web_app_data": "سلام"})["matched_rule"], 1)
                 for name in fields:
                     if fields[name]["required"]:
                         with self.assertRaises(ValueError):
@@ -83,7 +83,7 @@ class WorkflowCapabilitiesTests(unittest.TestCase):
     def test_advertised_boundaries_match_real_parsers(self):
         p = bt.WorkflowSpec.capabilities()
         f = p["filter"]["operators"]
-        for op in ("text_exact", "text_contains", "text_starts_with", "text_ends_with"):
+        for op in ("text_exact", "text_contains", "text_starts_with", "text_ends_with", "web_app_data_exact"):
             field = f[op]["value"]
             for n in {field["min_codepoints"], field["max_codepoints"]}:
                 filt({"op": op, "value": "👋" * n})

@@ -12,7 +12,7 @@ _MAX_FILTER_JSON_DEPTH = 2 * _MAX_DEPTH  # Root object, each node object and up 
 _MAX_CHILDREN = 8
 _MAX_NODES = 64
 _MAX_TEXT = 512
-_TEXT_OPS = ("text_exact", "text_contains", "text_starts_with", "text_ends_with")
+_TEXT_OPS = ("text_exact", "text_contains", "text_starts_with", "text_ends_with", "web_app_data_exact")
 _GROUP_OPS = ("and", "or")
 _CHAT_TYPES = ("private", "group", "channel")
 
@@ -107,6 +107,8 @@ def _compile(node: dict[str, Any]) -> filters.MessageFilter:
     op = node["op"]
     if op == "text_exact":
         return filters.text(node["value"], ignore_case=node["ignore_case"])
+    if op == "web_app_data_exact":
+        return filters.web_app_data(node["value"], ignore_case=node["ignore_case"])
     if op == "text_contains":
         return filters.text(contains=node["value"], ignore_case=node["ignore_case"])
     if op == "text_starts_with":
@@ -162,6 +164,17 @@ class FilterSpec:
         """Describe a literal suffix match without trimming or normalization."""
         return cls({"schema_version": 1, "filter": {
             "op": "text_ends_with", "value": value, "ignore_case": ignore_case,
+        }})
+
+    @classmethod
+    def web_app_data_exact(cls, value: str, *, ignore_case: bool = False) -> Self:
+        """Describe a literal Mini App data match, not JSON interpretation or trust.
+
+        The additive v1 operator is understood by newer readers; older readers
+        may reject it as unsupported.
+        """
+        return cls({"schema_version": 1, "filter": {
+            "op": "web_app_data_exact", "value": value, "ignore_case": ignore_case,
         }})
 
     @classmethod

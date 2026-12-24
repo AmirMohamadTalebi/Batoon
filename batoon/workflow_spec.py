@@ -6,7 +6,7 @@ from typing import Any, Self, cast
 
 from .action_spec import ActionSpec, _action_palette, _json_nesting_is_bounded
 from .filter_spec import FilterSpec, _CHAT_TYPES, _MAX_FILTER_JSON_DEPTH, _filter_palette
-from .models import Message
+from .models import Message, WebAppData
 
 
 _MAX_FIXTURE_TEXT = 4096
@@ -40,17 +40,26 @@ class _ChatFixture:
 class _MessageFixture:
     text: str | None
     chat: _ChatFixture
+    web_app_data: WebAppData | None
 
     @classmethod
     def parse(cls, raw: object) -> Self:
-        obj = _fields(raw, "text", "chat_type")
+        if (type(raw) is not dict or len(raw) not in (2, 3)
+                or any(type(k) is not str for k in raw)
+                or raw.keys() not in ({"text", "chat_type"}, {"text", "chat_type", "web_app_data"})):
+            raise ValueError("Missing or unsupported workflow fixture fields.")
+        obj = raw
         chat_type, text = obj["chat_type"], obj["text"]
         if type(chat_type) is not str or chat_type not in _CHAT_TYPES:
             raise ValueError("Unsupported synthetic chat type.")
         if text is not None and (type(text) is not str or len(text) > _MAX_FIXTURE_TEXT
                                  or any(0xD800 <= ord(c) <= 0xDFFF for c in text)):
             raise ValueError("Invalid synthetic message text.")
-        return cls(text, _ChatFixture(chat_type))
+        web_data = obj.get("web_app_data")
+        if web_data is not None and (type(web_data) is not str or len(web_data) > _MAX_FIXTURE_TEXT
+                                     or any(0xD800 <= ord(c) <= 0xDFFF for c in web_data)):
+            raise ValueError("Invalid synthetic Mini App data.")
+        return cls(text, _ChatFixture(chat_type), WebAppData(web_data) if web_data is not None else None)
 
 
 @dataclass(frozen=True, slots=True, init=False)
@@ -88,6 +97,8 @@ class WorkflowSpec:
                 "text": {"type": "string", "nullable": True, "required": True,
                          "max_codepoints": _MAX_FIXTURE_TEXT},
                 "chat_type": {"type": "string", "required": True, "choices": list(_CHAT_TYPES)},
+                "web_app_data": {"type": "string", "nullable": True, "required": False,
+                                 "max_codepoints": _MAX_FIXTURE_TEXT},
             },
         }
 
@@ -134,8 +145,8 @@ class WorkflowSpec:
 
     def _matching_rules(self, sample: _MessageFixture) -> Iterator[tuple[int, ActionSpec]]:
         for position, (condition, action) in enumerate(self._rules, 1):
-            # FilterSpec v1 compiles only text/chat.type predicates. Supply these two
-            # attributes, deliberately NOT a real Message with a Bot, IDs or methods.
+            # Supply only the synthetic fields used by FilterSpec v1 predicates,
+            # deliberately NOT a real Message with a Bot, IDs or methods.
             if condition.compile().matches(cast(Message, sample)):
                 yield position, action
 
