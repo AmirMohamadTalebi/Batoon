@@ -354,6 +354,7 @@ def use_same_thread_reply_filter() -> None:
     assert_type(bt.filters.reply_to_id(71, chat_id=42, thread_id=7), bt.filters.MessageFilter)
     assert_type(bt.filters.sender_username("Support", ignore_case=True), bt.filters.MessageFilter)
     assert_type(bt.filters.no_forward_metadata, bt.filters.MessageFilter)
+    assert_type(bt.filters.media_types("document", "video", exact=True), bt.filters.MessageFilter)
     bt.filters.reply_to(bt.filters.text, same_thread=1)  # type: ignore[arg-type]
 
 

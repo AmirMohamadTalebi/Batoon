@@ -4,11 +4,11 @@ import re
 from collections.abc import Callable
 from inspect import CO_VARARGS, CORO_CREATED, getcoroutinestate, isawaitable
 from types import AsyncGeneratorType, CoroutineType, FunctionType, GeneratorType, MethodType
-from typing import Any, Literal, TypeGuard, cast
+from typing import Any, Literal, TypeGuard, cast, get_args
 
 from ._persian_letters import _fold_persian_letters
 from .locale import _normalized_tag
-from .models import Chat, Message, User, WebAppData, _command_text_parts, _media_size, _valid_wire_identifier
+from .models import Chat, Message, User, WebAppData, _MediaKind, _command_text_parts, _media_size, _valid_wire_identifier
 
 
 def _sync_filter_result(result: object) -> bool:
@@ -506,6 +506,37 @@ def _no_forward_metadata_matches(message: Message) -> bool:
 # Absence of these reported fields is not proof of original content or authority.
 no_forward_metadata = MessageFilter(_no_forward_metadata_matches)
 has_attachment = MessageFilter(_has_attachment)
+
+
+def media_types(*kinds: _MediaKind, exact: bool = False) -> MessageFilter:
+    """Match configured recognized attachment kinds, optionally their exact set.
+
+    This uses Message.media_types, not raw media presence; multiple photo
+    sizes are one kind. No remote availability, content safety or permission
+    is inferred from reported attachment metadata.
+    """
+    if type(exact) is not bool:
+        raise TypeError("Media types exact must be a boolean.")
+    if not 1 <= len(kinds) <= 7:
+        raise ValueError("Media types requires one to seven supported kinds.")
+    if any(type(kind) is not str for kind in kinds):
+        raise TypeError("Media types kinds must be plain strings.")
+    supported = get_args(_MediaKind)
+    if any(kind not in supported for kind in kinds) or len(set(kinds)) != len(kinds):
+        raise ValueError("Media types requires distinct supported kinds.")
+    expected = frozenset(kinds)
+
+    def matches(message: Message) -> bool:
+        actual = message.media_types
+        if (type(actual) is not tuple or not 1 <= len(actual) <= 7
+                or any(type(kind) is not str or kind not in supported for kind in actual)):
+            return False
+        present = frozenset(actual)
+        if len(present) != len(actual):
+            return False
+        return present == expected if exact else expected.issubset(present)
+
+    return MessageFilter(matches)
 
 
 def joined_member_ids(*ids: int) -> MessageFilter:
