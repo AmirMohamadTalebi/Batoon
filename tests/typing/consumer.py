@@ -602,3 +602,16 @@ def use_message_rate_gate(message: bt.Message) -> None:
     assert_type(decision.retry_after_seconds, int | None)
     assert_type(gate.prune(), int)
     assert_type(gate.forget(chat_id=42, user_id=71), bool)
+
+
+def use_reply_choice_menu(catalog: bt.LocaleCatalog, data: bt.ConversationState) -> None:
+    menu = assert_type(bt.ReplyChoiceMenu.from_catalog(catalog, ["help", "cancel"], language_code="fa"),
+                       bt.ReplyChoiceMenu)
+    assert_type(menu.labels, dict[str, str])
+    assert_type(menu.keyboard(), bt.ReplyKeyboardMarkup)
+    result = assert_type(menu.parse("راهنما"), bt.FormResult[str])
+    assert_type(result.value, str | None)
+    saved = data.data.get("displayed_labels")
+    if type(saved) is dict:
+        restored = bt.ReplyChoiceMenu(saved)
+        assert_type(restored.parse("لغو"), bt.FormResult[str])
