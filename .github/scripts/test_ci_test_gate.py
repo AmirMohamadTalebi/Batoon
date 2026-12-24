@@ -1,8 +1,9 @@
 """Deferred offline checks of the exact candidate gate (no GitHub calls)."""
 from datetime import datetime, timezone
 import unittest
+from unittest.mock import patch
 
-from ci_test_gate import validate_checkout, validate_dispatch
+from ci_test_gate import main, require_clean_worktree, validate_checkout, validate_dispatch
 
 
 SHA = "a" * 40
@@ -55,3 +56,23 @@ class CandidateGateTests(unittest.TestCase):
             validate_checkout("b" * 40, project, SHA, "1.0.0b1")
         with self.assertRaisesRegex(SystemExit, "package version"):
             validate_checkout(SHA, {**project, "name": "other"}, SHA, "1.0.0b1")
+
+    def test_requires_clean_worktree_including_ignored_build_residue(self):
+        with patch("ci_test_gate.subprocess.check_output", return_value=b"") as status:
+            require_clean_worktree()
+        status.assert_called_once_with([
+            "git", "--no-optional-locks", "status", "--porcelain=v1", "-z",
+            "--untracked-files=all", "--ignored=matching", "--ignore-submodules=none",
+        ])
+
+        for record in (b" M batoon/client.py", b"M  batoon/client.py",
+                       b"?? synthetic-private-test.py", b"!! synthetic-private-build/"):
+            with (
+                self.subTest(kind=record[:2]),
+                patch("ci_test_gate.validate_dispatch"),
+                patch("ci_test_gate.subprocess.check_output", side_effect=[SHA, record + b"\0"]),
+                patch("ci_test_gate.Path.read_text", side_effect=AssertionError("must reject before metadata")),
+            ):
+                with self.assertRaisesRegex(SystemExit, "use a clean checkout") as error:
+                    main(SHA, "1.0.0b1")
+                self.assertNotIn("synthetic-private", str(error.exception))

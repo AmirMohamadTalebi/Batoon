@@ -30,9 +30,22 @@ def validate_checkout(head, project, expected_sha, expected_version):
         raise SystemExit("The expected package version does not match the candidate checkout.")
 
 
+def require_clean_worktree():
+    # HEAD alone does not establish that the source/packaging steps will see
+    # the candidate's bytes. Ignored build output and bytecode can affect them
+    # too; a fresh hosted checkout must not contain either kind of residue.
+    status = subprocess.check_output([
+        "git", "--no-optional-locks", "status", "--porcelain=v1", "-z",
+        "--untracked-files=all", "--ignored=matching", "--ignore-submodules=none",
+    ])
+    if status:
+        raise SystemExit("The candidate checkout has local changes or leftover files; use a clean checkout.")
+
+
 def main(expected_sha, expected_version):
     validate_dispatch(datetime.now(timezone.utc), os.environ, expected_sha)
     head = subprocess.check_output(["git", "rev-parse", "--verify", "HEAD"], text=True).strip()
+    require_clean_worktree()
     project = tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))["project"]
     validate_checkout(head, project, expected_sha, expected_version)
     print(f"Admitted exact candidate {expected_sha} for the 04:00 Tehran check.", flush=True)
