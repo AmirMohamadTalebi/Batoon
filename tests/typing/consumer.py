@@ -561,3 +561,8 @@ def use_caption_command_tokens(message: bt.Message) -> None:
 
 def use_disable_callbacks(menu: bt.InlineKeyboard) -> None:
     assert_type(menu.disable_callbacks("confirm"), bt.InlineKeyboard)
+
+
+def use_callback_group_helpers(callback: bt.CallbackQuery) -> None:
+    assert_type(callback.group_value("cat"), str | None)
+    assert_type(callback.group_int("cat", minimum=1, maximum=3), int | None)

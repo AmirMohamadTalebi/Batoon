@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Any, Literal, Self, get_args
 
 from .album import AlbumPhoto, AlbumVideo
 from .command_tokens import CommandTokens, _text_problem, _tokenize
-from .keyboard import InlineKeyboard, ReplyKeyboardMarkup, ReplyKeyboardRemove
+from .keyboard import InlineKeyboard, ReplyKeyboardMarkup, ReplyKeyboardRemove, callback_int, callback_value
 
 if TYPE_CHECKING:
     from .client import Bot, ChatAction
@@ -1729,6 +1729,14 @@ class CallbackQuery:
         """ID of the attached message, if Bale included a usable attachment."""
         message = self.message
         return message.message_id if message is not None else None
+
+    def group_value(self, namespace: str) -> str | None:
+        """Parse this callback's literal grouped value without authorizing the click."""
+        return callback_value(self.data, namespace=namespace)
+
+    def group_int(self, namespace: str, *, minimum: int, maximum: int) -> int | None:
+        """Parse a canonical grouped integer within inclusive bounds, without I/O."""
+        return callback_int(self.data, namespace=namespace, minimum=minimum, maximum=maximum)
 
     def _require_attached_message(self) -> Message:
         message = self.message
