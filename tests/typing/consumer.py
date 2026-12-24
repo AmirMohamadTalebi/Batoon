@@ -777,3 +777,7 @@ def use_command_options(message: bt.Message) -> None:
 
 def use_callback_rate_gate(gate: bt.MessageRateGate, callback: bt.CallbackQuery) -> None:
     assert_type(gate.admit_callback(callback), bt.MessageRateDecision)
+
+
+def use_replace_callbacks(menu: bt.InlineKeyboard) -> None:
+    assert_type(menu.replace_callbacks({"old": bt.InlineButton.disabled("done")}), bt.InlineKeyboard)

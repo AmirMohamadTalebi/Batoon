@@ -421,6 +421,67 @@ class InlineKeyboard:
                 rows.append(InlineRow(*buttons))
         return type(self)(*rows)
 
+    def replace_callbacks(self, replacements: dict[str, InlineButton]) -> Self:
+        """Return a new layout replacing selected literal callback buttons.
+
+        Each replacement is a detached, validated native button. Matching
+        uses the original layout only; replacements are not applied recursively.
+        This does not edit a remote message or invalidate old callbacks.
+        """
+        if type(replacements) is not dict:
+            raise TypeError("Inline callback replacements must be a plain dictionary.")
+        if len(replacements) > 256:
+            raise ValueError("An inline keyboard accepts at most 256 callback replacements.")
+        selected: dict[str, InlineButton] = {}
+        total_bytes = 0
+        for data, button in replacements.items():
+            if len(selected) >= 256:
+                raise ValueError("An inline keyboard accepts at most 256 callback replacements.")
+            if type(data) is not str:
+                raise TypeError("Inline callback selectors must be plain strings.")
+            _check_callback_data(data)
+            if type(button) is not InlineButton:
+                raise TypeError("Inline callback replacements must be native InlineButton objects.")
+            try:
+                text, callback, url, copy_value, web_app, disabled, style = (
+                    button.text, button.callback_data, button.url, button.copy_value,
+                    button.web_app_url, button.is_disabled, button.style,
+                )
+            except AttributeError:
+                initialized = False
+            else:
+                initialized = True
+            if not initialized:
+                raise ValueError("Inline callback replacement is not initialized.")
+            if type(text) is not str or type(disabled) is not bool:
+                raise TypeError("Inline callback replacement has invalid field types.")
+            total_bytes += len(data.encode("utf-8"))
+            for value in (text, callback, url, copy_value, web_app, style):
+                if value is None:
+                    continue
+                if type(value) is not str:
+                    raise TypeError("Inline callback replacement text must be plain strings.")
+                if len(value) > 4096:
+                    raise ValueError("Inline callback replacement exceeds its text limit.")
+                _check_button_text(value, "Inline callback replacement text")
+                total_bytes += len(value.encode("utf-8"))
+                if total_bytes > 512 * 1024:
+                    raise ValueError("Inline callback replacements exceed the total text limit.")
+            selected[data] = InlineButton(text, callback_data=callback, url=url,
+                                          copy_value=copy_value, web_app_url=web_app,
+                                          is_disabled=disabled, style=style)
+        if not selected:
+            return self.copy()
+
+        def replace(button: InlineButton) -> InlineButton:
+            callback = button.callback_data
+            return button if callback is None else selected.get(str.__str__(callback), button)
+
+        return type(self)(*(
+            InlineRow(*(replace(button) for button in row.buttons))
+            for row in self._rows
+        ))
+
     def row(self, *buttons: InlineButton) -> Self:
         self._rows.append(InlineRow(*buttons))
         return self
