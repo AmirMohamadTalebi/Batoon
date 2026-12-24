@@ -840,6 +840,108 @@ def _polling_retry_delay(
     return (1 << failures) if 500 <= error.status_code < 600 else None
 
 
+PollingRetryReason = Literal[
+    "retry_limit_reached", "network_backoff", "server_backoff", "rate_limit_wait",
+    "rate_limit_disabled", "rate_limit_hint_missing", "rate_limit_hint_exceeds_limit",
+    "non_retryable_api_error",
+]
+
+
+@dataclass(frozen=True, slots=True, init=False)
+class PollingRetryDecision:
+    """Safe metadata describing one stock getUpdates retry decision."""
+
+    reason: PollingRetryReason
+    delay_seconds: int | None
+
+    def __init__(self) -> None:
+        raise TypeError("Use explain_polling_retry() to obtain a polling retry decision.")
+
+    @classmethod
+    def _create(cls, reason: PollingRetryReason, delay: int | None = None) -> "PollingRetryDecision":
+        value = object.__new__(cls)
+        object.__setattr__(value, "reason", reason)
+        object.__setattr__(value, "delay_seconds", delay)
+        return value
+
+    @property
+    def will_retry(self) -> bool:
+        return self.delay_seconds is not None
+
+
+def _preview_api_metadata(error: APIError) -> tuple[int, int | None]:
+    try:
+        status, code = error.status_code, error.error_code
+    except AttributeError:
+        pass
+    else:
+        if type(status) is int and (code is None or type(code) is int):
+            return status, code
+    raise TypeError("Polling retry API metadata must contain an integer status and an integer or absent error code.")
+
+
+def explain_polling_retry(
+    error: NetworkError | APIError, *, failures: int, max_rate_limit_wait: int | None = None,
+) -> PollingRetryDecision:
+    """Explain one stock receive-loop retry decision without running polling.
+
+    failures counts prior consecutive getUpdates retries already scheduled,
+    not total attempts. The stock cap is three; network and 5xx backoff
+    delays are 1, 2 and 4 seconds. Rate-limit waiting is disabled unless an
+    explicit 1–60 second maximum allows the positive integer retry hint.
+    Only HTTP 429 or HTTP 200 with API error code 429 is a rate limit.
+
+    Validate programmer arguments and API metadata types before the
+    decision. Missing/invalid rate-limit hints do not authorize a retry.
+    This is a local snapshot, not an instruction to sleep, retry a send,
+    rerun a handler, or infer server state. No error description or raw
+    response is read or retained by this diagnostic.
+    """
+    if not isinstance(error, (NetworkError, APIError)):
+        raise TypeError("Polling retry explanation requires a NetworkError or APIError.")
+    if type(failures) is not int:
+        raise TypeError("Polling retry failures must be an integer.")
+    if failures < 0:
+        raise ValueError("Polling retry failures must be nonnegative.")
+    _rate_limit_options(max_rate_limit_wait)
+
+    # Preserve the runtime classifier's NetworkError precedence, even for
+    # a caller-defined error inheriting both error types.
+    if isinstance(error, NetworkError):
+        delay = _polling_retry_delay(error, failures, max_rate_limit_wait)
+        if delay is None:
+            return PollingRetryDecision._create("retry_limit_reached")
+        return PollingRetryDecision._create("network_backoff", delay)
+
+    status, code = _preview_api_metadata(error)
+    if failures >= _MAX_POLL_RETRIES:
+        return PollingRetryDecision._create("retry_limit_reached")
+
+    rate_limited = status == 429 or (status == 200 and code == 429)
+    hint: int | None = None
+    if rate_limited and max_rate_limit_wait is not None:
+        supplied_hint = getattr(error, "retry_after", None)
+        if type(supplied_hint) is int and supplied_hint > 0:
+            hint = supplied_hint
+
+    # Use the unchanged private classifier for the actual delay. An exact,
+    # neutral metadata-only error keeps the public preview coherent without
+    # retaining the original error or evaluating its attributes repeatedly.
+    snapshot = APIError(status, code, "", retry_after=hint)
+    delay = _polling_retry_delay(snapshot, failures, max_rate_limit_wait)
+    if rate_limited:
+        if max_rate_limit_wait is None:
+            return PollingRetryDecision._create("rate_limit_disabled")
+        if hint is None:
+            return PollingRetryDecision._create("rate_limit_hint_missing")
+        if delay is None:
+            return PollingRetryDecision._create("rate_limit_hint_exceeds_limit")
+        return PollingRetryDecision._create("rate_limit_wait", delay)
+    if delay is not None:
+        return PollingRetryDecision._create("server_backoff", delay)
+    return PollingRetryDecision._create("non_retryable_api_error")
+
+
 def _polling_lease_for(bot: object) -> Callable[[], AbstractContextManager[None]]:
     # Preserve structural adapters and mocks rather than requiring exact Bot
     # identity. A class exposes the unbound method, so reject it explicitly.

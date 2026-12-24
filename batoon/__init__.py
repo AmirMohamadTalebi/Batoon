@@ -31,7 +31,7 @@ from .command_tokens import CommandTokens
 from .offset_store import AdvancingOffsetStore, OffsetCheckpoint, SQLiteOffsetStore
 from .project_stores import ProjectStores
 from .route_manifest import CallbackLane, CommandRoute, CommandRouteExplanation, MessageLane, RouteManifest, RouteSummary
-from .router import MessageRoute, OffsetStore, Router, RouterIncludeConflict, run_polling, start_polling
+from .router import MessageRoute, OffsetStore, PollingRetryDecision, Router, RouterIncludeConflict, explain_polling_retry, run_polling, start_polling
 from .sqlite_state import SQLiteStateStore
 from .state import BoundState, ConversationState, InspectingStateStore, ConditionalClearStateStore, MergingTransitionStateStore, RemovingStateStore, UpdatingStateStore, MemoryStateStore, StateStore, TransitionStateStore
 
@@ -39,6 +39,7 @@ from .webhook_receipts import SQLiteWebhookReceiptStore, WebhookClaim, WebhookRe
 
 __all__ = [
     "ProjectStores",
+    "PollingRetryDecision", "explain_polling_retry",
     "CallbackRevision", "CallbackRevisionResult",
     "FormField", "FormResult",
     "FormSchema", "FormSchemaResult",
