@@ -72,6 +72,17 @@ class IncomingDataTests(unittest.IsolatedAsyncioTestCase):
             self.assertIs(msg.raw["web_app_data"], obj)
         self.assertNotIn("preview", repr(msg.web_app_data))
 
+    def test_web_app_payload_rejects_non_utf8_text_without_losing_raw_data(self):
+        cases = (("", True), ("  سلام\U0001f600  ", True), ("\ud800", False), ("private\udfff", False))
+        for value, valid in cases:
+            with self.subTest(valid=valid):
+                obj = {"data": value, "extra": True}
+                msg = self.message("web_app_data", obj)
+                self.assertEqual(msg.web_app_data, bt.WebAppData(value) if valid else None)
+                self.assertEqual(f.web_app_data.matches(msg), valid)
+                self.assertIs(msg.raw["web_app_data"], obj)
+        self.assertFalse(self.bot.mock_calls)
+
     def test_missing_and_malformed_values_do_not_match(self):
         specs = ((f.contact, "contact", ({}, [], {"phone_number": 123, "first_name": "Example"})),
                  (f.location, "location", (None, {}, {"latitude": True, "longitude": 0},

@@ -829,9 +829,13 @@ class Message:
     @property
     def web_app_data(self) -> WebAppData | None:
         item = self.raw.get("web_app_data")
-        if isinstance(item, dict) and isinstance(item.get("data"), str):
-            return WebAppData(item["data"])
-        return None
+        if not isinstance(item, dict) or not isinstance(data := item.get("data"), str):
+            return None
+        try:
+            str.encode(data, "utf-8")
+        except UnicodeError:
+            return None
+        return WebAppData(data)
 
     @property
     def caption(self) -> str | None:
