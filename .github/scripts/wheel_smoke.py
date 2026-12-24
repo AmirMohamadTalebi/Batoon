@@ -482,6 +482,84 @@ def smoke(scratch, wheelhouse, with_installed_full_suite, with_type_smoke, with_
         require_installed_unittest_report(tested)
 
 
+# Only these locally authored, path-free validation messages may cross the
+# CLI failure-summary boundary. External ValueErrors (including decoder
+# subclasses) need not have sanitized text.
+_SAFE_WHEEL_SMOKE_VALUES = frozenset({
+    "Choose an existing, accessible directory for --wheelhouse.",
+    "The wheelhouse must contain the exact regular Batoon wheel named for this version.",
+    "An exact Batoon package source tree is required for verification.",
+    "Tracked package source must not contain symlinks.",
+    "The source tree is missing required Batoon package files.",
+    "The Batoon wheel RECORD is unexpectedly large.",
+    "Batoon wheel RECORD has invalid or duplicate member paths.",
+    "Batoon wheel RECORD must not give itself a digest or size.",
+    "Batoon wheel RECORD digest or size does not match the archive.",
+    "Batoon wheel RECORD must be readable UTF-8 CSV metadata.",
+    "Batoon wheel RECORD does not cover the complete archive inventory.",
+    "Invalid direct dependency declarations in the source metadata.",
+    "Batoon wheel has invalid direct dependencies.",
+    "Batoon wheel direct dependencies do not match the tracked project metadata.",
+    "Batoon wheel filename does not match the exact expected version and tag.",
+    "Batoon wheel contains an unsafe path or nonregular member.",
+    "Batoon wheel member paths collide on a supported filesystem.",
+    "Batoon wheel contains duplicate archive members.",
+    "Batoon wheel must use the exact expected dist-info directory.",
+    "Batoon wheel must contain regular standard metadata files.",
+    "Batoon wheel metadata identity or pure-Python tag does not match the release.",
+    "Batoon wheel payload does not match the declared source files and metadata inventory.",
+    "Batoon wheel package bytes do not match the exact source tree.",
+    "The Batoon wheel must declare the exact license expression and file.",
+    "The Batoon wheel must contain one regular dist-info license file.",
+    "The Batoon wheel license does not match the tracked LICENSE file.",
+    "Could not find bash to verify the generated command.",
+    "Could not find powershell to verify the generated command.",
+    "The first generated bash block is not the expected offline test command.",
+    "The first generated powershell block is not the expected offline test command.",
+    "Installed doctor printed its selected variable name or value.",
+    "Installed doctor did not return the expected local check status.",
+    "Installed doctor returned unexpected JSON fields or values.",
+    "Installed environment doctor did not confirm local package metadata.",
+    "Installed project-check did not confirm the generated starter layout.",
+    "The installed-wheel unittest run did not report a nonempty suite.",
+    "The installed-wheel documentation exercise did not run exactly one test.",
+    "Expected Batoon's canonical public package name and version.",
+    "Installed CLI version does not match the checkout version.",
+    "Installed CLI help is missing the init command.",
+    "The generated unittest command did not run any tests.",
+})
+
+
+def safe_smoke_failure(error, *, extra_values=(), extra_patterns=()):
+    """Return a path-free wrapper summary; child process streams are unchanged.
+
+    Remain self-contained: this script is also copied outside its checkout
+    to verify an installed wheel derived from an sdist.
+    """
+    if isinstance(error, subprocess.TimeoutExpired):
+        return "A smoke subprocess timed out."
+    if isinstance(error, subprocess.CalledProcessError):
+        code = getattr(error, "returncode", None) if type(error) is subprocess.CalledProcessError else None
+        if type(code) is int and -(2**31) <= code <= 2**31 - 1:
+            return f"A smoke subprocess exited with status {code}."
+        return "A smoke subprocess failed."
+    if isinstance(error, subprocess.SubprocessError):
+        return "A smoke subprocess failed."
+    if isinstance(error, OSError):
+        return "Could not access the expected local files or launch a smoke tool."
+    if isinstance(error, BadZipFile):
+        return "Could not read the expected ZIP archive."
+    if type(error) is ValueError and len(error.args) == 1 and type(error.args[0]) is str:
+        value = error.args[0]
+        if len(value) <= 512 and (
+            value in _SAFE_WHEEL_SMOKE_VALUES or value in extra_values
+            or re.fullmatch(r"Expected one Batoon wheel in the wheelhouse; found [0-9]{1,10}\.", value)
+            or any(re.fullmatch(pattern, value) for pattern in extra_patterns)
+        ):
+            return value
+    return "Package verification could not be completed safely."
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--wheelhouse", type=Path,
@@ -502,7 +580,7 @@ def main(argv=None):
         with tempfile.TemporaryDirectory(prefix="Batoon wheel smoke ") as directory:
             smoke(Path(directory), wheelhouse, args.installed_full_suite, args.type_smoke, args.offline_bundle_smoke)
     except (OSError, ValueError, BadZipFile, subprocess.SubprocessError) as error:
-        print(f"Batoon wheel smoke failed: {error}", file=sys.stderr)
+        print(f"Batoon wheel smoke failed: {safe_smoke_failure(error)}", file=sys.stderr)
         return 1
     return 0
 

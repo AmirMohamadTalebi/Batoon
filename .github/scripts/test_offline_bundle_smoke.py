@@ -11,7 +11,7 @@ import sys
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
-from zipfile import ZipFile, ZipInfo
+from zipfile import BadZipFile, ZipFile, ZipInfo
 
 from build_offline_bundle import LockedWheel, main as build_main, zip_bundle
 from offline_bundle_smoke import main as smoke_main, retain_verified_zip, verify_bundle
@@ -398,3 +398,115 @@ class OfflineBundleSmokeTests(unittest.TestCase):
                 result = self.run_guard_probe(probe)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("Network and child processes are disabled", result.stderr)
+
+
+_MARKER = "synthetic-private-path-or-command"
+_FILE_NOTE = "Could not remove the temporary offline ZIP file."
+_DIR_NOTE = "Could not remove the incomplete local retention directory."
+
+
+class WheelAndOfflineSmokeErrorPrivacyTests(unittest.TestCase):
+    def setUp(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.wheel = root / "batoon-0.0.0-py3-none-any.whl"
+        self.wheel.write_bytes(b"synthetic path preflight only")
+        self.wrappers = (
+            ("wheel_smoke", wheel_main, []),
+            ("offline_bundle_smoke", smoke_main, [str(self.wheel)]),
+        )
+
+    def failure_summary(self, module, main, args, failure):
+        stderr, stdout = StringIO(), StringIO()
+        with (redirect_stderr(stderr), redirect_stdout(stdout),
+              patch(f"{module}.smoke", side_effect=failure)):
+            self.assertEqual(main(args), 1)
+            summary = stderr.getvalue()
+        self.assertEqual(stdout.getvalue(), "")
+        self.assertNotIn(_MARKER, summary)
+        return summary
+
+    def test_external_os_subprocess_and_archive_errors_are_neutral(self):
+        factories = (
+            (lambda: PermissionError(13, _MARKER, _MARKER), "Could not access the expected local files"),
+            (lambda: FileNotFoundError(2, _MARKER, _MARKER), "Could not access the expected local files"),
+            (lambda: subprocess.CalledProcessError(7, [_MARKER, "private"], output=_MARKER, stderr=_MARKER),
+             "A smoke subprocess exited with status 7."),
+            (lambda: subprocess.CalledProcessError(-9, [_MARKER]), "A smoke subprocess exited with status -9."),
+            (lambda: subprocess.CalledProcessError(_MARKER, [_MARKER]), "A smoke subprocess failed."),
+            (lambda: subprocess.CalledProcessError(2**40, [_MARKER]), "A smoke subprocess failed."),
+            (lambda: subprocess.CalledProcessError(True, [_MARKER]), "A smoke subprocess failed."),
+            (lambda: subprocess.TimeoutExpired([_MARKER], 7, output=_MARKER, stderr=_MARKER),
+             "A smoke subprocess timed out."),
+            (lambda: subprocess.SubprocessError(_MARKER), "A smoke subprocess failed."),
+        )
+        for module, main, args in self.wrappers:
+            for make, expected in factories:
+                with self.subTest(module=module, expected=expected):
+                    self.assertIn(expected, self.failure_summary(module, main, args, make()))
+            archive_failure = BadZipFile(_MARKER)
+            message = self.failure_summary(module, main, args, archive_failure)
+            self.assertIn("Could not read the expected", message)
+            self.assertIn("archive", message)
+
+    def test_unknown_value_errors_and_subclasses_are_not_formatted(self):
+        class HostileValueError(ValueError):
+            def __str__(self):
+                raise AssertionError("External error string must not be evaluated")
+
+            def __repr__(self):
+                raise AssertionError("External error repr must not be evaluated")
+
+        for module, main, args in self.wrappers:
+            for make in (
+                lambda: ValueError(_MARKER),
+                lambda: ValueError("Choose an existing, accessible directory for --wheelhouse. " + _MARKER),
+                lambda: ValueError("Expected one Batoon wheel in the wheelhouse; found " + _MARKER + "."),
+                lambda: ValueError(("private", _MARKER)),
+                lambda: HostileValueError(_MARKER),
+                lambda: json.JSONDecodeError(_MARKER, _MARKER, 0),
+                lambda: UnicodeDecodeError("utf-8", _MARKER.encode("ascii") + b"\xff", 0, 1, _MARKER),
+            ):
+                with self.subTest(module=module, factory=make):
+                    self.assertIn("Package verification could not be completed safely.",
+                                  self.failure_summary(module, main, args, make()))
+
+    def test_authored_neutral_and_bounded_fixed_pattern_messages_remain_actionable(self):
+        examples = (
+            ("Choose an existing, accessible directory for --wheelhouse.",
+             "Expected one Batoon wheel in the wheelhouse; found 2.",
+             "Could not find bash to verify the generated command."),
+            ("Choose an existing directory for --keep-zip.",
+             "Choose a regular, non-symlink input wheel file.",
+             "Offline ZIP builder stopped with exit status -9."),
+        )
+        for (module, main, args), messages in zip(self.wrappers, examples):
+            for message in messages:
+                self.assertIn(message, self.failure_summary(module, main, args, ValueError(message)))
+
+    def test_only_known_cleanup_notes_and_no_original_private_context(self):
+        for module, main, args in self.wrappers:
+            failure = PermissionError(13, _MARKER, _MARKER)
+            failure.add_note("untrusted detail " + _MARKER)
+            failure.add_note(_FILE_NOTE)
+            failure.add_note(_DIR_NOTE)
+            summary = self.failure_summary(module, main, args, failure)
+            self.assertEqual(_FILE_NOTE in summary, module == "offline_bundle_smoke")
+            self.assertNotIn(_DIR_NOTE, summary)
+
+    def test_interruption_semantics_preserved_without_private_details(self):
+        for module, main, args in self.wrappers:
+            failure = KeyboardInterrupt(_MARKER)
+            failure.add_note(_FILE_NOTE)
+            failure.add_note(_DIR_NOTE)
+            with (redirect_stderr(StringIO()) as stderr, redirect_stdout(StringIO()) as stdout,
+                  patch(f"{module}.smoke", side_effect=failure)):
+                if module == "wheel_smoke":
+                    # This wrapper continues to let the caller handle the interrupt.
+                    with self.assertRaises(KeyboardInterrupt):
+                        main(args)
+                else:
+                    self.assertEqual(main(args), 130)
+            self.assertEqual(stdout.getvalue(), "")
+            self.assertNotIn(_MARKER, stderr.getvalue())
+            self.assertEqual(_FILE_NOTE in stderr.getvalue(), module == "offline_bundle_smoke")
+            self.assertNotIn(_DIR_NOTE, stderr.getvalue())

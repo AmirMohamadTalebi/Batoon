@@ -2,8 +2,10 @@
 from contextlib import redirect_stderr, redirect_stdout
 from hashlib import sha256
 from io import BytesIO, StringIO
+import json
 from pathlib import Path
 import shutil
+import subprocess
 import tarfile
 import tempfile
 import unittest
@@ -115,8 +117,11 @@ class SourceDistValidationTests(unittest.TestCase):
                     self.assertIn(note, errors.getvalue())
                 else:
                     self.assertEqual(errors.getvalue(), "")
-                    self.assertIn("synthetic write failure", caught.exception.code)
+                    self.assertIn("Could not access the expected local files", caught.exception.code)
+                    self.assertNotIn("synthetic write failure", caught.exception.code)
                     self.assertIn(note, caught.exception.code)
+                    self.assertIsNone(caught.exception.__context__)
+                    self.assertIsNone(caught.exception.__cause__)
                 incomplete, = parent.glob("batoon-verified-*")
                 self.assertTrue((incomplete / source.name).is_file())
                 self.assertFalse((incomplete / "SHA256SUMS").exists())
@@ -211,3 +216,102 @@ class SourceDistValidationTests(unittest.TestCase):
                 (name, kind, b"mutated" if name.endswith("/guide_examples.json") else payload)
                 for name, kind, payload in self.entries
             ])
+
+
+class SdistSmokeErrorPrivacyTests(unittest.TestCase):
+    marker = "synthetic-private-path-or-command"
+    cleanup_note = "Could not remove the incomplete local retention directory."
+    other_note = "Could not remove the temporary offline ZIP file."
+
+    def failure_summary(self, failure):
+        stderr, stdout = StringIO(), StringIO()
+        with (redirect_stderr(stderr), redirect_stdout(stdout),
+              patch("sdist_smoke.smoke", side_effect=failure),
+              self.assertRaises(SystemExit) as caught):
+            sdist_main([])
+        self.assertIs(type(caught.exception.code), str)
+        self.assertIsNone(caught.exception.__context__)
+        self.assertIsNone(caught.exception.__cause__)
+        self.assertEqual(stderr.getvalue(), "")
+        self.assertEqual(stdout.getvalue(), "")
+        summary = caught.exception.code
+        self.assertNotIn(self.marker, summary)
+        return summary
+
+    def test_external_os_subprocess_and_archive_errors_are_neutral(self):
+        marker = self.marker
+        for make, expected in (
+            (lambda: PermissionError(13, marker, marker), "Could not access the expected local files"),
+            (lambda: FileNotFoundError(2, marker, marker), "Could not access the expected local files"),
+            (lambda: subprocess.CalledProcessError(7, [marker], output=marker, stderr=marker),
+             "A smoke subprocess exited with status 7."),
+            (lambda: subprocess.CalledProcessError(-9, [marker]), "A smoke subprocess exited with status -9."),
+            (lambda: subprocess.CalledProcessError(marker, [marker]), "A smoke subprocess failed."),
+            (lambda: subprocess.CalledProcessError(2**40, [marker]), "A smoke subprocess failed."),
+            (lambda: subprocess.CalledProcessError(True, [marker]), "A smoke subprocess failed."),
+            (lambda: subprocess.TimeoutExpired([marker], 7, output=marker, stderr=marker),
+             "A smoke subprocess timed out."),
+            (lambda: subprocess.SubprocessError(marker), "A smoke subprocess failed."),
+            (lambda: tarfile.ReadError(marker), "Could not read the expected source archive."),
+        ):
+            with self.subTest(expected=expected):
+                self.assertIn(expected, self.failure_summary(make()))
+
+    def test_only_known_value_errors_not_external_subclass_or_raw_paths(self):
+        marker = self.marker
+
+        class HostileValueError(ValueError):
+            def __str__(self):
+                raise AssertionError("External error string must not be evaluated")
+
+            def __repr__(self):
+                raise AssertionError("External error repr must not be evaluated")
+
+        for make in (
+            lambda: ValueError(marker),
+            lambda: ValueError("The sdist changed tracked source file contents. " + marker),
+            lambda: ValueError(("private", marker)),
+            lambda: HostileValueError(marker),
+            lambda: json.JSONDecodeError(marker, marker, 0),
+            lambda: UnicodeDecodeError("utf-8", marker.encode("ascii") + b"\xff", 0, 1, marker),
+        ):
+            self.assertIn("Package verification could not be completed safely.", self.failure_summary(make()))
+        for message in (
+            "The sdist omitted required or tracked source files.",
+            "The sdist changed tracked source file contents.",
+        ):
+            self.assertIn(message, self.failure_summary(ValueError(message)))
+
+    def test_cleanup_notes_and_interruption_are_known_only(self):
+        marker = self.marker
+        for failure in (PermissionError(13, marker, marker), KeyboardInterrupt(marker)):
+            failure.add_note("untrusted detail " + marker)
+            failure.add_note(self.cleanup_note)
+            failure.add_note(self.other_note)
+            if isinstance(failure, KeyboardInterrupt):
+                with (redirect_stderr(StringIO()) as stderr, redirect_stdout(StringIO()) as stdout,
+                      patch("sdist_smoke.smoke", side_effect=failure),
+                      self.assertRaises(SystemExit) as caught):
+                    sdist_main([])
+                self.assertEqual(caught.exception.code, 130)
+                self.assertIsNone(caught.exception.__context__)
+                self.assertIsNone(caught.exception.__cause__)
+                self.assertEqual(stdout.getvalue(), "")
+                summary = stderr.getvalue()
+            else:
+                summary = self.failure_summary(failure)
+            self.assertIn(self.cleanup_note, summary)
+            self.assertNotIn(self.other_note, summary)
+            self.assertNotIn(marker, summary)
+
+    def test_retention_path_preflight_os_error_is_neutral(self):
+        failure = PermissionError(13, self.marker, self.marker)
+        with (patch.object(Path, "is_symlink", return_value=False),
+              patch.object(Path, "is_dir", side_effect=failure),
+              patch("sdist_smoke.smoke", side_effect=AssertionError("must not enter smoke")),
+              self.assertRaises(SystemExit) as caught):
+            sdist_main(["--keep-artifacts", self.marker])
+        self.assertIn("Could not access the expected local files", caught.exception.code)
+        self.assertNotIn(self.marker, caught.exception.code)
+        self.assertIsNone(caught.exception.__context__)
+        self.assertIsNone(caught.exception.__cause__)

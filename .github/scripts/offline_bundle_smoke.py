@@ -14,10 +14,50 @@ from zipfile import BadZipFile, ZipFile
 
 import build_offline_bundle as builder
 from wheel_smoke import (clean_environment, offline_install_args, readme_command,
-                         verify_environment_doctor, verify_generated_project_layout)
+                         safe_smoke_failure, verify_environment_doctor, verify_generated_project_layout)
 
 
 _RETENTION_CLEANUP_NOTE = "Could not remove the temporary offline ZIP file."
+
+_SAFE_OFFLINE_SMOKE_VALUES = frozenset({
+    "The offline ZIP SHA-256 does not match the builder output.",
+    "Expected unique safe offline wheel filenames.",
+    "The offline ZIP does not contain exactly the permitted regular files.",
+    "The offline ZIP internal SHA256SUMS does not match.",
+    "An offline wheel does not match the original Batoon wheel or runtime lock.",
+    "The offline ZIP LICENSE does not match the Batoon wheel license.",
+    "The offline ZIP README does not match the approved install instructions.",
+    "The offline requirements are not the exact expected wheel pins.",
+    "The offline builder did not report a SHA-256 digest.",
+    "Offline installed Batoon returned the wrong version.",
+    "Offline installed doctor did not report the expected local state.",
+    "The generated offline starter command ran no tests.",
+    "Source ZIP changed after the offline smoke verification.",
+    "Retained ZIP did not match the verified smoke artifact.",
+    "Choose a new --keep-zip filename ending in .zip.",
+    "Choose an existing directory for --keep-zip.",
+    # The offline verifier also invokes these exact, path-free builder checks.
+    "Choose a regular, non-symlink input wheel file.",
+    "Invalid runtime wheel lock entry.",
+    "Runtime lock must contain unique, hash-pinned universal PyPI wheels.",
+    "Wheel contains an unsafe path or nonregular member.",
+    "Wheel member paths collide on a supported filesystem.",
+    "Wheel contains duplicate member paths.",
+    "Wheel metadata is not a small regular file.",
+    "Wheel metadata contains malformed headers.",
+    "Wheel dist-info directory must match its filename.",
+    "Wheel dist-info must contain a nonempty regular RECORD file.",
+    "Wheel identity and Python metadata must have unambiguous headers.",
+    "Expected a safe wheel filename.",
+    "Cannot read expected wheel metadata.",
+    "Cannot read expected wheel contents.",
+    "Wheel metadata must match its universal pure-Python filename.",
+    "Expected exactly one wheel per project, including Batoon.",
+    "A runtime marker needs a more specific target matrix.",
+    "Runtime URLs or extras need explicit offline bundle support.",
+    "The same runtime wheel set must apply to every supported target.",
+})
+_OFFLINE_SMOKE_PATTERNS = (r"Offline ZIP builder stopped with exit status -?[0-9]{1,10}\.",)
 
 
 def verify_bundle(archive_path, digest, wheel_path, locks, expected_license=None):
@@ -193,7 +233,9 @@ def main(argv=None):
             print(_RETENTION_CLEANUP_NOTE, file=sys.stderr)
         return 130
     except (OSError, ValueError, BadZipFile, subprocess.SubprocessError) as error:
-        print(f"Offline ZIP smoke failed: {error}", file=sys.stderr)
+        detail = safe_smoke_failure(error, extra_values=_SAFE_OFFLINE_SMOKE_VALUES,
+                                    extra_patterns=_OFFLINE_SMOKE_PATTERNS)
+        print(f"Offline ZIP smoke failed: {detail}", file=sys.stderr)
         if _RETENTION_CLEANUP_NOTE in getattr(error, "__notes__", ()):
             print(_RETENTION_CLEANUP_NOTE, file=sys.stderr)
         return 1

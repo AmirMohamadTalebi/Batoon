@@ -250,27 +250,82 @@ def smoke(scratch, keep_artifacts=None):
         print(f"Retained verified source export, sdist and installed wheel: {retained}", flush=True)
 
 
+# Only the authored, path-free validation messages may reach the CLI summary.
+# This script is also loaded with runpy from arbitrary working directories,
+# so keep the boundary independent of sibling-script imports.
+_SAFE_SDIST_SMOKE_VALUES = frozenset({
+    "Source archive contains an unsafe path.",
+    "Source archive contains duplicate or nonregular entries.",
+    "Source archive paths collide on a supported filesystem.",
+    "Source archive file could not be read.",
+    "The sdist metadata is unexpectedly large.",
+    "The sdist metadata could not be read.",
+    "The sdist must declare the exact Batoon license expression and file.",
+    "The sdist metadata identity does not match the tracked release.",
+    "The sdist has invalid dependency metadata.",
+    "The sdist direct dependencies do not match the tracked project metadata.",
+    "The sdist root must match the exact expected Batoon version.",
+    "Tracked sources are missing required package or test fixtures.",
+    "The sdist must contain one named source root.",
+    "The sdist contains an unexpected empty directory.",
+    "The sdist contains unexpected files outside the tracked source allowlist.",
+    "The sdist omitted required or tracked source files.",
+    "The sdist contains a forbidden hidden, credential or database file.",
+    "The sdist changed tracked source file contents.",
+    "Retained inputs must be unique regular source and package files.",
+    "A verified source or package file changed before retention.",
+    "A retained file did not match the exact verified bytes.",
+    "Expected Batoon's canonical public package name and version.",
+    "Expected only the exact regular Batoon source distribution for this version.",
+    "Missing the exact regular Batoon wheel to smoke and retain.",
+})
+
+
+def _safe_sdist_failure(error):
+    if isinstance(error, subprocess.TimeoutExpired):
+        return "A smoke subprocess timed out."
+    if isinstance(error, subprocess.CalledProcessError):
+        code = getattr(error, "returncode", None) if type(error) is subprocess.CalledProcessError else None
+        if type(code) is int and -(2**31) <= code <= 2**31 - 1:
+            return f"A smoke subprocess exited with status {code}."
+        return "A smoke subprocess failed."
+    if isinstance(error, subprocess.SubprocessError):
+        return "A smoke subprocess failed."
+    if isinstance(error, OSError):
+        return "Could not access the expected local files or launch a smoke tool."
+    if isinstance(error, tarfile.TarError):
+        return "Could not read the expected source archive."
+    if type(error) is ValueError and len(error.args) == 1 and type(error.args[0]) is str:
+        value = error.args[0]
+        if len(value) <= 512 and value in _SAFE_SDIST_SMOKE_VALUES:
+            return value
+    return "Package verification could not be completed safely."
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--keep-artifacts", type=Path,
                         help="after passing smoke, keep exact files in a new subdirectory of this private directory")
     options = parser.parse_args(argv)
     keep = options.keep_artifacts
-    if keep is not None and (keep.is_symlink() or not keep.is_dir()):
-        parser.error("--keep-artifacts needs an existing regular directory, not a symlink")
+    failure = None
     try:
+        if keep is not None and (keep.is_symlink() or not keep.is_dir()):
+            parser.error("--keep-artifacts needs an existing regular directory, not a symlink")
         with tempfile.TemporaryDirectory(prefix="Batoon sdist smoke ") as directory:
             smoke(Path(directory), keep)
     except KeyboardInterrupt as error:
         print("Batoon sdist smoke interrupted before completion was confirmed.", file=sys.stderr)
         if _RETENTION_CLEANUP_NOTE in getattr(error, "__notes__", ()):
             print(_RETENTION_CLEANUP_NOTE, file=sys.stderr)
-        raise SystemExit(130) from None
+        failure = 130
     except (OSError, ValueError, tarfile.TarError, subprocess.SubprocessError) as error:
-        detail = f"Batoon sdist smoke failed: {error}"
+        failure = f"Batoon sdist smoke failed: {_safe_sdist_failure(error)}"
         if _RETENTION_CLEANUP_NOTE in getattr(error, "__notes__", ()):
-            detail += f"\n{_RETENTION_CLEANUP_NOTE}"
-        raise SystemExit(detail) from None
+            failure += f"\n{_RETENTION_CLEANUP_NOTE}"
+    if failure is not None:
+        # Do not keep the original private error in SystemExit's context.
+        raise SystemExit(failure)
 
 
 if __name__ == "__main__":
