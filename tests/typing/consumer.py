@@ -784,3 +784,11 @@ def use_callback_rate_gate(gate: bt.MessageRateGate, callback: bt.CallbackQuery)
 
 def use_replace_callbacks(menu: bt.InlineKeyboard) -> None:
     assert_type(menu.replace_callbacks({"old": bt.InlineButton.disabled("done")}), bt.InlineKeyboard)
+
+
+def use_callback_route_explanation(app: bt.App, callback: bt.CallbackQuery) -> None:
+    from typing import Literal
+    result = assert_type(app.explain_callback_route(callback.data), bt.CallbackRouteExplanation)
+    assert_type(result.route, Literal["exact", "group", "fallback"] | None)
+    assert_type(result.reason, Literal["missing_data", "invalid_data", "unregistered", "exact", "group"])
+    assert_type(result.has_fallback, bool)

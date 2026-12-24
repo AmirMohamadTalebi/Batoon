@@ -20,7 +20,7 @@ from .models import (BotCommand, CallbackQuery, Chat, Message, PreCheckoutQuery,
                      _valid_wire_identifier)
 from .offset_store import AdvancingOffsetStore, SQLiteOffsetStore, _check_next_offset, _check_sqlite_offset
 from .project_stores import ProjectStores
-from .route_manifest import CallbackLane, CommandRoute, CommandRouteExplanation, MessageLane, RouteManifest, RouteSummary
+from .route_manifest import CallbackLane, CallbackRouteExplanation, CommandRoute, CommandRouteExplanation, MessageLane, RouteManifest, RouteSummary
 from .sqlite_state import SQLiteStateStore
 from .state import MemoryStateStore
 from .webhook_receipts import SQLiteWebhookReceiptStore
@@ -769,6 +769,32 @@ class Router:
         if key is not None:
             return "exact" if value is None else "group"
         return "fallback" if self._callback is not None else None
+
+    def explain_callback_route(self, data: str | None) -> CallbackRouteExplanation:
+        """Inspect native configured callback priority and why fallback may be selected.
+
+        This does not validate an entire update, invoke any handler, verify
+        authorization or interpret a custom Router's dispatch behavior.
+        """
+        if type(self) is not Router:
+            raise TypeError("Callback explanations require a native Router.")
+        if data is not None and not isinstance(data, str):
+            raise TypeError("explain_callback_route expects callback data as a string or None.")
+        has_fallback = self._callback is not None
+        fallback: Literal["fallback"] | None = "fallback" if has_fallback else None
+        if data is None:
+            return CallbackRouteExplanation._create("missing_data", fallback, has_fallback)
+        data = str.__str__(data)
+        key, value = Router._callback_key_and_value(self, data)
+        if key is not None:
+            reason: Literal["exact", "group"] = "exact" if value is None else "group"
+            return CallbackRouteExplanation._create(reason, reason, has_fallback)
+        if data:
+            try:
+                _check_callback_data(data)
+            except ValueError:
+                return CallbackRouteExplanation._create("invalid_data", fallback, has_fallback)
+        return CallbackRouteExplanation._create("unregistered", fallback, has_fallback)
 
     async def dispatch(
         self, bot: Bot, update: Update | dict[str, Any], *, username: str | None = None,

@@ -30,6 +30,41 @@ class CommandRouteExplanation:
     has_message_fallback: bool = False
 
 
+@dataclass(frozen=True, slots=True, init=False)
+class CallbackRouteExplanation:
+    """Native configured callback route diagnosis without data, keys or handlers."""
+
+    reason: Literal["missing_data", "invalid_data", "unregistered", "exact", "group"]
+    route: Literal["exact", "group", "fallback"] | None
+    has_fallback: bool
+
+    def __init__(self) -> None:
+        raise TypeError("Use explain_callback_route to obtain a callback explanation.")
+
+    @classmethod
+    def _create(
+        cls, reason: Literal["missing_data", "invalid_data", "unregistered", "exact", "group"],
+        route: Literal["exact", "group", "fallback"] | None, has_fallback: bool,
+    ) -> "CallbackRouteExplanation":
+        result = object.__new__(cls)
+        object.__setattr__(result, "reason", reason)
+        object.__setattr__(result, "route", route)
+        object.__setattr__(result, "has_fallback", has_fallback)
+        return result
+
+    def __copy__(self) -> "CallbackRouteExplanation":
+        return self
+
+    def __deepcopy__(self, memo: object) -> "CallbackRouteExplanation":
+        return self
+
+    def __setstate__(self, state: object) -> None:
+        raise TypeError("Callback explanations cannot be restored.")
+
+    def __reduce_ex__(self, protocol: int) -> object:
+        raise TypeError("Callback explanations cannot be serialized.")
+
+
 @dataclass(frozen=True, slots=True)
 class MessageLane:
     """An ordered list of opaque filter positions and an optional fallback."""

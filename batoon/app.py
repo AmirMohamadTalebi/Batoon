@@ -12,7 +12,7 @@ from .models import (
     _raw_update_problem, _valid_callback_fields,
 )
 from .offset_store import SQLiteOffsetStore
-from .route_manifest import CommandRoute, CommandRouteExplanation, RouteManifest, RouteSummary
+from .route_manifest import CallbackRouteExplanation, CommandRoute, CommandRouteExplanation, RouteManifest, RouteSummary
 from .router import (
     CallbackGroupHandler as CallbackGroupHandler, CallbackHandler as CallbackHandler,
     PreCheckoutHandler as PreCheckoutHandler,
@@ -293,6 +293,10 @@ class App:
     def callback_route_for(self, data: str | None) -> Literal["exact", "group", "fallback"] | None:
         """Inspect the matching callback route kind without executing it or making requests."""
         return self.router.callback_route_for(data)
+
+    def explain_callback_route(self, data: str | None) -> CallbackRouteExplanation:
+        """Explain native configured callback priority without executing it."""
+        return self.router.explain_callback_route(data)
 
     def callback_group(
         self, namespace: str,
