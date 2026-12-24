@@ -147,6 +147,50 @@ def _validate_wire_text(value: object, name: str) -> None:
     raise ValueError(f"{name} must be valid UTF-8 text.")
 
 
+BotSetupField = Literal[
+    "id", "is_bot", "can_join_groups", "has_topics_enabled", "allows_users_to_create_topics"
+]
+
+
+@dataclass(frozen=True, slots=True, init=False)
+class BotSetupReport:
+    """Names of matched, mismatched and unknown reported bot settings."""
+
+    matched: tuple[BotSetupField, ...]
+    mismatched: tuple[BotSetupField, ...]
+    unknown: tuple[BotSetupField, ...]
+
+    def __init__(self) -> None:
+        raise TypeError("Use User.check_bot_setup to obtain a report.")
+
+    @classmethod
+    def _create(
+        cls, matched: tuple[BotSetupField, ...], mismatched: tuple[BotSetupField, ...],
+        unknown: tuple[BotSetupField, ...],
+    ) -> Self:
+        result = object.__new__(cls)
+        object.__setattr__(result, "matched", matched)
+        object.__setattr__(result, "mismatched", mismatched)
+        object.__setattr__(result, "unknown", unknown)
+        return result
+
+    @property
+    def ok(self) -> bool:
+        return bool(self.matched) and not self.mismatched and not self.unknown
+
+    def __copy__(self) -> Self:
+        return self
+
+    def __deepcopy__(self, memo: object) -> Self:
+        return self
+
+    def __reduce_ex__(self, protocol: int) -> object:
+        raise TypeError("Bot setup reports cannot be serialized.")
+
+    def __setstate__(self, state: object) -> None:
+        raise TypeError("Bot setup reports cannot be restored.")
+
+
 @dataclass(frozen=True, slots=True)
 class User:
     id: int = field(repr=False)
@@ -165,6 +209,48 @@ class User:
     def full_name(self) -> str | None:
         """Join available nonblank name parts for display; not a verified identity."""
         return _join_name_parts(self.first_name, self.last_name)
+
+    def check_bot_setup(
+        self, *, expected_id: int, can_join_groups: bool | None = None,
+        has_topics_enabled: bool | None = None, allows_users_to_create_topics: bool | None = None,
+    ) -> BotSetupReport:
+        """Compare a reported User with explicit expected bot identity and settings.
+
+        This local comparison does not authenticate a bot, infer permissions,
+        or verify that the reported profile is still current.
+        """
+        if type(expected_id) is not int:
+            raise TypeError("Expected bot ID must be an integer.")
+        if expected_id <= 0:
+            raise ValueError("Expected bot ID must be positive.")
+        settings: tuple[tuple[BotSetupField, bool | None], ...] = (
+            ("is_bot", True), ("can_join_groups", can_join_groups),
+            ("has_topics_enabled", has_topics_enabled),
+            ("allows_users_to_create_topics", allows_users_to_create_topics),
+        )
+        if any(value is not None and type(value) is not bool for _, value in settings):
+            raise TypeError("Expected bot options must be booleans or None.")
+        matched: list[BotSetupField] = []
+        mismatched: list[BotSetupField] = []
+        unknown: list[BotSetupField] = []
+        reported_id = getattr(self, "id", None)
+        if type(reported_id) is not int or reported_id <= 0:
+            unknown.append("id")
+        elif reported_id == expected_id:
+            matched.append("id")
+        else:
+            mismatched.append("id")
+        for name, expected in settings:
+            if expected is None:
+                continue
+            actual = getattr(self, name, None)
+            if type(actual) is not bool:
+                unknown.append(name)
+            elif actual is expected:
+                matched.append(name)
+            else:
+                mismatched.append(name)
+        return BotSetupReport._create(tuple(matched), tuple(mismatched), tuple(unknown))
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> Self:

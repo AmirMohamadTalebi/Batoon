@@ -933,3 +933,12 @@ def use_bot_profile_snapshot(profile: bt.BotProfileSnapshot) -> None:
     from typing import Literal
     assert_type(profile.name, str)
     assert_type(profile.diff(name="new"), tuple[Literal["name", "description", "short_description"], ...])
+
+
+def use_bot_setup_report(user: bt.User) -> None:
+    report = assert_type(user.check_bot_setup(expected_id=71, can_join_groups=False), bt.BotSetupReport)
+    assert_type(report.matched, tuple[bt.BotSetupField, ...])
+    assert_type(report.mismatched, tuple[bt.BotSetupField, ...])
+    assert_type(report.unknown, tuple[bt.BotSetupField, ...])
+    assert_type(report.ok, bool)
+    user.check_bot_setup(expected_id="71")  # type: ignore[arg-type]
