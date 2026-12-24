@@ -5,9 +5,9 @@ from dataclasses import FrozenInstanceError
 from enum import Enum
 from typing import Any, Self
 
-from .client import Bot
-from .keyboard import InlineKeyboard
-from .models import Chat, Message, _edit_bound_target, _validate_wire_text
+from .client import Bot, ResponseError, _check_sent_topic
+from .keyboard import InlineKeyboard, ReplyKeyboardMarkup, ReplyKeyboardRemove
+from .models import Chat, Message, _SendMarkup, _edit_bound_target, _reported_receipt_identity_conflicts, _validate_wire_text
 
 
 class _HandleMarkupDefault(Enum):
@@ -127,6 +127,28 @@ class MessageHandle:
     async def copy_to(self, chat_id: int | str) -> int:
         """Explicitly copy the saved source message, returning the reported message ID."""
         return await self._bot.copy_message(chat_id, self.chat_id, self.message_id)
+
+    async def reply_text(self, text: str, *, reply_markup: _SendMarkup | None = None) -> Message:
+        """Explicitly send text using the saved chat, topic and reply message ID."""
+        _validate_wire_text(text, "text")
+        if not str.strip(text):
+            raise ValueError("text must not be empty or whitespace only.")
+        params: dict[str, Any] = {"reply_to_message_id": self.message_id}
+        if self.thread_id is not None:
+            params["message_thread_id"] = self.thread_id
+        if reply_markup is not None:
+            if not isinstance(reply_markup, (InlineKeyboard, ReplyKeyboardMarkup, ReplyKeyboardRemove, dict)):
+                raise TypeError("reply_markup must be a supported keyboard or dictionary.")
+            params["reply_markup"] = reply_markup
+        sent = await self._bot.send_text(self.chat_id, text, **params)
+        if not issubclass(type(sent), Message) or type(sent.message_id) is not int:
+            raise ResponseError("sendMessage did not return a valid message ID.")
+        if not issubclass(type(sent.chat), Chat) or type(sent.chat.id) is not int or sent.chat.id != self.chat_id:
+            raise ResponseError("sendMessage did not return a message from the requested destination.")
+        _check_sent_topic("sendMessage", sent.raw, self.thread_id)
+        if _reported_receipt_identity_conflicts(sent.raw, chat_id=self.chat_id, message_id=sent.message_id):
+            raise ResponseError("sendMessage returned inconsistent message identity.")
+        return sent
 
     def __getstate__(self) -> None:
         raise TypeError("MessageHandle cannot be serialized.")

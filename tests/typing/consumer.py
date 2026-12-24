@@ -998,3 +998,7 @@ def use_album_take_items(buffer: bt.MediaGroupBuffer) -> None:
 
 def use_update_admission(gate: bt.MessageRateGate, update: bt.Update) -> None:
     assert_type(gate.admit_update(update), bt.MessageRateDecision)
+
+
+async def use_message_handle_reply(handle: bt.MessageHandle) -> None:
+    assert_type(await handle.reply_text("sample", reply_markup=bt.ReplyKeyboardMarkup(["next"])), bt.Message)
