@@ -108,6 +108,33 @@ class OriginAndAttachmentFilterTests(unittest.IsolatedAsyncioTestCase):
                 f.sender_chat_ids(-41, bad)
         self.assertFalse(self.bot.mock_calls)
 
+    async def test_unthreaded_route_does_not_match_malformed_or_other_chat_messages(self):
+        f = bt.filters
+        app = bt.App(self.bot)
+        main, topic, fallback = AsyncMock(), AsyncMock(), AsyncMock()
+        app.on_message(f.chat_id(-30) & f.unthreaded)(main)
+        app.on_message(f.chat_id(-30) & f.thread_id(7))(topic)
+        app.on_message(fallback)
+        for index, (chat_id, fields) in enumerate((
+            (-30, {}),
+            (-30, {"message_thread_id": None}),
+            (-30, {"message_thread_id": 7}),
+            (-30, {"message_thread_id": False}),
+            (-30, {"message_thread_id": "7"}),
+            (-30, {"message_thread_id": 7.0}),
+            (-31, {}),
+        ), 1):
+            await app.dispatch({"update_id": index, "message": {
+                "message_id": index, "chat": {"id": chat_id}, **fields,
+            }})
+        self.assertEqual([call.args[0].message_id for call in main.await_args_list], [1, 2])
+        self.assertEqual([call.args[0].message_id for call in topic.await_args_list], [3])
+        self.assertEqual([call.args[0].message_id for call in fallback.await_args_list], [4, 5, 6, 7])
+        for bad in (None, False, "7", 7.0):
+            with self.subTest(bad=bad), self.assertRaisesRegex(TypeError, "must be an integer"):
+                f.thread_id(bad)
+        self.assertFalse(self.bot.mock_calls)
+
     def test_chat_threads_matches_exact_pairs_not_cross_product(self):
         f = bt.filters
         allowed = f.chat_threads((-30, 7), (-31, 8), (-30, 7))

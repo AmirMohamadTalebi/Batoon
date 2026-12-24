@@ -18,6 +18,7 @@ async def use_handlers(
     assert_type(callback.chat_id, int | None)
     assert_type(message.sender_id, int | None)
     assert_type(message.sender_chat_id, int | None)
+    assert_type(bt.filters.unthreaded, bt.filters.MessageFilter)
     assert_type(bt.filters.chat_threads((42, 7), (43, 8)), bt.filters.MessageFilter)
     bt.filters.chat_threads((42, "7"))  # type: ignore[arg-type]
     assert_type(callback.sender_id, int | None)

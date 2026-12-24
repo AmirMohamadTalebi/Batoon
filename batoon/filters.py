@@ -329,6 +329,10 @@ channel = chat_type("channel")
 is_command = MessageFilter(_looks_like_command)
 has_reply = MessageFilter(lambda message: message.reply_to_message is not None)
 has_thread = MessageFilter(lambda message: message.message_thread_id is not None)
+# Unlike ~has_thread, this does not treat malformed topic data as absent.
+unthreaded = MessageFilter(lambda message: (
+    isinstance(message.raw, dict) and dict.get(message.raw, "message_thread_id") is None
+))
 
 contact = MessageFilter(lambda message: message.contact is not None)
 location = MessageFilter(lambda message: message.location is not None)
