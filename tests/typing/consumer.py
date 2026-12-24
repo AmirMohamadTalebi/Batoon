@@ -754,3 +754,8 @@ def use_reply_sender_ids(message: bt.Message) -> None:
 
 def use_remove_callbacks(menu: bt.InlineKeyboard) -> None:
     assert_type(menu.remove_callbacks("confirm"), bt.InlineKeyboard)
+
+
+def use_media_file_size(message: bt.Message) -> None:
+    assert_type(message.media_file_size(), int | None)
+    assert_type(message.media_file_size("document"), int | None)

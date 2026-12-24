@@ -1237,6 +1237,28 @@ class Message:
         value = candidates[0][1].file_unique_id
         return value if _valid_wire_identifier(value) else None
 
+    def media_file_size(self, kind: _MediaKind | None = None) -> int | None:
+        """Return a selected native attachment's reported nonnegative byte size.
+
+        Use the same typed inventory and best-photo selection as media_unique_id.
+        Missing size, missing media or ambiguity returns None. Native Voice
+        does not expose a file size. This is only metadata, not a transfer
+        size/safety guarantee or a substitute for download max_size.
+        """
+        if kind is not None:
+            if type(kind) is not str:
+                raise TypeError("kind must be a media type string or None.")
+            if kind not in get_args(_MediaKind):
+                raise ValueError("kind must be a supported media type.")
+            item = next((item for candidate, item in Message._media_attachments(self) if candidate == kind), None)
+        else:
+            candidates = tuple(Message._media_attachments(self))
+            item = candidates[0][1] if len(candidates) == 1 else None
+        if item is None or isinstance(item, Voice):
+            return None
+        size = item.file_size
+        return size if type(size) is int and size >= 0 else None
+
     async def download_media(
         self, destination: Path | str, *, max_size: int | None = None,
         kind: _MediaKind | None = None,
