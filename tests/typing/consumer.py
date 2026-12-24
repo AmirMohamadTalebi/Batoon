@@ -280,3 +280,14 @@ def use_command_route_explanation(app: bt.App, router: bt.Router, message: bt.Me
         assert_type(report.command.has_filter, bool)
     app.explain_command_route(message, edited="true")  # type: ignore[arg-type]
     router.explain_command_route(message, username=3)  # type: ignore[arg-type]
+
+
+def use_command_tokens(message: bt.Message) -> None:
+    result = assert_type(message.command_tokens(), bt.CommandTokens)
+    assert_type(result.tokens, tuple[str, ...] | None)
+    assert_type(result.ok, bool)
+    if result.tokens is not None:
+        for token in result.tokens:
+            assert_type(token, str)
+    assert_type(message.command_args, str)
+    assert_type(message.command_int_arg(), int | None)

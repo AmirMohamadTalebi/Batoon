@@ -25,6 +25,7 @@ from .models import (
 )
 from .invoices import LabeledPrice
 from .locale import LocaleCatalog
+from .command_tokens import CommandTokens
 from .offset_store import AdvancingOffsetStore, OffsetCheckpoint, SQLiteOffsetStore
 from .project_stores import ProjectStores
 from .route_manifest import CallbackLane, CommandRoute, CommandRouteExplanation, MessageLane, RouteManifest, RouteSummary
@@ -43,6 +44,7 @@ __all__ = [
     "WorkflowSpec", "ActionSpec", "FilterSpec", "CallbackLane", "CommandRoute", "CommandRouteExplanation", "MessageLane", "RouteManifest", "RouteSummary",
     "LabeledPrice",
     "LocaleCatalog",
+    "CommandTokens",
     "AlbumPhoto", "AlbumVideo",
     "APIError", "App", "BatoonError", "Bot", "BotCommand", "ButtonStyle", "CallbackQuery", "Chat", "ChatAction",
     "ChatFullInfo", "ChatMember", "ChatPhoto", "Document", "InlineButton",

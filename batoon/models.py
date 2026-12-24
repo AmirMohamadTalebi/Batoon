@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, Self, get_args
 
 from .album import AlbumPhoto, AlbumVideo
+from .command_tokens import CommandTokens, _text_problem, _tokenize
 from .keyboard import InlineKeyboard, ReplyKeyboardMarkup, ReplyKeyboardRemove
 
 if TYPE_CHECKING:
@@ -635,6 +636,36 @@ class Message:
     def command_args(self) -> str:
         parts = self._command_parts()
         return parts[1] if parts is not None else ""
+
+    def command_tokens(self) -> CommandTokens:
+        """Parse bounded, quoted arguments without routing or executing anything.
+
+        Unicode whitespace separates arguments outside matching ASCII single
+        or double quotes. Opposite quotes are literal inside a matching pair.
+        Adjacent quoted/unquoted segments concatenate; empty quotes can make
+        an empty argument. Backslash escapes only itself, either ASCII quote,
+        or Unicode whitespace, inside and outside quotes. Other or dangling
+        escapes and unclosed quotes reject the whole result.
+
+        The exact plain message text is capped at 4096 code points and 16 KiB
+        UTF-8, and at most 32 arguments are returned. This is not shell syntax:
+        metacharacters, comments, variables, glob patterns and similar symbols
+        are ordinary text; never execute the resulting tokens. Valid addressed
+        command syntax is parsed without inferring the target bot or checking
+        registration/authorization. Existing command_args is unchanged.
+        """
+        problem = _text_problem(self.text)
+        if problem is not None:
+            return CommandTokens(None, problem)
+        from .filters import _command_target_parts
+
+        if _command_target_parts(self) is None:
+            return CommandTokens(None, "not_command")
+        # Do not use command_args: its trailing strip would incorrectly
+        # remove a final escaped whitespace character.
+        assert type(self.text) is str
+        parts = self.text.split(maxsplit=1)
+        return _tokenize(parts[1] if len(parts) == 2 else "")
 
     def command_int_arg(self, *, minimum: int | None = None, maximum: int | None = None) -> int | None:
         """Parse one decimal argument (up to 64 digits) from command-like text.
