@@ -3,7 +3,7 @@ from collections.abc import Awaitable, Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from enum import Enum
 from functools import partial
-from inspect import CO_ASYNC_GENERATOR, CO_GENERATOR, CO_ITERABLE_COROUTINE, CO_VARARGS
+from inspect import CO_ASYNC_GENERATOR, CO_GENERATOR, CO_ITERABLE_COROUTINE, CO_VARARGS, CO_VARKEYWORDS
 from types import FunctionType, MethodType
 from typing import Any, Literal, Protocol, TypedDict, TypeVar, overload
 
@@ -90,7 +90,9 @@ def _require_callback_handler(handler: object, decorator: str, *, grouped: bool 
     )
 
 
-def _require_awaitable_signature(handler: object, label: str, arguments: tuple[str, ...]) -> None:
+def _require_awaitable_signature(
+    handler: object, label: str, arguments: tuple[str, ...], *, keywords: tuple[str, ...] = (),
+) -> None:
     # An exact partial does not change the result type of its underlying function.
     # Do not unwrap subclasses or infer arity through partial argument binding.
     positional = len(arguments)
@@ -114,11 +116,20 @@ def _require_awaitable_signature(handler: object, label: str, arguments: tuple[s
     defaults = function.__defaults__
     required = code.co_argcount - (tuple.__len__(defaults) if defaults is not None else 0)
     keyword_defaults = function.__kwdefaults__
+    positional_only = code.co_posonlyargcount
+    positional_names = code.co_varnames[positional_only:code.co_argcount]
+    bound_positionally = code.co_varnames[positional_only:min(positional, code.co_argcount)]
     keyword_only = code.co_varnames[code.co_argcount:code.co_argcount + code.co_kwonlyargcount]
-    if (positional < required or (positional > code.co_argcount and not (code.co_flags & CO_VARARGS))
-            or any(keyword_defaults is None or not dict.__contains__(keyword_defaults, name)
+    keyword_bound = set(keywords).intersection((*positional_names, *keyword_only))
+    if (positional < min(required, positional_only)
+            or (positional > code.co_argcount and not (code.co_flags & CO_VARARGS))
+            or any(name in bound_positionally for name in keywords)
+            or (len(keyword_bound) != len(keywords) and not (code.co_flags & CO_VARKEYWORDS))
+            or any(name not in keyword_bound for name in code.co_varnames[positional:required])
+            or any(name not in keyword_bound
+                   and (keyword_defaults is None or not dict.__contains__(keyword_defaults, name))
                    for name in keyword_only)):
-        expected = ", ".join(arguments)
+        expected = ", ".join((*arguments, *(f"{name}=..." for name in keywords)))
         raise TypeError(f"{label} must accept ({expected}) without other required arguments.")
 
 
@@ -747,9 +758,10 @@ def _polling_retry_delay(
 def _validate_polling_router(router: Router) -> None:
     # A bad router should fail before requesting webhook status or receiving
     # updates. Keep custom dispatch adapters compatible with direct polling.
-    if ((isinstance(router, type) and issubclass(router, Router))
-            or not callable(getattr(router, "dispatch", None))):
+    dispatch = None if isinstance(router, type) and issubclass(router, Router) else getattr(router, "dispatch", None)
+    if not callable(dispatch):
         raise TypeError("Polling requires a Router instance with dispatch(). Use Router(), not Router.")
+    _require_awaitable_signature(dispatch, "Polling Router dispatch()", ("bot", "update"), keywords=("username",))
 
 
 def _validate_polling_error_handler(on_error: PollingErrorHandler | None) -> None:

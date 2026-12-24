@@ -107,6 +107,56 @@ class PollingLifecycleTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(bot.mock_calls, [])
         self.assertEqual(store.mock_calls, [])
 
+    async def test_polling_rejects_bad_dispatch_signatures_before_network_or_lease(self):
+        class MissingUsername:
+            async def dispatch(self, bot, update):
+                raise AssertionError("An invalid adapter must not run.")
+
+        class PositionalOnlyUsername:
+            async def dispatch(self, bot, update, username, /, **kwargs):
+                raise AssertionError("An invalid adapter must not run.")
+
+        class DuplicateUsername:
+            async def dispatch(self, bot, username, **kwargs):
+                raise AssertionError("An invalid adapter must not run.")
+
+        class MissingUpdate(bt.Router):
+            async def dispatch(self, bot, *, username=None):
+                raise AssertionError("An invalid Router must not run.")
+
+        class AccidentalGenerator:
+            async def dispatch(self, bot, update, *, username=None):
+                yield update
+
+        bot = AsyncMock(spec=bt.Bot)
+        store = AsyncMock(spec=bt.OffsetStore)
+        for router in (MissingUsername(), PositionalOnlyUsername(), DuplicateUsername(),
+                       MissingUpdate(), AccidentalGenerator()):
+            for start in (bt.start_polling, lambda *args, **kw: asyncio.to_thread(bt.run_polling, *args, **kw)):
+                with self.subTest(adapter=type(router).__name__):
+                    with self.assertRaisesRegex(TypeError, r"Polling Router dispatch\(\).*must"):
+                        await start(bot, router, offset_store=store)
+        app = bt.App(bot, router=MissingUpdate())
+        with self.assertRaisesRegex(TypeError, r"Polling Router dispatch\(\).*username"):
+            await app.start(offset_store=store)
+        self.assertEqual(bot.mock_calls, [])
+        self.assertEqual(store.mock_calls, [])
+
+    async def test_polling_accepts_explicit_or_variadic_username_keyword(self):
+        class KeywordOnly:
+            async def dispatch(self, bot, update, *, username):
+                raise AssertionError("Dispatch is not part of this test.")
+
+        class Variadic:
+            async def dispatch(self, bot, update, /, **options):
+                raise AssertionError("Dispatch is not part of this test.")
+
+        bot = AsyncMock(spec=bt.Bot)
+        with patch("batoon.router._poll_loop", new_callable=AsyncMock) as loop:
+            for router in (KeywordOnly(), Variadic()):
+                await bt.start_polling(bot, router)
+        self.assertEqual(loop.await_count, 2)
+
     async def test_direct_polling_keeps_custom_dispatch_adapter(self):
         class Adapter:
             def __init__(self):
