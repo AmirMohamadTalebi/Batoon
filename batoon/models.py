@@ -2250,6 +2250,8 @@ class CallbackQuery:
         message = self.message
         if message is None:
             raise ValueError("This callback has no valid attached message.")
+        if issubclass(type(message), Message) and message._bot is not self._bot:
+            raise ValueError("The attached Message belongs to a different Bot instance.")
         return message
 
     @staticmethod

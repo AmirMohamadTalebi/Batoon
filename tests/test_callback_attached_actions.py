@@ -56,3 +56,35 @@ class CallbackAttachedActionTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(TypeError):
                 await method(chat_id=42)
         self.assertEqual(len(bot.mock_calls), 3)
+
+    async def test_native_foreign_attachment_rejected_before_any_action(self):
+        own, foreign = AsyncMock(spec=bt.Bot), AsyncMock(spec=bt.Bot)
+        message = bt.Message.from_dict(foreign, {"message_id": 8, "chat": {"id": -42}})
+
+        class ForeignAttachment(bt.CallbackQuery):
+            @property
+            def message(self):
+                return message
+
+        callback = ForeignAttachment.from_dict(own, {"id": "click"})
+        for method, args in ((callback.edit_text, ("new",)), (callback.edit_caption, ("new",)),
+                             (callback.edit_reply_markup, (None,)), (callback.delete_attached_message, ()),
+                             (callback.pin_attached_message, ()), (callback.unpin_attached_message, ())):
+            with self.assertRaisesRegex(ValueError, "different Bot instance"):
+                await method(*args)
+        self.assertEqual(own.mock_calls, [])
+        self.assertEqual(foreign.mock_calls, [])
+
+    async def test_native_same_attachment_subclass_still_delegates(self):
+        bot = AsyncMock(spec=bt.Bot)
+        bot.delete_message.return_value = True
+        class CustomMessage(bt.Message):
+            pass
+        message = CustomMessage.from_dict(bot, {"message_id": 8, "chat": {"id": -42}})
+        class SameAttachment(bt.CallbackQuery):
+            @property
+            def message(self):
+                return message
+        callback = SameAttachment.from_dict(bot, {"id": "click"})
+        self.assertTrue(await callback.delete_attached_message())
+        bot.delete_message.assert_awaited_once_with(-42, 8)
