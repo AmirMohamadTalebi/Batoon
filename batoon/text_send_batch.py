@@ -126,16 +126,18 @@ class TextSendBatch:
     Local bounds are 1..64 parts, aggregate 65536 code points/256 KiB UTF-8;
     this is not a Bale service-size guarantee. All parts must be nonblank.
     The constructor accepts prepared parts; from_text() explicitly splits text.
+    Every part uses the same optional explicit reply ID, not a reply chain.
     No implicit sending, markup, target, authorization or retry is provided.
     Use a single native Bot on its owning async loop. A failed or cancelled
     attempt may already have reached the service: inspect local progress,
     do not infer remote delivery or automatically recreate the batch.
     """
 
-    __slots__ = ("_lock", "_bot", "_chat", "_topic", "_parts", "_phase", "_attempted", "_receipts")
+    __slots__ = ("_lock", "_bot", "_chat", "_topic", "_reply", "_parts", "_phase", "_attempted", "_receipts")
 
     def __init__(
         self, bot: Bot, *, chat_id: int, texts: list[str] | tuple[str, ...], thread_id: int | None = None,
+        reply_to_message_id: int | None = None,
     ) -> None:
         if hasattr(self, "_lock"):
             raise TypeError("TextSendBatch cannot be initialized more than once.")
@@ -143,11 +145,13 @@ class TextSendBatch:
             raise TypeError("TextSendBatch requires a native Bot.")
         chat = _address_id(chat_id)
         topic = None if thread_id is None else _address_id(thread_id)
+        reply = None if reply_to_message_id is None else _address_id(reply_to_message_id)
         parts = _parts_snapshot(texts)
         self._lock = Lock()
         self._bot = bot
         self._chat = chat
         self._topic = topic
+        self._reply = reply
         self._parts = parts
         self._phase: TextSendBatchPhase = "idle"
         self._attempted = 0
@@ -157,7 +161,7 @@ class TextSendBatch:
     def from_text(
         cls, bot: Bot, *, chat_id: int, text: str, max_chars: int,
         max_utf8_bytes: int | None = None, max_utf16_units: int | None = None,
-        thread_id: int | None = None,
+        thread_id: int | None = None, reply_to_message_id: int | None = None,
     ) -> Self:
         """Prepare losslessly split text for a later explicit send attempt.
 
@@ -170,9 +174,12 @@ class TextSendBatch:
             raise TypeError("TextSendBatch requires a native Bot.")
         chat = _address_id(chat_id)
         topic = None if thread_id is None else _address_id(thread_id)
+        reply = None if reply_to_message_id is None else _address_id(reply_to_message_id)
         parts = split_text(text, max_chars=max_chars, max_utf8_bytes=max_utf8_bytes,
                            max_utf16_units=max_utf16_units)
-        return cls(bot, chat_id=chat, texts=parts, thread_id=topic)
+        if reply is None:
+            return cls(bot, chat_id=chat, texts=parts, thread_id=topic)
+        return cls(bot, chat_id=chat, texts=parts, thread_id=topic, reply_to_message_id=reply)
 
     @property
     def phase(self) -> TextSendBatchPhase:
@@ -206,10 +213,17 @@ class TextSendBatch:
             for index, text in enumerate(parts):
                 with self._lock:
                     self._attempted += 1
-                if self._topic is None:
-                    sent = await self._bot.send_text(self._chat, text)
+                if self._reply is None:
+                    if self._topic is None:
+                        sent = await self._bot.send_text(self._chat, text)
+                    else:
+                        sent = await self._bot.send_text(self._chat, text, message_thread_id=self._topic)
+                elif self._topic is None:
+                    sent = await self._bot.send_text(self._chat, text, reply_to_message_id=self._reply)
                 else:
-                    sent = await self._bot.send_text(self._chat, text, message_thread_id=self._topic)
+                    sent = await self._bot.send_text(
+                        self._chat, text, message_thread_id=self._topic, reply_to_message_id=self._reply
+                    )
                 receipt = _receipt(sent, index=index, bot=self._bot, chat_id=self._chat, topic=self._topic)
                 with self._lock:
                     self._receipts.append(receipt)

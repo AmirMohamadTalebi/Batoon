@@ -950,3 +950,9 @@ def use_webhook_delivery_report(info: bt.WebhookInfo) -> None:
     assert_type(report.status, Literal["no_webhook_matches", "webhook_matches", "unexpected_webhook",
                                        "webhook_missing", "webhook_mismatch", "reported_invalid"])
     assert_type(report.matches, bool)
+
+
+def use_text_send_batch_reply(bot: bt.Bot) -> None:
+    assert_type(bt.TextSendBatch(bot, chat_id=42, texts=["hello"], reply_to_message_id=7), bt.TextSendBatch)
+    assert_type(bt.TextSendBatch.from_text(bot, chat_id=42, text="hello", max_chars=3, reply_to_message_id=7),
+                bt.TextSendBatch)
