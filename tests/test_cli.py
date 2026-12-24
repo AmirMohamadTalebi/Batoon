@@ -283,6 +283,45 @@ class CLITests(unittest.TestCase):
                 self.assertNotIn("synthetic-private", out)
                 self.assertNotIn("synthetic-token", out)
 
+    def test_opt_in_webhook_example_does_not_change_default_starter_or_start_services(self):
+        for with_test in (False, True):
+            base, opted = self.root / f"base-{with_test}", self.root / f"webhook-{with_test}"
+            flags = ("--with-test",) if with_test else ()
+            with (
+                patch.object(bt.App, "from_env", side_effect=AssertionError("no token read")),
+                patch.object(bt.App, "__init__", side_effect=AssertionError("no App")),
+                patch.object(bt.Bot, "__init__", side_effect=AssertionError("no Bot")),
+                patch.object(bt.SQLiteWebhookReceiptStore, "__init__", side_effect=AssertionError("no store")),
+                patch.object(httpx.AsyncClient, "__init__", side_effect=AssertionError("no client")),
+            ):
+                self.assertEqual(self.call_local("init", str(base), *flags)[0], 0)
+                self.assertEqual(self.call_local("init", str(opted), *flags, "--with-webhook-example")[0], 0)
+                namespace = runpy.run_path(str(opted / "webhook_example.py"), run_name="__main__")
+                self.assertTrue(callable(namespace["handle_authenticated_body"]))
+            extra = {"webhook_example.py", "test_webhook_example.py"} if with_test else {"webhook_example.py"}
+            self.assertEqual({p.name for p in opted.iterdir()}, {p.name for p in base.iterdir()} | extra)
+            for name in ("bot.py", ".gitignore"):
+                self.assertEqual((base/name).read_bytes(), (opted/name).read_bytes())
+            readme = (opted/"README.md").read_text(encoding="utf-8")
+            self.assertIn("handle_authenticated_body", readme)
+            self.assertIn("احراز اصالت", readme)
+            (opted/"webhook_example.py").write_bytes(b"keep")
+            before = {p.name: p.read_bytes() for p in opted.iterdir()}
+            self.assertEqual(self.call_local("init", str(opted), "--with-webhook-example")[0], 1)
+            self.assertEqual({p.name: p.read_bytes() for p in opted.iterdir()}, before)
+
+    def test_generated_webhook_fixture_offline(self):
+        project = self.root / "webhook-fixture"
+        self.assertEqual(self.call_local("init", str(project), "--with-test", "--with-webhook-example")[0], 0)
+        env = {**os.environ, "PYTHONPATH": str(PACKAGE_PARENT), "PYTHONUTF8": "1", "PYTHONDONTWRITEBYTECODE": "1"}
+        for name in ("BALE_BOT_TOKEN", "VIRTUAL_ENV", "PYTHONHOME"):
+            env.pop(name, None)
+        result = subprocess.run([sys.executable, "-m", "unittest", "-v", "test_webhook_example"],
+                                cwd=project, env=env, text=True, capture_output=True, timeout=15)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Ran 1 test", result.stderr)
+        self.assertIn("OK", result.stderr)
+
     def test_init_rejects_malformed_directory_without_touching_filesystem(self):
         for invalid in ("", "  ", "synthetic-private\0path"):
             out, errors = io.StringIO(), io.StringIO()

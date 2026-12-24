@@ -195,8 +195,69 @@ _SQLITE_GUIDE = """\
 """
 
 
+_WEBHOOK_EXAMPLE_PY = '''\
+import batoon as bt
+
+
+async def handle_authenticated_body(
+    app: bt.App, *, body: bytes, receipts: bt.SQLiteWebhookReceiptStore,
+) -> bt.WebhookDispatchOutcome:
+    """Handle bytes only after the caller authenticates and bounds the HTTP request."""
+    payload = bt.parse_webhook_body(body)
+    return await app.dispatch_with_receipt(payload, receipts=receipts)
+'''
+
+
+_WEBHOOK_TEST_PY = """\
+from pathlib import Path
+import tempfile
+import unittest
+
+import httpx
+import batoon as bt
+from webhook_example import handle_authenticated_body
+
+
+class WebhookExampleTests(unittest.IsolatedAsyncioTestCase):
+    async def test_authenticated_adapter_dispatches_once_locally(self):
+        def unexpected(request):
+            self.fail("No network request expected")
+
+        with tempfile.TemporaryDirectory() as directory:
+            receipts = bt.SQLiteWebhookReceiptStore(Path(directory) / "receipts.sqlite3", project_key="example")
+            async with httpx.AsyncClient(transport=httpx.MockTransport(unexpected), trust_env=False) as http:
+                app = bt.App(bt.Bot("synthetic-webhook-test", http_client=http))
+                seen = []
+
+                @app.on_message
+                async def receive(message):
+                    seen.append(message.text)
+
+                body = b'{"update_id":1,"message":{"message_id":2,"chat":{"id":3},"text":"hello"}}'
+                self.assertEqual(await handle_authenticated_body(app, body=body, receipts=receipts), "dispatched")
+                self.assertEqual(await handle_authenticated_body(app, body=body, receipts=receipts), "completed")
+                self.assertEqual(seen, ["hello"])
+                with self.assertRaises(ValueError):
+                    await handle_authenticated_body(app, body=b'{"update_id":2,"message":{}}', receipts=receipts)
+                self.assertIsNone(await receipts.status(2))
+"""
+
+
+_WEBHOOK_GUIDE = """\
+## نمونهٔ اتصال وب‌هوک (بدون سرور)
+
+`webhook_example.py` فقط تابع نمونه برای میزبان HTTP دلخواه است؛ import یا اجرای فایل هیچ سرور، اتصال یا بازویی راه نمی‌اندازد. میزبان باید احراز اصالت درخواست طبق سیاست خودش را انجام دهد و خواندن بدنه را به حداکثر ۱ میبی‌بایت محدود کند. تابع `handle_authenticated_body` احراز اصالت را انجام نمی‌دهد. پس از این مرحله، App با هندلرهای ثبت‌شده و SQLiteWebhookReceiptStore اختصاصی همان بازو/پروژه را صریحاً بدهید. نمونه پاسخ HTTP/ACK نمی‌فرستد، وب‌هوک را تنظیم یا پاک نمی‌کند و عملیات نامطمئن را خودکار تکرار نمی‌کند. dispatched فقط پایان اجرای محلی و ثبت رسید است؛ تضمین تحویل یا اجرای دقیقاً یک‌بار نیست. bot.py همچنان polling است؛ همزمان هر دو شیوه را برای یک بازو استفاده نکنید.
+"""
+
+
+_WEBHOOK_TEST_GUIDE = """\
+- `test_webhook_example.py`: آزمایش محلی ساختگی برای نمونهٔ وب‌هوک، بدون توکن و اینترنت. از پوشهٔ پروژه با همان Python محیط مجازی و گزینهٔ `-E -m unittest -v test_webhook_example` اجرا کنید. نتیجه فقط رفتار محلی نمونه است، نه احراز HTTP یا تحویل واقعی.
+"""
+
+
 def _init_project(
     directory: Path, *, with_test: bool = False, variable: str | None = None, with_sqlite: bool = False,
+    with_webhook_example: bool = False,
 ) -> int:
     try:
         directory.mkdir()
@@ -235,6 +296,10 @@ def _init_project(
     if with_test:
         live_heading = "## اجرای آزمایشی"
         readme = readme.replace("\n" + live_heading, _OFFLINE_TEST_GUIDE + live_heading, 1)
+    if with_webhook_example:
+        readme += "\n" + _WEBHOOK_GUIDE
+        if with_test:
+            readme += "\n" + _WEBHOOK_TEST_GUIDE
     readme += "\n" + _PROJECT_CHECK_GUIDE.format(options=" --with-test" if with_test else "")
     files: tuple[tuple[str, str], ...] = (
         ("bot.py", starter),
@@ -243,6 +308,10 @@ def _init_project(
     )
     if with_test:
         files += (("test_bot.py", _TEST_BOT_PY),)
+    if with_webhook_example:
+        files += (("webhook_example.py", _WEBHOOK_EXAMPLE_PY),)
+        if with_test:
+            files += (("test_webhook_example.py", _WEBHOOK_TEST_PY),)
 
     try:
         for name, contents in files:
@@ -256,6 +325,8 @@ def _init_project(
         print("Created bot.py, .gitignore, README.md and test_bot.py. Follow README.md to test your bot offline.")
     else:
         print("Created bot.py, .gitignore and README.md. Follow README.md to run your bot.")
+    if with_webhook_example:
+        print("Created webhook_example.py (and test_webhook_example.py when requested). See README.md.")
     return 0
 
 
@@ -519,6 +590,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     init.add_argument("directory", metavar="DIRECTORY", help="new project directory; its parent must exist")
     init.add_argument("--with-test", action="store_true", help="also create an offline starter test")
     init.add_argument("--with-sqlite", action="store_true", help="configure persistent SQLite stores")
+    init.add_argument("--with-webhook-example", action="store_true", help="also create a local webhook adapter example")
     init.add_argument("--env", action="append", metavar="NAME",
                       help="token variable name only, not a token; uppercase ASCII ending in _BOT_TOKEN")
     doctor = commands.add_parser("doctor", help="check local Python and token setup without connecting",
@@ -574,6 +646,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         variables = args.env or []
         if len(variables) > 1 or (variables and not _STARTER_TOKEN_VARIABLE.fullmatch(variables[0])):
             init.error("supply one valid environment variable name")
+        if args.with_webhook_example:
+            return _init_project(Path(args.directory), with_test=args.with_test,
+                                 variable=variables[0] if variables else None, with_sqlite=args.with_sqlite,
+                                 with_webhook_example=True)
         return _init_project(Path(args.directory), with_test=args.with_test,
                              variable=variables[0] if variables else None, with_sqlite=args.with_sqlite)
     if args.command == "doctor":
