@@ -4,6 +4,7 @@ import os
 import stat
 import tempfile
 import unittest
+from errno import EACCES, ENOENT
 from email import policy
 from email.parser import BytesParser
 from pathlib import Path
@@ -133,6 +134,40 @@ class CommonMediaSendTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(self.calls, [("sendVoice", {
                 "chat_id": b"42", "voice": ("voice.ogg", b"synthetic voice"),
             })])
+
+    async def test_local_upload_filesystem_errors_do_not_reveal_source_path(self):
+        with tempfile.TemporaryDirectory() as directory:
+            private = Path(directory) / "synthetic-private-upload-directory"
+            private.mkdir()
+            media = private / "attachment.ogg"
+            with self.assertRaisesRegex(FileNotFoundError, "voice file was not found") as missing:
+                await self.bot.send_voice(42, media)
+            self.assertEqual(missing.exception.errno, ENOENT)
+            self.assertIsNone(missing.exception.filename)
+            self.assertIsNone(missing.exception.__context__)
+            self.assertNotIn(private.name, str(missing.exception))
+
+            media.write_bytes(b"synthetic upload")
+            with patch("batoon.client._open_upload_stream",
+                       side_effect=PermissionError(EACCES, "synthetic denial", str(media))):
+                with self.assertRaisesRegex(PermissionError, "voice file cannot be accessed") as denied:
+                    await self.bot.send_voice(42, media)
+            self.assertEqual(denied.exception.errno, EACCES)
+            self.assertIsNone(denied.exception.filename)
+            self.assertIsNone(denied.exception.__context__)
+            self.assertNotIn(private.name, str(denied.exception))
+
+            stream = media.open("rb")
+            with (
+                patch("batoon.client._open_upload_stream", return_value=stream),
+                patch("batoon.client.os.fstat", side_effect=PermissionError(EACCES, "denied", str(media))),
+            ):
+                with self.assertRaisesRegex(PermissionError, "voice file cannot be accessed") as failed_inspection:
+                    await self.bot.send_voice(42, media)
+            self.assertTrue(stream.closed)
+            self.assertIsNone(failed_inspection.exception.filename)
+            self.assertIsNone(failed_inspection.exception.__context__)
+        self.assertEqual(self.calls, [])
 
     async def test_local_upload_checks_the_opened_handle_before_sending(self):
         for field, upload in (

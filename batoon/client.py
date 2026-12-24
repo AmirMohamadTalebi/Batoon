@@ -1,5 +1,5 @@
 import json
-from collections.abc import AsyncIterator, Iterator, Mapping, Sequence
+from collections.abc import AsyncIterator, Callable, Iterator, Mapping, Sequence
 from contextlib import asynccontextmanager, contextmanager
 from errno import ENOTDIR
 import os
@@ -10,7 +10,7 @@ import stat
 from tempfile import NamedTemporaryFile
 from threading import Lock
 from types import TracebackType
-from typing import Any, BinaryIO, Literal, Self, get_args
+from typing import Any, BinaryIO, Literal, Self, TypeVar, get_args
 from urllib.parse import quote, urlsplit
 
 import httpx
@@ -65,6 +65,27 @@ def _check_wire_unicode(value: str, field: str) -> None:
         raise ValueError(f"{field} must contain valid Unicode text.")
 
 
+_T = TypeVar("_T")
+
+
+def _upload_filesystem_call(operation: Callable[[], _T], field: str) -> _T:
+    # Native errors carry the source filename (including a private directory).
+    # Retain useful standard types and errno without chaining the original.
+    try:
+        return operation()
+    except FileNotFoundError as error:
+        sanitized: OSError = FileNotFoundError(error.errno, f"{field} file was not found.")
+    except NotADirectoryError as error:
+        sanitized = NotADirectoryError(error.errno, f"{field} parent is not a directory.")
+    except IsADirectoryError as error:
+        sanitized = IsADirectoryError(error.errno, f"{field} must point to a regular local file, not a directory.")
+    except PermissionError as error:
+        sanitized = PermissionError(error.errno, f"{field} file cannot be accessed.")
+    except OSError as error:
+        sanitized = OSError(error.errno, f"{field} file could not be inspected or opened.")
+    raise sanitized
+
+
 def _check_upload_path(path: Path, field: str) -> None:
     _check_wire_unicode(path.name, f"{field} filename")
     try:
@@ -77,7 +98,7 @@ def _check_upload_path(path: Path, field: str) -> None:
         # Only the basename goes over the wire; the local directory may have
         # filesystem-valid byte escapes, but must be representable locally.
         raise ValueError(f"{field} path cannot be represented in the local filesystem encoding.")
-    _check_upload_mode(path.stat().st_mode, field)
+    _check_upload_mode(_upload_filesystem_call(path.stat, field).st_mode, field)
 
 
 def _check_upload_mode(mode: int, field: str) -> None:
@@ -90,9 +111,10 @@ def _check_upload_mode(mode: int, field: str) -> None:
 @contextmanager
 def _open_upload_file(path: Path, field: str) -> Iterator[BinaryIO]:
     _check_upload_path(path, field)
-    with _open_upload_stream(path) as stream:
+    with _upload_filesystem_call(lambda: _open_upload_stream(path), field) as stream:
         # The path's preflight may no longer describe the opened file.
-        _check_upload_mode(os.fstat(stream.fileno()).st_mode, field)
+        opened_mode = _upload_filesystem_call(lambda: os.fstat(stream.fileno()), field).st_mode
+        _check_upload_mode(opened_mode, field)
         yield stream
 
 
