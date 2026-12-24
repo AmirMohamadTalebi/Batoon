@@ -107,6 +107,18 @@ def _wire_int(value: object) -> int | None:
     return value if type(value) is int else None
 
 
+def _reported_receipt_identity_conflicts(raw: object, *, chat_id: int, message_id: int) -> bool:
+    # Genuine adapter receipts may omit raw fields. Check only explicitly
+    # reported identifiers, preserving partial metadata and the typed IDs.
+    if not isinstance(raw, dict):
+        return False
+    reported_message_id = dict.get(raw, "message_id", message_id)
+    reported_chat = dict.get(raw, "chat")
+    reported_chat_id = dict.get(reported_chat, "id", chat_id) if isinstance(reported_chat, dict) else chat_id
+    return (type(reported_message_id) is not int or reported_message_id != message_id
+            or type(reported_chat_id) is not int or reported_chat_id != chat_id)
+
+
 def _validate_wire_text(value: object, name: str) -> None:
     if not isinstance(value, str):
         raise TypeError(f"{name} must be a string.")
@@ -1206,9 +1218,17 @@ class Message:
             raise ResponseError("sendMessage did not return a message from the requested destination.")
         # Check genuine adapter receipts before a subclass can reconstruct the
         # Message with different optional metadata.
-        if issubclass(type(sent), Message):
+        genuine = issubclass(type(sent), Message)
+        original_conflict = False
+        if genuine:
             _check_sent_topic("sendMessage", sent.raw, params.get("message_thread_id"))
+            # Capture before subclass reconstruction can mutate raw in place;
+            # defer raising until after its existing error checks below.
+            original_conflict = _reported_receipt_identity_conflicts(sent.raw, chat_id=chat_id,
+                                                                     message_id=sent_message_id)
         if isinstance(sent, type(self)):
+            if original_conflict:
+                raise ResponseError("sendMessage returned inconsistent message identity.")
             return sent
         # Preserve the existing Self contract for Message subclasses.
         typed_sent = type(self)._from_optional_dict(
@@ -1222,6 +1242,12 @@ class Message:
                 or type(typed_sent.message_id) is not int or typed_sent.message_id != sent_message_id):
             raise ResponseError("sendMessage returned inconsistent message identity.")
         _check_sent_topic("sendMessage", typed_sent.raw, params.get("message_thread_id"))
+        # Preserve normal reconstruction errors above, but don't let an
+        # adapter subclass hide a contradiction in the original receipt.
+        if original_conflict or (issubclass(type(typed_sent), Message)
+                and _reported_receipt_identity_conflicts(typed_sent.raw, chat_id=chat_id,
+                                                         message_id=sent_message_id)):
+            raise ResponseError("sendMessage returned inconsistent message identity.")
         return typed_sent
 
     @staticmethod
@@ -1269,9 +1295,13 @@ class Message:
         sent_chat_id = getattr(getattr(receipt, "chat", None), "id", None)
         if type(sent_chat_id) is not int or sent_chat_id != chat_id:
             raise ResponseError("Bound media send returned a message outside the requested destination.")
-        if type(getattr(receipt, "message_id", None)) is not int:
+        sent_message_id = getattr(receipt, "message_id", None)
+        if type(sent_message_id) is not int:
             raise ResponseError("Bound media send returned an invalid message ID.")
-        _check_sent_topic("Bound media send", getattr(receipt, "raw", None), expected_topic)
+        raw = getattr(receipt, "raw", None)
+        _check_sent_topic("Bound media send", raw, expected_topic)
+        if _reported_receipt_identity_conflicts(raw, chat_id=chat_id, message_id=sent_message_id):
+            raise ResponseError("Bound media send returned inconsistent message identity.")
 
     async def _send_bound_media(
         self, operation: Callable[..., Awaitable[Message]], chat_id: int, /,
