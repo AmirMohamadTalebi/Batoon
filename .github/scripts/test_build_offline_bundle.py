@@ -1,8 +1,8 @@
 """Offline checks for the CI-only bundle builder; fixtures are synthetic wheels."""
 from base64 import urlsafe_b64encode
-from contextlib import contextmanager
+from contextlib import contextmanager, redirect_stderr
 from hashlib import sha256
-from io import BytesIO
+from io import BytesIO, StringIO
 from pathlib import Path
 import stat
 import tempfile
@@ -11,7 +11,8 @@ from unittest.mock import patch
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 from build_offline_bundle import (
-    LOCK, load_locked_wheels, inspect_wheel, parse_lock, validate_targets, verify_source_dependencies, write_bundle, zip_bundle,
+    LOCK, inspect_wheel, load_locked_wheels, main, parse_lock, validate_targets, verify_source_dependencies,
+    write_bundle, zip_bundle,
 )
 
 
@@ -108,6 +109,22 @@ class OfflineBundleTests(unittest.TestCase):
                     self.assertEqual(entry.create_system, 3)
                     self.assertEqual(entry.external_attr >> 16, stat.S_IFREG | 0o644)
                     self.assertEqual(entry.compress_type, ZIP_DEFLATED)
+
+    def test_invalid_output_directory_stops_before_verifying_or_fetching_wheels(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            missing_parent = root / "synthetic-private-missing"
+            file_parent = root / "synthetic-private-file"
+            file_parent.write_bytes(b"keep")
+            for parent in (missing_parent, file_parent):
+                with self.subTest(kind=parent.name), redirect_stderr(StringIO()) as stderr, patch(
+                    "build_offline_bundle.require_regular_wheel", side_effect=AssertionError("read input"),
+                ), patch("build_offline_bundle.load_locked_wheels", side_effect=AssertionError("fetch wheels")):
+                    self.assertEqual(main(["input.whl", "--output", str(parent / "offline.zip")]), 1)
+                    self.assertIn("Choose an existing directory for the output ZIP.", stderr.getvalue())
+                    self.assertNotIn("synthetic-private", stderr.getvalue())
+            self.assertFalse(missing_parent.exists())
+            self.assertEqual(file_parent.read_bytes(), b"keep")
 
     def test_interrupted_local_write_cleans_partial_zip_without_replacing_existing(self):
         real_open = Path.open

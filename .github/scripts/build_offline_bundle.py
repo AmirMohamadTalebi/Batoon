@@ -408,12 +408,14 @@ def require_regular_wheel(path):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("wheel", type=Path, help="exact built Batoon wheel")
-    parser.add_argument("--output", required=True, type=Path, help="new output ZIP (never overwritten)")
+    parser.add_argument("--output", required=True, type=Path, help="new output ZIP in an existing directory (never overwritten)")
     parser.add_argument("--wheelhouse", type=Path, help="reuse hash-verified runtime wheels from a local directory")
     args = parser.parse_args(argv)
     try:
         if args.output.suffix != ".zip" or args.output.exists() or args.output.is_symlink():
             raise ValueError("Choose a new output filename ending in .zip.")
+        if not args.output.parent.is_dir():
+            raise ValueError("Choose an existing directory for the output ZIP.")
         require_regular_wheel(args.wheel)
         approved_license = (ROOT / "LICENSE").read_bytes()
         source = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
