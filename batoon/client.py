@@ -956,6 +956,25 @@ class Bot:
 
     @asynccontextmanager
     async def _stream_whole_file(self, url: str) -> AsyncIterator[httpx.Response]:
+        original_error: BaseException | None = None
+        try:
+            async with self._open_whole_file(url) as response:
+                try:
+                    yield response
+                except BaseException as error:
+                    original_error = error
+                    raise
+        except Exception as error:
+            if original_error is None or error is original_error:
+                raise
+            # A failed response close must not replace the error from processing
+            # the download. Never attach the close exception (it may hold the URL).
+            _add_cleanup_note(original_error, "Could not close the file download response.")
+        if original_error is not None:
+            raise original_error
+
+    @asynccontextmanager
+    async def _open_whole_file(self, url: str) -> AsyncIterator[httpx.Response]:
         headers = {"Accept-Encoding": "identity"}
         defaults = getattr(self._http, "headers", None)
         if isinstance(defaults, httpx.Headers) and (

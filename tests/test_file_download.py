@@ -356,6 +356,37 @@ class CompleteDownloadTests(unittest.IsolatedAsyncioTestCase):
                 part, = Path(root).iterdir()
                 self.assertEqual(part.suffix, ".part")
 
+    async def test_response_close_failure_keeps_original_download_error(self):
+        for defaults in ({}, {"Range": "bytes=0-0"}):
+            with self.subTest(defaults=defaults), tempfile.TemporaryDirectory() as root:
+                closed = []
+                test = self
+
+                class CloseFails(httpx.AsyncByteStream):
+                    async def __aiter__(self):
+                        test.fail("A partial response must not be read.")
+                        yield b""
+
+                    async def aclose(self):
+                        closed.append(True)
+                        raise httpx.ReadError("private-close-details")
+
+                response = httpx.Response(200, stream=CloseFails(), headers={
+                    "Content-Range": "bytes 0-3/8",
+                })
+                target = Path(root) / "new-directory" / "result.bin"
+                async with self.client(response) as http:
+                    http.headers.update(defaults)
+                    with self.assertRaisesRegex(bt.ResponseError, "Content-Range") as caught:
+                        await bt.Bot("SYNTHETIC", http_client=http).download_file("demo", target)
+                self.assertEqual(closed, [True])
+                self.assertIsNone(caught.exception.__context__)
+                self.assertIsNone(caught.exception.__cause__)
+                self.assertEqual(caught.exception.__notes__, [
+                    "Could not close the file download response.",
+                ])
+                self.assertFalse(target.parent.exists())
+
     async def test_invalid_length_stops_before_body_or_directory_creation(self):
         class UnexpectedBody(httpx.AsyncByteStream):
             async def __aiter__(self):
