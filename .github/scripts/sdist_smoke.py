@@ -18,6 +18,7 @@ import unicodedata
 
 REPO = Path(__file__).resolve().parents[2]
 _RETENTION_CLEANUP_NOTE = "Could not remove the incomplete local retention directory."
+_COMMIT_FIELD = re.compile(r"[0-9a-f]{40}")
 _VERSION_FIELD = re.compile(r"[0-9]+(?:\.[0-9]+)*(?:(?:a|b|rc)[0-9]+)?(?:\.post[0-9]+)?(?:\.dev[0-9]+)?")
 _WINDOWS_RESERVED = {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"} | {
     f"{prefix}{digit}" for prefix in ("COM", "LPT") for digit in "123456789¹²³"
@@ -178,7 +179,34 @@ def _digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def smoke(scratch, keep_artifacts=None):
+def _validate_expected_commit(expected_commit):
+    if type(expected_commit) is not str or _COMMIT_FIELD.fullmatch(expected_commit) is None:
+        raise ValueError("Expected commit must be a full lowercase 40-character Git SHA.")
+
+
+def _archive_tracked_source(scratch, expected_commit=None):
+    # The optional pin detects a checkout mismatch and never resolves HEAD
+    # again when archiving. This is a maintainer provenance check, not a
+    # sandbox against concurrent changes to the Git object store or config.
+    command = ["git", "archive", "--format=tar", "HEAD"]
+    options = {}
+    if expected_commit is not None:
+        _validate_expected_commit(expected_commit)
+        head = subprocess.check_output(
+            ["git", "--no-replace-objects", "rev-parse", "--verify", "HEAD"],
+            cwd=REPO, stderr=subprocess.DEVNULL, timeout=60,
+        ).strip()
+        if head != expected_commit.encode("ascii"):
+            raise ValueError("The checkout is not the expected source commit.")
+        command = ["git", "--no-replace-objects", "archive", "--format=tar", expected_commit]
+        options["stderr"] = subprocess.DEVNULL
+    export = scratch / "tracked.tar"
+    with export.open("wb") as stream:
+        subprocess.run(command, cwd=REPO, stdout=stream, check=True, timeout=60, **options)
+    return export
+
+
+def smoke(scratch, keep_artifacts=None, *, expected_commit=None):
     env = {name: value for name, value in os.environ.items()
            if name.upper() not in {"PYTHONPATH", "PYTHONHOME"} and not name.upper().endswith("_BOT_TOKEN")}
 
@@ -186,14 +214,16 @@ def smoke(scratch, keep_artifacts=None):
         subprocess.run([sys.executable, "-I", "-m", *args], cwd=scratch, env=env,
                        check=True, timeout=240)
 
-    export = scratch / "tracked.tar"
-    with export.open("wb") as stream:
-        subprocess.run(["git", "archive", "--format=tar", "HEAD"], cwd=REPO, stdout=stream,
-                       check=True, timeout=60)
+    export = _archive_tracked_source(scratch, expected_commit)
     export_digest = _digest(export) if keep_artifacts is not None else None
     checkout = scratch / "checkout"
     with tarfile.open(export) as archive:
         tracked = tracked_source_digests(archive)
+        # Git exports of commits carry the commit ID in a global PAX comment.
+        # getmembers() above has consumed the headers. Check before extraction
+        # or build, retaining the original archive bytes unchanged.
+        if expected_commit is not None and archive.pax_headers.get("comment") != expected_commit:
+            raise ValueError("The tracked source archive does not identify the expected commit.")
         archive.extractall(checkout, filter="data")
     wheel_smoke_source = (checkout / ".github" / "scripts" / "wheel_smoke.py").read_bytes()
     project_metadata = tomllib.loads((checkout / "pyproject.toml").read_text(encoding="utf-8"))["project"]
@@ -278,6 +308,9 @@ _SAFE_SDIST_SMOKE_VALUES = frozenset({
     "Expected Batoon's canonical public package name and version.",
     "Expected only the exact regular Batoon source distribution for this version.",
     "Missing the exact regular Batoon wheel to smoke and retain.",
+    "Expected commit must be a full lowercase 40-character Git SHA.",
+    "The checkout is not the expected source commit.",
+    "The tracked source archive does not identify the expected commit.",
 })
 
 
@@ -306,14 +339,21 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--keep-artifacts", type=Path,
                         help="after passing smoke, keep exact files in a new subdirectory of this private directory")
+    parser.add_argument("--expected-commit", metavar="SHA",
+                        help="require this exact full lowercase checkout commit and archive it by SHA")
     options = parser.parse_args(argv)
     keep = options.keep_artifacts
     failure = None
     try:
+        if options.expected_commit is not None:
+            _validate_expected_commit(options.expected_commit)
         if keep is not None and (keep.is_symlink() or not keep.is_dir()):
             parser.error("--keep-artifacts needs an existing regular directory, not a symlink")
         with tempfile.TemporaryDirectory(prefix="Batoon sdist smoke ") as directory:
-            smoke(Path(directory), keep)
+            if options.expected_commit is None:
+                smoke(Path(directory), keep)
+            else:
+                smoke(Path(directory), keep, expected_commit=options.expected_commit)
     except KeyboardInterrupt as error:
         print("Batoon sdist smoke interrupted before completion was confirmed.", file=sys.stderr)
         if _RETENTION_CLEANUP_NOTE in getattr(error, "__notes__", ()):

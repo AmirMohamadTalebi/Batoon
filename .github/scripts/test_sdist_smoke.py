@@ -11,7 +11,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from sdist_smoke import SOURCE_ROOT_FILES, main as sdist_main, retain_artifacts, verify_sdist
+from sdist_smoke import (SOURCE_ROOT_FILES, _archive_tracked_source, main as sdist_main,
+                         retain_artifacts, smoke, verify_sdist)
 from test_release_artifact_identity import BETA, LICENSE, METADATA, PACKAGE, WHEEL_NAME, wheel_data
 from wheel_smoke import verify_wheel_artifact
 
@@ -216,6 +217,112 @@ class SourceDistValidationTests(unittest.TestCase):
                 (name, kind, b"mutated" if name.endswith("/guide_examples.json") else payload)
                 for name, kind, payload in self.entries
             ])
+
+
+class SdistExpectedCommitTests(unittest.TestCase):
+    expected = "ab" * 20
+    other = "cd" * 20
+
+    def test_bad_expected_commit_rejected_before_temp_or_git_without_echo(self):
+        for invalid in ("", "synthetic-private-commit", "AB" * 20, "a" * 39, "a" * 41):
+            with (
+                self.subTest(length=len(invalid)),
+                patch("sdist_smoke.tempfile.TemporaryDirectory", side_effect=AssertionError("no temp writes")),
+                patch("sdist_smoke.subprocess.check_output", side_effect=AssertionError("no git query")),
+                patch("sdist_smoke.subprocess.run", side_effect=AssertionError("no git archive")),
+                self.assertRaises(SystemExit) as caught,
+            ):
+                sdist_main(["--expected-commit", invalid])
+            self.assertIn("full lowercase 40-character Git SHA", caught.exception.code)
+            self.assertNotIn("synthetic-private", caught.exception.code)
+            self.assertIsNone(caught.exception.__context__)
+
+    def test_mismatch_refuses_archive_and_does_not_open_destination(self):
+        with tempfile.TemporaryDirectory() as directory:
+            scratch = Path(directory)
+            with (
+                patch("sdist_smoke.subprocess.check_output", return_value=(self.other + "\n").encode()) as query,
+                patch("sdist_smoke.subprocess.run", side_effect=AssertionError("no archive")),
+                self.assertRaisesRegex(ValueError, "not the expected source commit"),
+            ):
+                _archive_tracked_source(scratch, self.expected)
+            self.assertFalse((scratch / "tracked.tar").exists())
+            self.assertEqual(query.call_count, 1)
+            self.assertEqual(query.call_args.args[0],
+                             ["git", "--no-replace-objects", "rev-parse", "--verify", "HEAD"])
+
+    def test_exact_commit_archive_argument_and_legacy_head_behavior(self):
+        with tempfile.TemporaryDirectory() as directory:
+            scratch = Path(directory)
+            with (
+                patch("sdist_smoke.subprocess.check_output", return_value=(self.expected + "\n").encode()) as query,
+                patch("sdist_smoke.subprocess.run") as run,
+            ):
+                self.assertEqual(_archive_tracked_source(scratch, self.expected), scratch / "tracked.tar")
+                self.assertEqual(query.call_count, 1)
+                self.assertEqual(run.call_args.args[0],
+                                 ["git", "--no-replace-objects", "archive", "--format=tar", self.expected])
+                self.assertEqual(run.call_args.kwargs["stderr"], subprocess.DEVNULL)
+            with (
+                patch("sdist_smoke.subprocess.check_output", side_effect=AssertionError("legacy must not query")),
+                patch("sdist_smoke.subprocess.run") as run,
+            ):
+                self.assertEqual(_archive_tracked_source(scratch), scratch / "tracked.tar")
+                self.assertEqual(run.call_args.args[0], ["git", "archive", "--format=tar", "HEAD"])
+                self.assertNotIn("stderr", run.call_args.kwargs)
+
+    def test_missing_or_mismatched_archive_identity_stops_before_extraction_or_build(self):
+        for comment in (None, self.other):
+            with self.subTest(comment=comment), tempfile.TemporaryDirectory() as directory:
+                scratch = Path(directory)
+                export = scratch / "tracked.tar"
+                headers = {} if comment is None else {"comment": comment}
+                with tarfile.open(export, mode="w", format=tarfile.PAX_FORMAT, pax_headers=headers) as archive:
+                    payload = b"synthetic metadata"
+                    member = tarfile.TarInfo("pyproject.toml")
+                    member.size = len(payload)
+                    archive.addfile(member, BytesIO(payload))
+                with (
+                    patch("sdist_smoke._archive_tracked_source", return_value=export) as create,
+                    patch("sdist_smoke.subprocess.run", side_effect=AssertionError("no build")),
+                    self.assertRaisesRegex(ValueError, "does not identify the expected commit"),
+                ):
+                    smoke(scratch, expected_commit=self.expected)
+                create.assert_called_once_with(scratch, self.expected)
+                self.assertFalse((scratch / "checkout").exists())
+
+    def test_matching_archive_identity_reaches_build_with_exported_metadata(self):
+        with tempfile.TemporaryDirectory() as directory:
+            scratch = Path(directory)
+            export = scratch / "tracked.tar"
+            files = {
+                "pyproject.toml": b'[project]\nname="batoon"\nversion="1.0.0b1"\nrequires-python=">=3.11"\n',
+                ".github/scripts/wheel_smoke.py": b"# synthetic helper\n",
+            }
+            with tarfile.open(export, mode="w", format=tarfile.PAX_FORMAT,
+                              pax_headers={"comment": self.expected}) as archive:
+                for name, payload in files.items():
+                    member = tarfile.TarInfo(name)
+                    member.size = len(payload)
+                    archive.addfile(member, BytesIO(payload))
+            with (
+                patch("sdist_smoke._archive_tracked_source", return_value=export),
+                patch("sdist_smoke.subprocess.run", side_effect=RuntimeError("mock build reached")) as run,
+                self.assertRaisesRegex(RuntimeError, "mock build reached"),
+            ):
+                smoke(scratch, expected_commit=self.expected)
+            run.assert_called_once()
+            self.assertEqual(run.call_args.args[0][1:5], ["-I", "-m", "build", "--sdist"])
+            self.assertEqual((scratch / "checkout" / "pyproject.toml").read_bytes(), files["pyproject.toml"])
+
+    def test_cli_passes_only_explicit_expected_commit(self):
+        with patch("sdist_smoke.smoke") as fake:
+            sdist_main([])
+            self.assertEqual(len(fake.call_args.args), 2)
+            self.assertEqual(fake.call_args.kwargs, {})
+            sdist_main(["--expected-commit", self.expected])
+            self.assertEqual(len(fake.call_args.args), 2)
+            self.assertEqual(fake.call_args.kwargs, {"expected_commit": self.expected})
 
 
 class SdistSmokeErrorPrivacyTests(unittest.TestCase):
