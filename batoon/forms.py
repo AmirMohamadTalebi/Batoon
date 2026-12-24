@@ -6,19 +6,20 @@ from typing import Generic, Literal, TypeVar, cast
 from ._persian_letters import _fold_persian_letters
 
 _ValueT = TypeVar("_ValueT", int, str)
-_Kind = Literal["integer", "text", "choice", "iso_date"]
+_Kind = Literal["integer", "text", "choice", "iso_date", "fixed_decimal"]
 FormReason = Literal[
     "missing", "not_text", "invalid_unicode", "input_too_large", "invalid_integer",
-    "out_of_range", "too_short", "too_long", "not_a_choice", "invalid_date",
+    "out_of_range", "too_short", "too_long", "not_a_choice", "invalid_date", "invalid_decimal",
 ]
 _REASONS = (
     "missing", "not_text", "invalid_unicode", "input_too_large", "invalid_integer",
-    "out_of_range", "too_short", "too_long", "not_a_choice", "invalid_date",
+    "out_of_range", "too_short", "too_long", "not_a_choice", "invalid_date", "invalid_decimal",
 )
 _MAX_INPUT_CHARS = 4096
 _MAX_INPUT_BYTES = 16 * 1024
 _MAX_INTEGER_DIGITS = 64
 _MAX_INTEGER = 10**_MAX_INTEGER_DIGITS - 1
+_MAX_DECIMAL_SCALE = 6
 _MAX_CHOICES = 128
 _MAX_CHOICE_BYTES = 512 * 1024
 
@@ -100,6 +101,39 @@ def _date_bound(value: object, default: date) -> date:
     return result
 
 
+def _parse_fixed_decimal(text: str, scale: int) -> int | None:
+    """Parse bounded human decimal text into signed scaled integer units."""
+    # At most 64 digits after padding, plus an optional sign and dot.
+    # Bound before any substring work, including developer-supplied bounds.
+    if len(text) > _MAX_INTEGER_DIGITS + 2:
+        return None
+    negative = text.startswith("-")
+    unsigned = text[1:] if text.startswith(("+", "-")) else text
+    whole, separator, fraction = unsigned.partition(".")
+    if (not 1 <= len(whole) <= _MAX_INTEGER_DIGITS - scale or not whole.isdecimal()
+            or (separator and not (1 <= len(fraction) <= scale and fraction.isdecimal()))):
+        return None
+    # int() accepts Unicode decimal digits; conversion is capped to 64
+    # digits even after padding the fractional part. No rounding or float.
+    units = int(whole + fraction.ljust(scale, "0"))
+    return -units if negative else units
+
+
+def _format_fixed_decimal(units: int, scale: int) -> str:
+    whole, fraction = divmod(abs(units), 10**scale)
+    sign = "-" if units < 0 else ""
+    return f"{sign}{whole}.{fraction:0{scale}d}"
+
+
+def _decimal_bound(value: object, scale: int) -> int:
+    if type(value) is not str:
+        raise TypeError("Form fixed decimal bounds must be plain strings.")
+    result = _parse_fixed_decimal(value, scale)
+    if result is None:
+        raise ValueError("Form fixed decimal bounds must be valid decimals within the configured scale and digit limit.")
+    return result
+
+
 @dataclass(frozen=True, slots=True, init=False)
 class FormField(Generic[_ValueT]):
     """A reusable, immutable validation rule; create through its factory methods.
@@ -118,14 +152,18 @@ class FormField(Generic[_ValueT]):
     _trim: bool = field(repr=False)
     _choices: tuple[str, ...] = field(repr=False)
     _persian_letters: bool = field(repr=False)
+    _scale: int = field(repr=False)
 
     def __init__(self) -> None:
-        raise TypeError("Use FormField.integer(), FormField.text(), FormField.choice(), or FormField.iso_date().")
+        raise TypeError(
+            "Use FormField.integer(), FormField.text(), FormField.choice(), "
+            "FormField.iso_date(), or FormField.fixed_decimal()."
+        )
 
     @staticmethod
     def _create(
         kind: _Kind, *, minimum: int, maximum: int, trim: bool, choices: tuple[str, ...] = (),
-        persian_letters: bool = False,
+        persian_letters: bool = False, scale: int = 0,
     ) -> "FormField[int] | FormField[str]":
         value = object.__new__(FormField)
         object.__setattr__(value, "_kind", kind)
@@ -134,6 +172,7 @@ class FormField(Generic[_ValueT]):
         object.__setattr__(value, "_trim", trim)
         object.__setattr__(value, "_choices", choices)
         object.__setattr__(value, "_persian_letters", persian_letters)
+        object.__setattr__(value, "_scale", scale)
         return cast("FormField[int] | FormField[str]", value)
 
     @staticmethod
@@ -241,6 +280,38 @@ class FormField(Generic[_ValueT]):
             "iso_date", minimum=lower, maximum=upper, trim=trim,
         ))
 
+    @staticmethod
+    def fixed_decimal(
+        *, scale: int, minimum: str, maximum: str, trim: bool = False,
+    ) -> "FormField[str]":
+        """Validate decimal quantities and return canonical ASCII text at a fixed scale.
+
+        Scale is 1–6 fractional digits. An optional ASCII sign precedes one
+        or more Unicode decimal digits; optionally an ASCII dot followed by
+        1–scale Unicode decimal digits. The integer part is required. Extra
+        precision, other separators and exponent notation are rejected, not
+        rounded. Pad shorter fractions with zeros. The supplied whole digits
+        (including leading zeros) plus scale must not exceed 64 digits.
+
+        Both inclusive bounds are explicit strings using the same grammar,
+        without trimming. trim=True strips surrounding whitespace only from
+        submitted text. Successful output always contains exactly scale
+        ASCII fractional digits; zero has no minus sign. This is local input
+        validation, not a financial or unit-conversion rule.
+        """
+        _check_trim(trim)
+        if type(scale) is not int:
+            raise TypeError("Form fixed decimal scale must be an integer.")
+        if not 1 <= scale <= _MAX_DECIMAL_SCALE:
+            raise ValueError("Form fixed decimal scale must be between 1 and 6.")
+        lower = _decimal_bound(minimum, scale)
+        upper = _decimal_bound(maximum, scale)
+        if lower > upper:
+            raise ValueError("Form fixed decimal bounds must be ordered.")
+        return cast("FormField[str]", FormField._create(
+            "fixed_decimal", minimum=lower, maximum=upper, trim=trim, scale=scale,
+        ))
+
     def parse(self, value: object) -> FormResult[_ValueT]:
         """Validate one raw value and return a detached result without any side effect."""
         reason, _ = _inspect_text(value)
@@ -263,6 +334,13 @@ class FormField(Generic[_ValueT]):
             if not self._minimum <= parsed.toordinal() <= self._maximum:
                 return FormResult(value=None, reason="out_of_range")
             return FormResult(value=cast(_ValueT, parsed.isoformat()), reason=None)
+        if self._kind == "fixed_decimal":
+            units = _parse_fixed_decimal(text, self._scale)
+            if units is None:
+                return FormResult(value=None, reason="invalid_decimal")
+            if not self._minimum <= units <= self._maximum:
+                return FormResult(value=None, reason="out_of_range")
+            return FormResult(value=cast(_ValueT, _format_fixed_decimal(units, self._scale)), reason=None)
         if self._kind == "text":
             if len(text) < self._minimum:
                 return FormResult(value=None, reason="too_short")

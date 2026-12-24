@@ -3,7 +3,10 @@ from dataclasses import dataclass, field
 from datetime import date
 from typing import Self, TypeVar
 
-from .forms import FormField, FormResult, _inspect_text, _MAX_CHOICES
+from .forms import (
+    FormField, FormResult, _format_fixed_decimal, _inspect_text,
+    _MAX_CHOICES, _MAX_DECIMAL_SCALE, _MAX_INTEGER,
+)
 
 _Rule = FormField[int] | FormField[str]
 _Result = FormResult[int] | FormResult[str]
@@ -43,20 +46,29 @@ def _copy_rule(rule: _Rule, *, budget: int) -> tuple[_Rule, int]:
     # detaching rule configuration from the original field object.
     initialized = True
     try:
-        kind, minimum, maximum, trim, choices, persian_letters = (
-            rule._kind, rule._minimum, rule._maximum, rule._trim, rule._choices, rule._persian_letters,
+        kind, minimum, maximum, trim, choices, persian_letters, scale = (
+            rule._kind, rule._minimum, rule._maximum, rule._trim, rule._choices, rule._persian_letters, rule._scale,
         )
     except AttributeError:
         initialized = False
     if not initialized:
         raise ValueError("Form schema rule is not initialized.")
     if (type(kind) is not str or type(choices) is not tuple or type(persian_letters) is not bool
-            or (kind != "choice" and persian_letters)):
+            or (kind != "choice" and persian_letters) or type(scale) is not int
+            or (kind != "fixed_decimal" and scale != 0)):
         raise ValueError("Form schema rule has invalid configuration.")
     if kind == "integer" and not choices:
         return FormField.integer(minimum=minimum, maximum=maximum, trim=trim), 0
     if kind == "text" and not choices:
         return FormField.text(min_length=minimum, max_length=maximum, trim=trim), 0
+    if kind == "fixed_decimal" and not choices:
+        if (not 1 <= scale <= _MAX_DECIMAL_SCALE or type(minimum) is not int or type(maximum) is not int
+                or not -_MAX_INTEGER <= minimum <= maximum <= _MAX_INTEGER):
+            raise ValueError("Form schema fixed decimal rule has invalid bounds or scale.")
+        return FormField.fixed_decimal(
+            scale=scale, minimum=_format_fixed_decimal(minimum, scale),
+            maximum=_format_fixed_decimal(maximum, scale), trim=trim,
+        ), 0
     if kind == "iso_date" and not choices:
         if (type(minimum) is not int or type(maximum) is not int
                 or not date.min.toordinal() <= minimum <= maximum <= date.max.toordinal()):

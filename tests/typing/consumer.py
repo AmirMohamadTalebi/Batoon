@@ -228,6 +228,18 @@ def use_form_inputs(message: bt.Message) -> None:
     assert_type(choices.parse(message.text), bt.FormResult[str])
 
 
+def use_fixed_decimal_field(message: bt.Message) -> None:
+    field = assert_type(bt.FormField.fixed_decimal(scale=2, minimum="-1", maximum="1.25", trim=True),
+                        bt.FormField[str])
+    parsed = assert_type(field.parse(message.text), bt.FormResult[str])
+    assert_type(parsed.value, str | None)
+    fields: dict[str, bt.FormField[str]] = {"amount": field}
+    assert_type(bt.FormSchema(fields).validate({"amount": "۱.۲۵"}), bt.FormSchemaResult)
+    bt.FormField.fixed_decimal(scale="2", minimum="-1", maximum="1")  # type: ignore[arg-type]
+    bt.FormField.fixed_decimal(scale=2, minimum=-1, maximum="1")  # type: ignore[arg-type]
+    bt.FormField.fixed_decimal(scale=2, minimum="-1")  # type: ignore[call-arg]
+
+
 def use_persian_choice_equivalence(message: bt.Message) -> None:
     field = assert_type(bt.FormField.choice(("كيك", "كتاب"), trim=True, persian_letters=True),
                         bt.FormField[str])
