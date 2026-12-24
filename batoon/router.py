@@ -433,7 +433,7 @@ class Router:
         """Register a command, optionally giving it a public-facing menu description."""
         def register(handler: _MessageHandlerT) -> _MessageHandlerT:
             primary = _command_registration_key(name, "Command name")
-            if filter is not None and not callable(getattr(filter, "matches", None)):
+            if filter is not None and not _filters._has_message_matcher(filter):
                 raise TypeError(
                     "A command filter must provide matches(message). "
                     "Call filter factories first, for example filters.chat_type('private')."

@@ -56,6 +56,13 @@ class MessageFilter:
         return MessageFilter(lambda message: not _matches_sync(self, message))
 
 
+def _has_message_matcher(condition: object) -> bool:
+    matcher = getattr(condition, "matches", None)
+    # MessageFilter/Regex classes expose an unbound instance method, not a
+    # configured matcher. Keep supporting real structural static/class methods.
+    return callable(matcher) and matcher is not MessageFilter.matches
+
+
 def any_of(*conditions: MessageFilter) -> MessageFilter:
     """Match when at least one filter matches, in order; no filters match nothing."""
     if any(not isinstance(condition, MessageFilter) for condition in conditions):
@@ -402,7 +409,7 @@ def forwarded_from(
 
 
 def reply_to(condition: MessageFilter) -> MessageFilter:
-    if not callable(getattr(condition, "matches", None)):
+    if not _has_message_matcher(condition):
         raise TypeError("reply_to() requires a message filter with matches(message). Call filter factories first.")
 
     def matches(message: Message) -> bool:

@@ -368,7 +368,11 @@ class RouteManifestTests(unittest.IsolatedAsyncioTestCase):
         class InvalidMatches:
             matches = False
 
-        for wrong in (bt.filters.chat_type, lambda message: True, False, InvalidMatches()):
+        class UnconfiguredFilter(bt.filters.MessageFilter):
+            pass
+
+        for wrong in (bt.filters.chat_type, lambda message: True, False, InvalidMatches(),
+                      bt.filters.MessageFilter, bt.filters.Regex, UnconfiguredFilter):
             with self.subTest(value=type(wrong)):
                 register = app.command("guide", aliases=["support", "other"], filter=wrong)
                 with self.assertRaisesRegex(TypeError, r"matches\(message\).*filters.chat_type"):

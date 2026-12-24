@@ -74,13 +74,20 @@ class ReadyFilterTests(unittest.TestCase):
 
     def test_reply_to_validates_factory_before_receiving_any_message(self):
         filters = bt.filters
-        for invalid in (filters.chat_type, None, False):
+        for invalid in (filters.chat_type, filters.MessageFilter, filters.Regex, None, False):
             with self.assertRaisesRegex(TypeError, r"reply_to\(\) requires a message filter"):
                 filters.reply_to(invalid)
         original = {"message_id": 31, "chat": {"id": 5, "type": "group"}}
         incoming = self.message(chat_type="private", reply_to_message=original)
         self.assertTrue(filters.reply_to(filters.chat_type("group")).matches(incoming))
         self.assertFalse(filters.reply_to(filters.chat_type("private")).matches(incoming))
+
+        class GroupMatcher:
+            @staticmethod
+            def matches(message):
+                return message.chat.type == "group"
+
+        self.assertTrue(filters.reply_to(GroupMatcher).matches(incoming))
         custom = Mock(spec=["matches"])
         custom.matches.return_value = True
         wrapped = filters.reply_to(custom)
