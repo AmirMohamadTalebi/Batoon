@@ -823,3 +823,7 @@ def use_album_download_prepare(buffer: bt.MediaGroupBuffer, bot: bt.Bot, destina
     items = assert_type(buffer.peek(chat_id=42, media_group_id="album"), tuple[bt.MediaGroupItem, ...])
     targets: dict[int, tuple[Path, int]] = {item.message_id: (destination, 100) for item in items}
     assert_type(buffer.prepare_download_batch(bot, chat_id=42, media_group_id="album", targets=targets, max_total_size=3200), bt.FileDownloadBatch)
+
+
+def use_revision_observe(tracker: bt.MessageRevisionTracker, message: bt.Message) -> None:
+    assert_type(tracker.observe(message), bt.MessageRevisionObservation)

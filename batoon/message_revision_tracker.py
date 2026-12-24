@@ -72,6 +72,18 @@ class MessageRevisionObservation:
         raise TypeError("Message observations cannot be restored.")
 
 
+def _compare_digests(previous: tuple[bytes, bytes] | None,
+                     digests: tuple[bytes, bytes]) -> MessageRevisionObservation:
+    if previous is None:
+        return MessageRevisionObservation._create("unknown")
+    changed: list[_ChangedField] = []
+    if not hmac.compare_digest(previous[0], digests[0]):
+        changed.append("text")
+    if not hmac.compare_digest(previous[1], digests[1]):
+        changed.append("caption")
+    return MessageRevisionObservation._create("changed" if changed else "unchanged", tuple(changed))
+
+
 class MessageRevisionTracker:
     """Compare reported text/caption against a caller-accepted baseline.
 
@@ -160,14 +172,23 @@ class MessageRevisionTracker:
         """Compare with the last remembered baseline without modifying it."""
         identity, digests = self._snapshot(message)
         previous = self._baselines.get(identity)
-        if previous is None:
-            return MessageRevisionObservation._create("unknown")
-        changed: list[_ChangedField] = []
-        if not hmac.compare_digest(previous[0], digests[0]):
-            changed.append("text")
-        if not hmac.compare_digest(previous[1], digests[1]):
-            changed.append("caption")
-        return MessageRevisionObservation._create("changed" if changed else "unchanged", tuple(changed))
+        return _compare_digests(previous, digests)
+
+    def observe(self, message: Message) -> MessageRevisionObservation:
+        """Compare and replace the accepted baseline in one local operation.
+
+        Only call after the application accepts this message. The first
+        accepted observation is unknown and establishes a baseline. No order,
+        time, replay, identity or authorization is inferred. compare remains
+        available for inspecting an edit without accepting it.
+        """
+        identity, digests = self._snapshot(message)
+        previous = self._baselines.get(identity)
+        if previous is None and len(self._baselines) >= self._max_messages:
+            raise BufferError("Message tracker capacity reached.")
+        observation = _compare_digests(previous, digests)
+        self._baselines[identity] = digests
+        return observation
 
     def forget(self, *, chat_id: int, message_id: int) -> bool:
         """Remove one baseline; report whether it existed."""
