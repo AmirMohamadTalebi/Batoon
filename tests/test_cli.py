@@ -315,8 +315,8 @@ class CLITests(unittest.TestCase):
         self.assertIn("https://mintra.ir/quickstart/", guide)
         self.assertIn("https://mintra.ir/testing/", guide)
         self.assertNotIn("github.com/AmirMohamadTalebi/Batoon/blob/main/docs/", guide)
-        self.assertIn(r"& '..\.venv\Scripts\python.exe' 'bot.py'", guide.splitlines())
-        self.assertIn("'../.venv/bin/python' 'bot.py'", guide.splitlines())
+        self.assertIn(r"& '..\.venv\Scripts\python.exe' -E 'bot.py'", guide.splitlines())
+        self.assertIn("'../.venv/bin/python' -E 'bot.py'", guide.splitlines())
         self.assertNotRegex(guide, r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
         ignored = (project / ".gitignore").read_text(encoding="utf-8").splitlines()
         self.assertIn(".env", ignored)
@@ -341,12 +341,17 @@ class CLITests(unittest.TestCase):
         run_line = bash_block.strip().splitlines()[-1]
 
         # Exercise the exact command without executing bot handlers or reading a token.
-        (project / "bot.py").write_text("import sys\nprint(sys.prefix)\n", encoding="utf-8")
+        (project / "bot.py").write_text(
+            "import os, sys\nassert sys.flags.ignore_environment\n"
+            "assert os.environ['BATOON_STARTER_FIXTURE'] == 'visible'\nprint(sys.prefix)\n",
+            encoding="utf-8",
+        )
         empty_path = self.root / "no default python"
         empty_path.mkdir()
         env = {**os.environ, "PATH": str(empty_path)}
         for name in ("VIRTUAL_ENV", "BALE_BOT_TOKEN", "PYTHONPATH", "PYTHONHOME"):
             env.pop(name, None)
+        env.update(PYTHONHOME=str(self.root / "nonexistent Python home"), BATOON_STARTER_FIXTURE="visible")
         run = subprocess.run(
             [bash, "--noprofile", "--norc", "-c", run_line], cwd=project, env=env,
             capture_output=True, text=True, encoding="utf-8", timeout=15, check=False,
@@ -375,13 +380,16 @@ class CLITests(unittest.TestCase):
         # A local probe replaces the starter; no token is read and no Bot is run.
         # Hex keeps the prefix round-trip independent of the Windows console code page.
         (project / "bot.py").write_text(
-            "import os, sys\nprint(os.fsencode(sys.prefix).hex())\n", encoding="utf-8",
+            "import os, sys\nassert sys.flags.ignore_environment\n"
+            "assert os.environ['BATOON_STARTER_FIXTURE'] == 'visible'\n"
+            "print(os.fsencode(sys.prefix).hex())\n", encoding="utf-8",
         )
         empty_path = self.root / "no default python"
         empty_path.mkdir()
         env = {**os.environ, "PATH": str(empty_path)}
         for name in ("VIRTUAL_ENV", "BALE_BOT_TOKEN", "PYTHONPATH", "PYTHONHOME"):
             env.pop(name, None)
+        env.update(PYTHONHOME=str(self.root / "nonexistent Python home"), BATOON_STARTER_FIXTURE="visible")
         run = subprocess.run(
             [powershell, "-NoLogo", "-NoProfile", "-NonInteractive", "-Command",
              "$ErrorActionPreference = 'Stop'; " + run_line + "; exit $LASTEXITCODE"],

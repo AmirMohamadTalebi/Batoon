@@ -135,7 +135,7 @@ $secureToken = Read-Host "Bale bot token" -AsSecureString
 $env:BALE_BOT_TOKEN = [System.Net.NetworkCredential]::new("", $secureToken).Password
 $secureToken.Dispose()
 Remove-Variable secureToken
-& '..\\.venv\\Scripts\\python.exe' 'bot.py'
+& '..\\.venv\\Scripts\\python.exe' -E 'bot.py'
 ```
 
 **لینوکس و macOS، Bash**
@@ -144,10 +144,10 @@ Remove-Variable secureToken
 read -r -s -p "Bale bot token: " BALE_BOT_TOKEN
 printf '\\n'
 export BALE_BOT_TOKEN
-'../.venv/bin/python' 'bot.py'
+'../.venv/bin/python' -E 'bot.py'
 ```
 
-اگر محیط مجازی جای دیگری است یا پروژه یک زیرپوشهٔ مستقیم نیست، مسیر داخل گیومهٔ اول را با مسیر دقیق **همان پایتونی** جایگزین کنید که `-m batoon init` را با آن اجرا کردید. اگر مسیر فاصله دارد، گیومه‌ها را نگه دارید.
+اگر محیط مجازی جای دیگری است یا پروژه یک زیرپوشهٔ مستقیم نیست، مسیر داخل گیومهٔ اول را با مسیر دقیق **همان پایتونی** جایگزین کنید که `-m batoon init` را با آن اجرا کردید. اگر مسیر فاصله دارد، گیومه‌ها را نگه دارید. گزینهٔ `-E` تنظیمات محیطی پایتون مثل `PYTHONPATH` و `PYTHONHOME` را نادیده می‌گیرد، نه متغیر توکن بازو.
 
 ۳. اجرای `bot.py` به بله وصل می‌شود. در گفت‌وگوی خصوصی بازوی آزمایشی، `/start` بفرستید. برای توقف، `Ctrl+C` بزنید. اگر توکن را دیگر لازم ندارید، پنجرهٔ ترمینال را ببندید.
 
