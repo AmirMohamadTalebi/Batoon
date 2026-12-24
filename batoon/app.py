@@ -7,7 +7,7 @@ from typing import Any, Literal, Self, overload
 import httpx
 
 from .client import Bot, ResponseError, _add_cleanup_note
-from .filters import MessageFilter
+from .filters import MessageFilter, _is_bare_username
 from .keyboard import InlineKeyboard
 from .command_menu_diff import CommandMenuDiff, _snapshot as _command_menu_snapshot
 from .models import (
@@ -462,6 +462,9 @@ class App:
         aggregate scalar bytes, and integers up to 16,384 bits. These are local
         snapshot limits, not limits on a network request or Bale's API.
 
+        An explicitly invalid routing username is rejected before receipt claim.
+        None leaves the username unknown.
+
         Only a new claim reaches dispatch. Existing processing, completed
         and uncertain receipts return their status without routing and without
         checking whether the duplicate body matches. 'dispatched' means
@@ -477,6 +480,11 @@ class App:
         """
         if type(receipts) is not SQLiteWebhookReceiptStore:
             raise TypeError("Webhook receipt dispatch requires a SQLiteWebhookReceiptStore.")
+        if username is not None:
+            if type(username) is not str:
+                raise TypeError("Webhook routing username must be a plain string or None.")
+            if not _is_bare_username(username):
+                raise ValueError("Webhook routing username must be a valid bare username.")
         snapshot = _snapshot_webhook_payload(payload)
         update = self.parse_update(snapshot)
         update_id = update.update_id

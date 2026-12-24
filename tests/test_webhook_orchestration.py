@@ -314,6 +314,25 @@ class WebhookOrchestrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.store.status(update_id), "completed")
         self.assertEqual(self.bot.mock_calls, [])
 
+    async def test_invalid_explicit_username_does_not_consume_receipt(self):
+        command, fallback = AsyncMock(), AsyncMock()
+        self.app.command("help")(command)
+        self.app.on_message(fallback)
+        payload = event(17, "/help@MyBot")
+        for username, error in (("@PRIVATE", ValueError), ("", ValueError), ("my bot", ValueError),
+                                ("bad\ud800", ValueError), (123, TypeError)):
+            with self.assertRaises(error) as caught:
+                await self.app.dispatch_with_receipt(payload, receipts=self.store, username=username)
+            self.assertNotIn("PRIVATE", str(caught.exception))
+            self.assertFalse(self.path.exists())
+        command.assert_not_called()
+        fallback.assert_not_called()
+        self.assertEqual(await self.app.dispatch_with_receipt(payload, receipts=self.store, username="mybot"), "dispatched")
+        self.assertEqual(await self.store.status(17), "completed")
+        command.assert_awaited_once()
+        fallback.assert_not_called()
+        self.assertEqual(self.bot.mock_calls, [])
+
 
 if __name__ == "__main__":
     unittest.main()
