@@ -89,18 +89,23 @@ def _require_callback_handler(handler: object, decorator: str, *, grouped: bool 
 
 
 def _require_handler_arity(handler: object, decorator: str, arguments: tuple[str, ...]) -> None:
-    # Check only plain Python functions and their bound methods. Callable objects and
-    # partials can adapt arguments or return awaitables; do not invoke or introspect them.
+    # An exact partial does not change the result type of its underlying function.
+    # Do not unwrap subclasses or infer arity through partial argument binding.
     positional = len(arguments)
     function: object = handler
-    if type(handler) is MethodType:
-        function = handler.__func__
+    is_partial = type(function) is partial
+    while type(function) is partial:
+        function = function.func
+    if type(function) is MethodType:
+        function = function.__func__
         positional += 1
     if type(function) is not FunctionType:
         return
     code = function.__code__
     if code.co_flags & CO_ASYNC_GENERATOR:
         raise TypeError(f"{decorator} handler must be awaitable, not an async generator. Use return instead of yield.")
+    if is_partial:
+        return
     defaults = function.__defaults__
     required = code.co_argcount - (tuple.__len__(defaults) if defaults is not None else 0)
     keyword_defaults = function.__kwdefaults__

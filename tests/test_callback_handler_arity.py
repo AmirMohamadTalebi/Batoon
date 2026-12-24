@@ -96,9 +96,10 @@ class CallbackHandlerArityTests(unittest.IsolatedAsyncioTestCase):
             async def handle(self, callback, value=None):
                 yield value
 
+        bound = Streams().handle
         before = app.describe_routes()
         for register in (app.callback("button"), app.callback_group("item"), app.on_callback):
-            for invalid in (stream, Streams().handle):
+            for invalid in (stream, bound, partial(stream), partial(bound, value=42)):
                 with self.assertRaisesRegex(TypeError, "not an async generator"):
                     register(invalid)
         self.assertEqual(app.describe_routes(), before)
@@ -179,10 +180,20 @@ class CallbackHandlerArityTests(unittest.IsolatedAsyncioTestCase):
         app.on_callback(fallback)
         app.callback("exact")(exact)
         app.callback("partial")(partial(with_topic, "partial"))
+
+        async def stream(callback):
+            yield callback
+
+        class StreamAdapter(partial):
+            async def __call__(self, callback):
+                async for value in self.func(callback):
+                    await seen("adapted", value.data)
+
+        app.callback("adapted")(StreamAdapter(stream))
         seen.assert_not_called()
-        for index, data in enumerate(("item:17", "other", "exact", "partial"), 1):
+        for index, data in enumerate(("item:17", "other", "exact", "partial", "adapted"), 1):
             await app.dispatch(self.event(data, index))
         self.assertEqual([call.args for call in seen.await_args_list], [
             ("group", "17", "default", False), ("fallback", "other"),
-            ("exact", "exact"), ("partial", "partial"),
+            ("exact", "exact"), ("partial", "partial"), ("adapted", "adapted"),
         ])
