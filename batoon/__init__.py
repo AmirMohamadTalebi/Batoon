@@ -29,7 +29,7 @@ from .models import (
     ForwardOrigin, MessageEntity,
     Invoice, PreCheckoutQuery, SuccessfulPayment, Transaction,
     Contact, Location, WebAppData,
-    ForumTopic, ForumTopicCreated, Message, PhotoSize, Update, UpdateContext, User, Video, WebhookDeliveryReport, WebhookInfo,
+    ForumTopic, ForumTopicCreated, MediaAttachmentInfo, Message, PhotoSize, Update, UpdateContext, User, Video, WebhookDeliveryReport, WebhookInfo,
 )
 from .invoices import LabeledPrice
 from .message_handle import MessageHandle
@@ -81,7 +81,7 @@ __all__ = [
     "AlbumPhoto", "AlbumVideo",
     "APIError", "App", "BatoonError", "Bot", "BotCommand", "BotSetupField", "BotSetupReport", "ButtonStyle", "CallbackQuery", "Chat", "ChatAction",
     "ChatFullInfo", "ChatMember", "ChatPermissionName", "ChatPermissionReport", "ChatPhoto", "Document", "InlineButton",
-    "File", "FileTooLargeError", "FileUnavailableError", "ForumTopic", "ForumTopicCreated", "InlineKeyboard",
+    "File", "FileTooLargeError", "FileUnavailableError", "ForumTopic", "ForumTopicCreated", "MediaAttachmentInfo", "InlineKeyboard",
     "InlineRow", "KeyboardButton", "Message", "MessageRoute", "NetworkError", "AdvancingOffsetStore", "OffsetCheckpoint", "OffsetStore",
     "Animation", "Audio", "Sticker", "Voice",
     "ForwardOrigin", "MessageEntity",

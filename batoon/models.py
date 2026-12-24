@@ -20,6 +20,42 @@ _SendMarkup = InlineKeyboard | ReplyKeyboardMarkup | ReplyKeyboardRemove | dict[
 _MediaKind = Literal["photo", "video", "document", "audio", "voice", "animation", "sticker"]
 
 
+@dataclass(frozen=True, slots=True, init=False)
+class MediaAttachmentInfo:
+    """Detached reported attachment metadata; no file content or availability proof."""
+
+    kind: _MediaKind
+    file_id: str = field(repr=False)
+    file_unique_id: str | None = field(repr=False)
+    file_size: int | None
+
+    def __init__(self) -> None:
+        raise TypeError("Use Message.inspect_media to obtain attachment metadata.")
+
+    @classmethod
+    def _create(
+        cls, kind: _MediaKind, file_id: str, file_unique_id: str | None, file_size: int | None,
+    ) -> Self:
+        result = object.__new__(cls)
+        object.__setattr__(result, "kind", kind)
+        object.__setattr__(result, "file_id", file_id)
+        object.__setattr__(result, "file_unique_id", file_unique_id)
+        object.__setattr__(result, "file_size", file_size)
+        return result
+
+    def __copy__(self) -> Self:
+        return self
+
+    def __deepcopy__(self, memo: object) -> Self:
+        return self
+
+    def __reduce_ex__(self, protocol: int) -> object:
+        raise TypeError("Media attachment reports cannot be serialized.")
+
+    def __setstate__(self, state: object) -> None:
+        raise TypeError("Media attachment reports cannot be restored.")
+
+
 class _MarkupDefault(Enum):
     KEEP = "keep"
 
@@ -1491,6 +1527,20 @@ class Message:
             return None
         size = item.file_size
         return size if type(size) is int and size >= 0 else None
+
+    def inspect_media(self) -> tuple[MediaAttachmentInfo, ...]:
+        """Capture the locally recognized native attachment inventory once."""
+        result: list[MediaAttachmentInfo] = []
+        for kind, item in Message._media_attachments(self):
+            file_id = item.file_id
+            if not isinstance(file_id, str) or not _valid_wire_identifier(file_id):
+                continue
+            unique = item.file_unique_id
+            unique_id = str.__str__(unique) if isinstance(unique, str) and _valid_wire_identifier(unique) else None
+            size = None if isinstance(item, Voice) else item.file_size
+            file_size = size if type(size) is int and size >= 0 else None
+            result.append(MediaAttachmentInfo._create(kind, str.__str__(file_id), unique_id, file_size))
+        return tuple(result)
 
     async def download_media(
         self, destination: Path | str, *, max_size: int | None = None,

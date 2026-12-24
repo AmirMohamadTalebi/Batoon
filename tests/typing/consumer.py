@@ -1011,3 +1011,13 @@ def use_state_for_update(app: bt.App, update: bt.Update) -> None:
 def use_saved_command_for(message: bt.Message) -> None:
     spec = assert_type(bt.FilterSpec.command_for("MyBot", include_unaddressed=False), bt.FilterSpec)
     assert_type(spec.compile().matches(message), bool)
+
+
+def use_media_inventory_report(message: bt.Message) -> None:
+    from typing import Literal
+    inventory = assert_type(message.inspect_media(), tuple[bt.MediaAttachmentInfo, ...])
+    for item in inventory:
+        assert_type(item.kind, Literal["photo", "video", "document", "audio", "voice", "animation", "sticker"])
+        assert_type(item.file_id, str)
+        assert_type(item.file_unique_id, str | None)
+        assert_type(item.file_size, int | None)
