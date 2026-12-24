@@ -98,6 +98,35 @@ class ReadyFilterTests(unittest.TestCase):
         custom.matches.assert_called_once()
         self.assertEqual(custom.matches.call_args.args[0].message_id, 31)
 
+    def test_same_chat_reply_filter_skips_nonlocal_or_invalid_attachments(self):
+        filters = bt.filters
+        predicate = Mock(return_value=True)
+        condition = filters.MessageFilter(predicate)
+        same_chat = filters.reply_to(condition, same_chat=True)
+        original = {"message_id": 31, "chat": {"id": 5}, "text": "synthetic"}
+        foreign = {**original, "chat": {"id": 6}}
+        invalid = {**original, "chat": {"id": True}}
+
+        for data in (None, invalid, foreign):
+            self.assertFalse(same_chat.matches(self.message(reply_to_message=data)))
+        self.assertFalse(same_chat.matches(bt.Message(
+            7, bt.Chat("5", "group"), None, {"reply_to_message": original}, self.bot,
+        )))
+        predicate.assert_not_called()
+        for option in (None, 1, "true"):
+            with self.assertRaisesRegex(TypeError, "same_chat.*boolean"):
+                filters.reply_to(condition, same_chat=option)
+        self.assertTrue(same_chat.matches(self.message(reply_to_message=original)))
+        predicate.assert_called_once()
+        self.assertEqual(predicate.call_args.args[0].chat_id, 5)
+        predicate.reset_mock()
+
+        # The existing default still matches a usable attachment in a different chat.
+        self.assertTrue(filters.reply_to(condition).matches(self.message(reply_to_message=foreign)))
+        predicate.assert_called_once()
+        self.assertEqual(predicate.call_args.args[0].chat_id, 6)
+        self.assertFalse(self.bot.mock_calls)
+
     def test_regex_selects_only_one_field_with_no_fallback(self):
         filters = bt.filters
         text_only = self.message(text="سفارش ۴۲", caption=7)

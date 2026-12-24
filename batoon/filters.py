@@ -408,13 +408,22 @@ def forwarded_from(
     return MessageFilter(matches)
 
 
-def reply_to(condition: MessageFilter) -> MessageFilter:
+def reply_to(condition: MessageFilter, *, same_chat: bool = False) -> MessageFilter:
+    """Match the attached reply; optionally require it to belong to the current chat."""
     if not _has_message_matcher(condition):
         raise TypeError("reply_to() requires a message filter with matches(message). Call filter factories first.")
+    if type(same_chat) is not bool:
+        raise TypeError("reply_to() same_chat must be a boolean.")
 
     def matches(message: Message) -> bool:
         original = message.reply_to_message
-        return original is not None and _matches_sync(condition, original)
+        if original is None:
+            return False
+        if same_chat:
+            chat_id = message.chat_id
+            if chat_id is None or original.chat_id != chat_id:
+                return False
+        return _matches_sync(condition, original)
 
     return MessageFilter(matches)
 
