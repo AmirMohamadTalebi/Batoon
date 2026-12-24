@@ -66,6 +66,16 @@ def _check_wire_unicode(value: str, field: str) -> None:
 
 def _check_upload_path(path: Path, field: str) -> None:
     _check_wire_unicode(path.name, f"{field} filename")
+    try:
+        os.fsencode(path)
+    except UnicodeError:
+        encodable = False
+    else:
+        encodable = True
+    if not encodable:
+        # Only the basename goes over the wire; the local directory may have
+        # filesystem-valid byte escapes, but must be representable locally.
+        raise ValueError(f"{field} path cannot be represented in the local filesystem encoding.")
     mode = path.stat().st_mode
     if stat.S_ISDIR(mode):
         raise IsADirectoryError(f"{field} must point to a regular local file, not a directory.")

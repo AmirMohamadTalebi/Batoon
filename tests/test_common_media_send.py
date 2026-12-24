@@ -1,5 +1,6 @@
 """Documented audio, voice, and animation transport, with no live Bale calls."""
 import json
+import os
 import tempfile
 import unittest
 from email import policy
@@ -109,6 +110,26 @@ class CommonMediaSendTests(unittest.IsolatedAsyncioTestCase):
             ("sendVoice", {"chat_id": 42, "voice": "VOICE_FILE_ID", "caption": ""}),
             ("sendMessage", {"chat_id": 42, "text": "پایان", "reply_to_message_id": 19}),
         ])
+
+    @unittest.skipUnless(os.name == "posix", "uses native POSIX filename encoding")
+    async def test_upload_directory_must_fit_local_encoding_but_is_not_sent(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            invalid = root / "synthetic-private-dir\ud800" / "voice.ogg"
+            with self.assertRaisesRegex(ValueError, "local filesystem encoding") as caught:
+                await self.bot.send_voice(42, invalid)
+            self.assertNotIn("synthetic-private-dir", str(caught.exception))
+            self.assertIsNone(caught.exception.__context__)
+            self.assertEqual(self.calls, [])
+
+            local_parent = root / os.fsdecode(b"local-bytes-\xff")
+            local_parent.mkdir()
+            media = local_parent / "voice.ogg"
+            media.write_bytes(b"synthetic voice")
+            await self.bot.send_voice(42, media)
+            self.assertEqual(self.calls, [("sendVoice", {
+                "chat_id": b"42", "voice": ("voice.ogg", b"synthetic voice"),
+            })])
 
     async def test_invalid_media_missing_file_and_undocumented_options_do_not_send(self):
         with self.assertRaises(TypeError):
