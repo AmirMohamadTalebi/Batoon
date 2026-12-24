@@ -1,0 +1,192 @@
+"""Immutable step-by-step validation for a developer-owned form schema."""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Literal, NoReturn, TypeVar
+
+from .form_schema import FormSchema, _key
+from .forms import FormField, FormReason, _MAX_INTEGER
+
+_Value = int | str
+_ValueT = TypeVar("_ValueT", bound=_Value)
+_Rule = FormField[int] | FormField[str]
+_Reason = Literal["invalid_input", "draft_too_large", "complete"]
+_MAX_BYTES = 128 * 1024
+
+
+def _schema_copy(schema: FormSchema) -> FormSchema:
+    if type(schema) is not FormSchema:
+        raise TypeError("FormDraft requires a native FormSchema.")
+    try:
+        entries = schema._fields
+    except AttributeError:
+        raise ValueError("FormDraft requires an initialized schema.") from None
+    if type(entries) is not tuple or not 1 <= len(entries) <= 32:
+        raise ValueError("FormDraft requires a valid bounded schema.")
+    rules: dict[str, _Rule] = {}
+    for key, rule in entries:
+        name, _ = _key(key)
+        if name in rules:
+            raise ValueError("FormDraft schema keys must be distinct.")
+        rules[name] = rule
+    return FormSchema(rules)
+
+
+def _canonical(rule: _Rule, value: object) -> tuple[_Value, int]:
+    if type(value) is int:
+        if not -_MAX_INTEGER <= value <= _MAX_INTEGER:
+            raise ValueError("FormDraft integer exceeds its canonical range.")
+        raw = str(value)
+    elif type(value) is str:
+        raw = value
+    else:
+        raise TypeError("FormDraft values must be plain strings or integers.")
+    result = rule.parse(raw)
+    if not result.ok or type(result.value) is not type(value) or result.value != value:
+        raise ValueError("FormDraft restored values must already be canonical for their fields.")
+    return value, len(raw.encode("utf-8"))
+
+
+@dataclass(frozen=True, slots=True, init=False)
+class FormDraftStep:
+    """A local next-field result; on rejection no new draft is returned."""
+
+    draft: FormDraft | None = field(repr=False)
+    key: str | None = field(repr=False)
+    reason: _Reason | None
+    field_reason: FormReason | None
+
+    def __init__(self) -> None:
+        raise TypeError("Use FormDraft.submit to obtain a step.")
+
+    @classmethod
+    def _create(
+        cls, draft: FormDraft | None, key: str | None, reason: _Reason | None,
+        field_reason: FormReason | None = None,
+    ) -> FormDraftStep:
+        result = object.__new__(cls)
+        object.__setattr__(result, "draft", draft)
+        object.__setattr__(result, "key", key)
+        object.__setattr__(result, "reason", reason)
+        object.__setattr__(result, "field_reason", field_reason)
+        return result
+
+    @property
+    def ok(self) -> bool:
+        return self.reason is None
+
+    def __copy__(self) -> FormDraftStep:
+        return self
+
+    def __deepcopy__(self, memo: object) -> FormDraftStep:
+        return self
+
+    def __getstate__(self) -> NoReturn:
+        raise TypeError("FormDraftStep cannot be serialized.")
+
+    def __reduce__(self) -> NoReturn:
+        raise TypeError("FormDraftStep cannot be serialized.")
+
+    def __reduce_ex__(self, protocol: int) -> NoReturn:
+        raise TypeError("FormDraftStep cannot be serialized.")
+
+    def __setstate__(self, state: object) -> NoReturn:
+        raise TypeError("FormDraftStep cannot be restored.")
+
+
+@dataclass(frozen=True, slots=True, init=False, repr=False)
+class FormDraft:
+    """An ordered, validated prefix of a form; save explicit values yourself.
+
+    A successful submission returns a new draft without changing this one.
+    This does not save state, authorize input, or prevent replay.
+    """
+
+    _schema: FormSchema = field(repr=False)
+    _values: tuple[tuple[str, _Value], ...] = field(repr=False)
+    _bytes: int = field(repr=False)
+
+    def __init__(self, schema: FormSchema, *, values: dict[str, _ValueT] | None = None) -> None:
+        if hasattr(self, "_schema"):
+            raise TypeError("FormDraft cannot be initialized more than once.")
+        detached = _schema_copy(schema)
+        entries = detached._fields
+        if values is not None and type(values) is not dict:
+            raise TypeError("FormDraft restored values must be a plain dictionary.")
+        count = 0 if values is None else len(values)
+        if count > len(entries):
+            raise ValueError("FormDraft values must form a configured prefix.")
+        prefix = entries[:count]
+        expected = {key for key, _ in prefix}
+        known: dict[str, object] = {}
+        if values is not None:
+            for raw_key, value in values.items():
+                key, _ = _key(raw_key)
+                if key not in expected or len(known) >= count:
+                    raise ValueError("FormDraft values must form a configured prefix.")
+                known[key] = value
+        if known.keys() != expected:
+            raise ValueError("FormDraft values must form a configured prefix.")
+        copied: list[tuple[str, _Value]] = []
+        total = 0
+        for key, rule in prefix:
+            canonical, size = _canonical(rule, known[key])
+            total += len(key.encode("utf-8")) + size
+            if total > _MAX_BYTES:
+                raise ValueError("FormDraft exceeds its canonical text budget.")
+            copied.append((key, canonical))
+        object.__setattr__(self, "_schema", detached)
+        object.__setattr__(self, "_values", tuple(copied))
+        object.__setattr__(self, "_bytes", total)
+
+    @property
+    def values(self) -> dict[str, _Value]:
+        return dict(self._values)
+
+    @property
+    def next_key(self) -> str | None:
+        index = len(self._values)
+        return None if index == len(self._schema._fields) else self._schema._fields[index][0]
+
+    @property
+    def complete(self) -> bool:
+        return self.next_key is None
+
+    def __repr__(self) -> str:
+        return f"FormDraft(filled={len(self._values)}, total={len(self._schema._fields)})"
+
+    def submit(self, value: object) -> FormDraftStep:
+        index = len(self._values)
+        if index == len(self._schema._fields):
+            return FormDraftStep._create(None, None, "complete")
+        key, rule = self._schema._fields[index]
+        parsed = rule.parse(value)
+        canonical = parsed.value
+        if not parsed.ok or canonical is None:
+            return FormDraftStep._create(None, key, "invalid_input", parsed.reason)
+        total = self._bytes + len(key.encode("utf-8")) + len(str(canonical).encode("utf-8"))
+        if total > _MAX_BYTES:
+            return FormDraftStep._create(None, key, "draft_too_large")
+        draft = object.__new__(FormDraft)
+        object.__setattr__(draft, "_schema", self._schema)
+        object.__setattr__(draft, "_values", (*self._values, (key, canonical)))
+        object.__setattr__(draft, "_bytes", total)
+        return FormDraftStep._create(draft, key, None)
+
+    def __copy__(self) -> FormDraft:
+        return self
+
+    def __deepcopy__(self, memo: object) -> FormDraft:
+        return self
+
+    def __getstate__(self) -> NoReturn:
+        raise TypeError("FormDraft cannot be serialized.")
+
+    def __reduce__(self) -> NoReturn:
+        raise TypeError("FormDraft cannot be serialized.")
+
+    def __reduce_ex__(self, protocol: int) -> NoReturn:
+        raise TypeError("FormDraft cannot be serialized.")
+
+    def __setstate__(self, state: object) -> NoReturn:
+        raise TypeError("FormDraft cannot be restored.")

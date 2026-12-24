@@ -968,3 +968,15 @@ def use_update_context(update: bt.Update) -> None:
         assert_type(context.chat_id, int | None)
         assert_type(context.message_id, int | None)
         assert_type(context.thread_id, int | None)
+
+
+async def use_form_draft(schema: bt.FormSchema, state: bt.BoundState) -> None:
+    values: dict[str, int | str] = {"category": "help"}
+    draft = bt.FormDraft(schema, values=values)
+    assert_type(draft.values, dict[str, int | str])
+    assert_type(draft.next_key, str | None)
+    assert_type(draft.complete, bool)
+    step = assert_type(draft.submit("message"), bt.FormDraftStep)
+    assert_type(step.draft, bt.FormDraft | None)
+    if step.draft is not None:
+        await state.update_data(step.draft.values, expected="collect")

@@ -4,6 +4,7 @@ from .action_spec import ActionSpec
 from .filter_spec import FilterSpec
 from .forms import FormField, FormResult
 from .form_schema import FormIssue, FormSchema, FormSchemaResult
+from .form_draft import FormDraft, FormDraftStep
 from .date_range import DateRangeResult, validate_date_range
 from .workflow_spec import WorkflowCaseReport, WorkflowSpec
 from .app import App
@@ -63,7 +64,7 @@ __all__ = [
     "CallbackAcknowledgement", "CallbackAcknowledgementPhase",
     "WebAppJSONResult",
     "FormField", "FormResult",
-    "FormIssue", "FormSchema", "FormSchemaResult",
+    "FormIssue", "FormSchema", "FormSchemaResult", "FormDraft", "FormDraftStep",
     "DateRangeResult", "validate_date_range",
     "SQLiteWebhookReceiptStore", "WebhookClaim", "WebhookReceiptCounts", "WebhookReceiptHandle", "WebhookReceiptStatus", "WebhookDispatchOutcome",
     "WorkflowSpec", "WorkflowCaseReport", "ActionSpec", "FilterSpec", "CallbackLane", "CallbackRouteExplanation", "CommandRoute", "CommandRouteExplanation", "MessageLane", "RouteManifest", "RouteSummary",
