@@ -1,5 +1,6 @@
 """Pure, bounded completeness validation for ordinary text form fields."""
 from dataclasses import dataclass, field
+from datetime import date
 from typing import Self, TypeVar
 
 from .forms import FormField, FormResult, _inspect_text, _MAX_CHOICES
@@ -55,6 +56,15 @@ def _copy_rule(rule: _Rule, *, budget: int) -> tuple[_Rule, int]:
         return FormField.integer(minimum=minimum, maximum=maximum, trim=trim), 0
     if kind == "text" and not choices:
         return FormField.text(min_length=minimum, max_length=maximum, trim=trim), 0
+    if kind == "iso_date" and not choices:
+        if (type(minimum) is not int or type(maximum) is not int
+                or not date.min.toordinal() <= minimum <= maximum <= date.max.toordinal()):
+            raise ValueError("Form schema date rule has invalid bounds.")
+        return FormField.iso_date(
+            minimum=date.fromordinal(minimum).isoformat(),
+            maximum=date.fromordinal(maximum).isoformat(),
+            trim=trim,
+        ), 0
     if kind != "choice" or type(minimum) is not int or type(maximum) is not int or minimum != 0 or maximum != 0:
         raise ValueError("Form schema rule has invalid configuration.")
 

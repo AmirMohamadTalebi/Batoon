@@ -1,16 +1,17 @@
 """Small opt-in validators for ordinary message text, independent of routing/state."""
 from dataclasses import dataclass, field
+from datetime import date
 from typing import Generic, Literal, TypeVar, cast
 
 _ValueT = TypeVar("_ValueT", int, str)
-_Kind = Literal["integer", "text", "choice"]
+_Kind = Literal["integer", "text", "choice", "iso_date"]
 FormReason = Literal[
     "missing", "not_text", "invalid_unicode", "input_too_large", "invalid_integer",
-    "out_of_range", "too_short", "too_long", "not_a_choice",
+    "out_of_range", "too_short", "too_long", "not_a_choice", "invalid_date",
 ]
 _REASONS = (
     "missing", "not_text", "invalid_unicode", "input_too_large", "invalid_integer",
-    "out_of_range", "too_short", "too_long", "not_a_choice",
+    "out_of_range", "too_short", "too_long", "not_a_choice", "invalid_date",
 )
 _MAX_INPUT_CHARS = 4096
 _MAX_INPUT_BYTES = 16 * 1024
@@ -70,9 +71,36 @@ def _check_trim(trim: bool) -> None:
         raise TypeError("Form field trim must be a boolean.")
 
 
+def _parse_iso_date(text: str) -> date | None:
+    """Parse only 4-2-2 Unicode decimal digits with ASCII hyphens."""
+    if len(text) != 10 or text[4] != "-" or text[7] != "-":
+        return None
+    year, month, day = text[:4], text[5:7], text[8:]
+    if not all(part.isdecimal() for part in (year, month, day)):
+        return None
+    try:
+        # date validates the proleptic Gregorian calendar, including leap
+        # days. int() accepts Unicode decimal digits without normalization
+        # or unbounded conversion (each group is at most four digits).
+        return date(int(year), int(month), int(day))
+    except ValueError:
+        return None
+
+
+def _date_bound(value: object, default: date) -> date:
+    if value is None:
+        return default
+    if type(value) is not str:
+        raise TypeError("Form date bounds must be plain strings or None.")
+    result = _parse_iso_date(value)
+    if result is None:
+        raise ValueError("Form date bounds must be valid Gregorian YYYY-MM-DD dates.")
+    return result
+
+
 @dataclass(frozen=True, slots=True, init=False)
 class FormField(Generic[_ValueT]):
-    """A reusable, immutable validation rule; create through its three factories.
+    """A reusable, immutable validation rule; create through its factory methods.
 
     Pass ordinary message text explicitly (e.g. field.parse(message.text)).
     This does not route commands/callbacks, answer messages, mutate state,
@@ -89,7 +117,7 @@ class FormField(Generic[_ValueT]):
     _choices: tuple[str, ...] = field(repr=False)
 
     def __init__(self) -> None:
-        raise TypeError("Use FormField.integer(), FormField.text(), or FormField.choice().")
+        raise TypeError("Use FormField.integer(), FormField.text(), FormField.choice(), or FormField.iso_date().")
 
     @staticmethod
     def _create(
@@ -170,6 +198,29 @@ class FormField(Generic[_ValueT]):
             "choice", minimum=0, maximum=0, trim=trim, choices=tuple(detached),
         ))
 
+    @staticmethod
+    def iso_date(
+        *, minimum: str | None = None, maximum: str | None = None, trim: bool = False,
+    ) -> "FormField[str]":
+        """Validate a proleptic Gregorian date and return canonical ASCII YYYY-MM-DD.
+
+        Input and optional inclusive bounds use exactly four, two and two
+        Unicode decimal digits separated by ASCII hyphens, accepting Persian
+        or mixed decimal scripts. Gregorian years 0001–9999 and real calendar
+        dates (including leap days) are required. None means no additional
+        bound. trim=True strips surrounding whitespace only from submitted
+        text, never from configured bounds. No time, timezone, Jalali calendar
+        conversion or interpretation of other date formats occurs.
+        """
+        _check_trim(trim)
+        lower = _date_bound(minimum, date.min).toordinal()
+        upper = _date_bound(maximum, date.max).toordinal()
+        if lower > upper:
+            raise ValueError("Form date bounds must be ordered.")
+        return cast("FormField[str]", FormField._create(
+            "iso_date", minimum=lower, maximum=upper, trim=trim,
+        ))
+
     def parse(self, value: object) -> FormResult[_ValueT]:
         """Validate one raw value and return a detached result without any side effect."""
         reason, _ = _inspect_text(value)
@@ -185,6 +236,13 @@ class FormField(Generic[_ValueT]):
             if not self._minimum <= number <= self._maximum:
                 return FormResult(value=None, reason="out_of_range")
             return FormResult(value=cast(_ValueT, number), reason=None)
+        if self._kind == "iso_date":
+            parsed = _parse_iso_date(text)
+            if parsed is None:
+                return FormResult(value=None, reason="invalid_date")
+            if not self._minimum <= parsed.toordinal() <= self._maximum:
+                return FormResult(value=None, reason="out_of_range")
+            return FormResult(value=cast(_ValueT, parsed.isoformat()), reason=None)
         if self._kind == "text":
             if len(text) < self._minimum:
                 return FormResult(value=None, reason="too_short")

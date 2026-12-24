@@ -228,6 +228,20 @@ def use_form_inputs(message: bt.Message) -> None:
     assert_type(choices.parse(message.text), bt.FormResult[str])
 
 
+def use_iso_date_field(message: bt.Message) -> None:
+    field = assert_type(bt.FormField.iso_date(minimum="2024-01-01", trim=True), bt.FormField[str])
+    parsed = assert_type(field.parse(message.text), bt.FormResult[str])
+    assert_type(parsed.value, str | None)
+    assert_type(parsed.ok, bool)
+    fields: dict[str, bt.FormField[str]] = {"day": field}
+    schema = bt.FormSchema(fields)
+    assert_type(schema.validate({"day": "2024-02-29"}), bt.FormSchemaResult)
+    assert_type(schema.validate({"day": "2024-02-29"}).values, dict[str, int | str])
+    bt.FormField.iso_date(minimum=2024)  # type: ignore[arg-type]
+    bt.FormField.iso_date(trim="true")  # type: ignore[arg-type]
+    bt.FormField.iso_date("2024-01-01")  # type: ignore[misc]
+
+
 def use_form_schema() -> None:
     schema = bt.FormSchema({
         "quantity": bt.FormField.integer(minimum=0, maximum=10),
