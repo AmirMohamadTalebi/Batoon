@@ -1021,3 +1021,10 @@ def use_media_inventory_report(message: bt.Message) -> None:
         assert_type(item.file_id, str)
         assert_type(item.file_unique_id, str | None)
         assert_type(item.file_size, int | None)
+
+
+def use_form_reply(draft: bt.FormDraft, message: bt.Message, bot: bt.Bot) -> None:
+    step = assert_type(draft.submit_reply(message, bot=bot, chat_id=42, prompt_id=8, user_id=7),
+                       bt.FormDraftReplyStep)
+    assert_type(step.draft, bt.FormDraft | None)
+    assert_type(step.ok, bool)

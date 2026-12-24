@@ -2,15 +2,19 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Literal, NoReturn, TypeVar
+from typing import Literal, NoReturn, TypeVar, cast
 
+from .client import Bot
 from .form_schema import FormSchema, _key
 from .forms import FormField, FormReason, _MAX_INTEGER
+from .models import Message
+from .prompt_binding import PromptBinding, PromptResult
 
 _Value = int | str
 _ValueT = TypeVar("_ValueT", bound=_Value)
 _Rule = FormField[int] | FormField[str]
 _Reason = Literal["invalid_input", "draft_too_large", "complete"]
+_ReplyReason = _Reason | Literal["wrong_target", "wrong_actor"]
 _MAX_BYTES = 128 * 1024
 
 
@@ -92,6 +96,53 @@ class FormDraftStep:
 
     def __setstate__(self, state: object) -> NoReturn:
         raise TypeError("FormDraftStep cannot be restored.")
+
+
+@dataclass(frozen=True, slots=True, init=False)
+class FormDraftReplyStep:
+    """A local correlated reply result; on rejection no new draft is returned."""
+
+    draft: FormDraft | None = field(repr=False)
+    key: str | None = field(repr=False)
+    reason: _ReplyReason | None
+    field_reason: FormReason | None
+
+    def __init__(self) -> None:
+        raise TypeError("Use FormDraft.submit_reply to obtain a step.")
+
+    @classmethod
+    def _create(
+        cls, draft: FormDraft | None, key: str | None, reason: _ReplyReason | None,
+        field_reason: FormReason | None = None,
+    ) -> FormDraftReplyStep:
+        result = object.__new__(cls)
+        object.__setattr__(result, "draft", draft)
+        object.__setattr__(result, "key", key)
+        object.__setattr__(result, "reason", reason)
+        object.__setattr__(result, "field_reason", field_reason)
+        return result
+
+    @property
+    def ok(self) -> bool:
+        return self.reason is None
+
+    def __copy__(self) -> FormDraftReplyStep:
+        return self
+
+    def __deepcopy__(self, memo: object) -> FormDraftReplyStep:
+        return self
+
+    def __getstate__(self) -> NoReturn:
+        raise TypeError("FormDraftReplyStep cannot be serialized.")
+
+    def __reduce__(self) -> NoReturn:
+        raise TypeError("FormDraftReplyStep cannot be serialized.")
+
+    def __reduce_ex__(self, protocol: int) -> NoReturn:
+        raise TypeError("FormDraftReplyStep cannot be serialized.")
+
+    def __setstate__(self, state: object) -> NoReturn:
+        raise TypeError("FormDraftReplyStep cannot be restored.")
 
 
 @dataclass(frozen=True, slots=True, init=False, repr=False)
@@ -181,6 +232,9 @@ class FormDraft:
         canonical = parsed.value
         if not parsed.ok or canonical is None:
             return FormDraftStep._create(None, key, "invalid_input", parsed.reason)
+        return FormDraft._accept(self, key, canonical)
+
+    def _accept(self, key: str, canonical: _Value) -> FormDraftStep:
         total = self._bytes + len(key.encode("utf-8")) + len(str(canonical).encode("utf-8"))
         if total > _MAX_BYTES:
             return FormDraftStep._create(None, key, "draft_too_large")
@@ -189,6 +243,33 @@ class FormDraft:
         object.__setattr__(draft, "_values", (*self._values, (key, canonical)))
         object.__setattr__(draft, "_bytes", total)
         return FormDraftStep._create(draft, key, None)
+
+    def submit_reply(
+        self, message: Message, *, bot: Bot, chat_id: int, prompt_id: int,
+        user_id: int, thread_id: int | None = None,
+    ) -> FormDraftReplyStep:
+        """Match a reported reply to the current prompt and validate the next field."""
+        index = len(self._values)
+        if index == len(self._schema._fields):
+            return FormDraftReplyStep._create(None, None, "complete")
+        key, rule = self._schema._fields[index]
+        decoded: PromptResult[int] | PromptResult[str]
+        if rule._kind == "integer":
+            decoded = PromptBinding(
+                bot, chat_id=chat_id, prompt_id=prompt_id, user_id=user_id,
+                thread_id=thread_id, field=cast(FormField[int], rule),
+            ).decode(message)
+        else:
+            decoded = PromptBinding(
+                bot, chat_id=chat_id, prompt_id=prompt_id, user_id=user_id,
+                thread_id=thread_id, field=cast(FormField[str], rule),
+            ).decode(message)
+        if decoded.reason is not None:
+            return FormDraftReplyStep._create(None, key, decoded.reason, decoded.field_reason)
+        canonical = decoded.value
+        assert canonical is not None
+        step = FormDraft._accept(self, key, canonical)
+        return FormDraftReplyStep._create(step.draft, step.key, step.reason, step.field_reason)
 
     def __copy__(self) -> FormDraft:
         return self
