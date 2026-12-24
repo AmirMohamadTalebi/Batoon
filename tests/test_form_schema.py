@@ -268,7 +268,7 @@ class FormSchemaIntegrationTests(unittest.IsolatedAsyncioTestCase):
             if not result.ok:
                 return False
             # Persistence and stage checking belong to the caller.
-            return await state.transition_merge("confirm", "complete", data={**result.values})
+            return await state.transition_merge("confirm", "complete", data=result.values)
 
         self.assertFalse(await submit({"quantity": "bad", "note": ""}))
         self.assertFalse(await submit({"quantity": "0"}))

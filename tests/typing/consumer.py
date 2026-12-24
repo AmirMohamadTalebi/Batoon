@@ -414,3 +414,40 @@ def use_polling_retry_explanation(error: bt.NetworkError | bt.APIError) -> None:
     assert_type(decision.will_retry, bool)
     bt.explain_polling_retry(error, failures="1")  # type: ignore[arg-type]
     bt.explain_polling_retry(error, failures=1, max_rate_limit_wait="5")  # type: ignore[arg-type]
+
+
+async def use_direct_form_values_in_bound_state(app: bt.App) -> None:
+    from batoon.state import _JSONValue
+
+    state = app.state_for_ids(42, 7)
+    schema = bt.FormSchema({
+        "quantity": bt.FormField.integer(minimum=1, maximum=9),
+        "note": bt.FormField.text(min_length=0),
+    })
+    result = schema.validate({"quantity": "۲", "note": "sample"})
+    if result.ok:
+        values = assert_type(result.values, dict[str, int | str])
+        assert_type(await state.start_if_missing("collect", data=values), bool)
+        assert_type(await state.transition("collect", "review", data=values), bool)
+        assert_type(await state.transition_merge("review", "confirm", data=values), bool)
+        await state.set("ready", data=values)
+        assert_type(await state.update_data(values, expected="ready"), bt.ConversationState | None)
+
+    numbers: dict[str, int] = {"count": 1}
+    strings: dict[str, str] = {"title": "sample"}
+    mixed: dict[str, _JSONValue] = {"nested": ["value", {"enabled": True}], "empty": None, "count": 1}
+    await state.set("numbers", data=numbers)
+    assert_type(await state.start_if_missing("strings", data=strings), bool)
+    assert_type(await state.transition("strings", "nested", data=mixed), bool)
+    assert_type(await state.transition_merge("nested", "numbers", data=numbers), bool)
+    assert_type(await state.update_data(strings), bt.ConversationState | None)
+    assert_type(await state.transition("a", "b", data={"count": 1, "list": ["x", {"ok": True}], "empty": None}), bool)
+    await state.set("empty")
+    assert_type(await state.start_if_missing("empty", data=None), bool)
+
+    invalid: dict[str, object] = {"not_json": object()}
+    await state.set("invalid", data=invalid)  # type: ignore[call-overload]
+    await state.start_if_missing("invalid", data=invalid)  # type: ignore[call-overload]
+    await state.transition("a", "b", data=invalid)  # type: ignore[call-overload]
+    await state.transition_merge("a", "b", data=invalid)  # type: ignore[call-overload]
+    await state.update_data(invalid)  # type: ignore[call-overload]

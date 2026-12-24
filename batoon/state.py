@@ -10,6 +10,10 @@ _JSONValue: TypeAlias = (
     str | int | float | bool | None | list["_JSONValue"] | dict[str, "_JSONValue"]
 )
 _StateData: TypeAlias = dict[str, _JSONValue]
+# BoundState serializes and detaches input before forwarding to its store.
+# Keep the original contextual JSON-dict overload for mixed literals, and
+# accept predeclared dictionaries of narrower JSON value types as well.
+_StateValueT = TypeVar("_StateValueT", bound=_JSONValue)
 _DefaultT = TypeVar("_DefaultT")
 
 
@@ -192,7 +196,13 @@ class BoundState:
             return {}
         return {key: current.data[key] for key in keys if key in current.data}
 
-    async def set(self, state: str, *, data: _StateData | None = None) -> None:
+    @overload
+    async def set(self, state: str, *, data: _StateData | None = None) -> None: ...
+
+    @overload
+    async def set(self, state: str, *, data: dict[str, _StateValueT] | None) -> None: ...
+
+    async def set(self, state: str, *, data: dict[str, _StateValueT] | None = None) -> None:
         # Detach valid JSON before an async custom store can suspend. Keep None
         # distinct from an explicitly empty dictionary for existing backends.
         key = _state_key(*self._key)
@@ -212,8 +222,18 @@ class BoundState:
         _validate_state_name(expected)
         return _bool_state_result(await self._store.clear_if(*key, expected), "clear_if")
 
+    @overload
     async def transition(
         self, expected: str | None, new_state: str, *, data: _StateData | None = None,
+    ) -> bool: ...
+
+    @overload
+    async def transition(
+        self, expected: str | None, new_state: str, *, data: dict[str, _StateValueT] | None,
+    ) -> bool: ...
+
+    async def transition(
+        self, expected: str | None, new_state: str, *, data: dict[str, _StateValueT] | None = None,
     ) -> bool:
         if not isinstance(self._store, TransitionStateStore):
             raise NotImplementedError("This state store does not support atomic transitions.")
@@ -224,12 +244,28 @@ class BoundState:
             await self._store.transition(*key, expected, name, data=snapshot), "transition",
         )
 
-    async def start_if_missing(self, stage: str, *, data: _StateData | None = None) -> bool:
+    @overload
+    async def start_if_missing(self, stage: str, *, data: _StateData | None = None) -> bool: ...
+
+    @overload
+    async def start_if_missing(self, stage: str, *, data: dict[str, _StateValueT] | None) -> bool: ...
+
+    async def start_if_missing(self, stage: str, *, data: dict[str, _StateValueT] | None = None) -> bool:
         """Atomically start a new conversation only when no state exists."""
         return await self.transition(None, stage, data=data)
 
+    @overload
     async def transition_merge(
         self, expected: str | None, new_state: str, *, data: _StateData | None = None,
+    ) -> bool: ...
+
+    @overload
+    async def transition_merge(
+        self, expected: str | None, new_state: str, *, data: dict[str, _StateValueT] | None,
+    ) -> bool: ...
+
+    async def transition_merge(
+        self, expected: str | None, new_state: str, *, data: dict[str, _StateValueT] | None = None,
     ) -> bool:
         """Advance a matching stage and preserve data keys not supplied in the patch."""
         if not isinstance(self._store, MergingTransitionStateStore):
@@ -244,8 +280,18 @@ class BoundState:
             "transition_merge",
         )
 
+    @overload
     async def update_data(
         self, data: _StateData, *, expected: str | None = None,
+    ) -> ConversationState | None: ...
+
+    @overload
+    async def update_data(
+        self, data: dict[str, _StateValueT], *, expected: str | None = None,
+    ) -> ConversationState | None: ...
+
+    async def update_data(
+        self, data: dict[str, _StateValueT], *, expected: str | None = None,
     ) -> ConversationState | None:
         """Shallow-merge data without replacing the state name or creating a record."""
         if not isinstance(self._store, UpdatingStateStore):
@@ -325,12 +371,12 @@ def _validate_state_name(state: str) -> None:
     _validate_utf8(state)
 
 
-def _encode_state(state: str, data: _StateData | None) -> tuple[str, str]:
+def _encode_state(state: str, data: dict[str, _StateValueT] | None) -> tuple[str, str]:
     _validate_state_name(state)
     return state, _encode_data({} if data is None else data)
 
 
-def _encode_data(data: _StateData) -> str:
+def _encode_data(data: dict[str, _StateValueT]) -> str:
     if type(data) is not dict:
         raise TypeError("State data must be a JSON object.")
     try:
@@ -342,7 +388,7 @@ def _encode_data(data: _StateData) -> str:
     raise ValueError("State data is nested too deeply.")
 
 
-def _transition_data(expected: str | None, new_state: str, data: _StateData | None) -> tuple[str, str]:
+def _transition_data(expected: str | None, new_state: str, data: dict[str, _StateValueT] | None) -> tuple[str, str]:
     if expected is not None:
         _validate_state_name(expected)
     record = _encode_state(new_state, data)
@@ -356,7 +402,7 @@ def _merge_transition_data(previous: _StateData, encoded_patch: str) -> str:
     return _encode_data({**previous, **patch})
 
 
-def _prepare_update(data: _StateData, expected: str | None) -> _StateData:
+def _prepare_update(data: dict[str, _StateValueT], expected: str | None) -> _StateData:
     if expected is not None:
         _validate_state_name(expected)
     # Detach nested caller-owned values before acquiring a lock or starting a worker.
