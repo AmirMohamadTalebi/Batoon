@@ -495,6 +495,16 @@ forum_topic_created = MessageFilter(lambda message: message.forum_topic_created 
 has_sender = MessageFilter(lambda message: message.sender is not None)
 has_sender_chat = MessageFilter(lambda message: message.sender_chat is not None)
 forwarded = MessageFilter(lambda message: message.forward_origin is not None)
+
+def _no_forward_metadata_matches(message: Message) -> bool:
+    raw = message.raw
+    return type(raw) is dict and all(raw.get(key) is None for key in (
+        "forward_from", "forward_from_chat", "forward_from_message_id", "forward_date", "forward_origin",
+    ))
+
+
+# Absence of these reported fields is not proof of original content or authority.
+no_forward_metadata = MessageFilter(_no_forward_metadata_matches)
 has_attachment = MessageFilter(_has_attachment)
 
 
