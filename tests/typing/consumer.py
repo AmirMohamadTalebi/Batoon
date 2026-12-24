@@ -291,3 +291,15 @@ def use_command_tokens(message: bt.Message) -> None:
             assert_type(token, str)
     assert_type(message.command_args, str)
     assert_type(message.command_int_arg(), int | None)
+
+
+def use_persian_text_filter(router: bt.Router, message: bt.Message) -> None:
+    condition = assert_type(bt.filters.persian_text("کتاب خوبی"), bt.filters.MessageFilter)
+    assert_type(condition.matches(message), bool)
+    assert_type(condition & bt.filters.private, bt.filters.MessageFilter)
+
+    @router.on_message(condition)
+    async def selected(event: bt.Message) -> None:
+        await event.reply("درست")
+
+    bt.filters.persian_text(None)  # type: ignore[arg-type]

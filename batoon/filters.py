@@ -217,6 +217,43 @@ class _TextOrCaptionFilter(MessageFilter):
 text_or_caption = _TextOrCaptionFilter()
 
 
+def _persian_label(value: object) -> str | None:
+    if type(value) is not str or len(value) > 4096:
+        return None
+    try:
+        size = len(value.encode("utf-8"))
+    except UnicodeError:
+        return None
+    if size > 16 * 1024:
+        return None
+    # Only Arabic yeh and kaf, not alef maksura or other similar characters.
+    return value.replace("\u064a", "\u06cc").replace("\u0643", "\u06a9")
+
+
+def persian_text(expected: str) -> MessageFilter:
+    """Match a whole message text label with two explicit letter equivalences.
+
+    Arabic yeh (U+064A) and kaf (U+0643) are mapped to Persian yeh (U+06CC)
+    and kaf (U+06A9) on both sides. No other character, case, whitespace,
+    digit, mark or ZWNJ is changed. Captions are not consulted. The original
+    message text is untouched; this is not command routing or authorization.
+
+    Both values must be plain strings of at most 4096 code points and 16 KiB
+    UTF-8 before mapping. Invalid configuration raises a neutral error;
+    invalid or absent incoming text never matches. Empty text is allowed.
+    """
+    if type(expected) is not str:
+        raise TypeError("persian_text() requires a plain string.")
+    normalized = _persian_label(expected)
+    if normalized is None:
+        raise ValueError("persian_text() requires bounded, valid UTF-8 text.")
+
+    def matches(message: Message) -> bool:
+        return _persian_label(message.text) == normalized
+
+    return MessageFilter(matches)
+
+
 def emoji(value: str) -> MessageFilter:
     """Match the exact supplied emoji sequence as the whole message text."""
     if not isinstance(value, str):
