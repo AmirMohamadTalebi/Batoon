@@ -613,6 +613,16 @@ def reply_to(
     return MessageFilter(matches)
 
 
+def _bounded_file_name(value: object) -> str | None:
+    if type(value) is not str or len(value) > 4096:
+        return None
+    try:
+        size = len(value.encode("utf-8"))
+    except UnicodeError:
+        return None
+    return value if size <= 16 * 1024 else None
+
+
 class _MediaFilter(MessageFilter):
     def __init__(self, field: str, *extra_fields: str) -> None:
         super().__init__(self._matches_media)
@@ -650,6 +660,7 @@ class _MediaFilter(MessageFilter):
         file_id: str | None = None, file_unique_id: str | None = None,
         caption: str | None = None, title: str | None = None,
         sticker_type: str | None = None, require_typed: bool = False,
+        file_name_ends_with: str | None = None, ignore_file_name_case: bool = False,
     ) -> MessageFilter:
         """Match media metadata; optionally require the corresponding typed attachment.
 
@@ -658,9 +669,18 @@ class _MediaFilter(MessageFilter):
         attachment model. This does not download the file, validate its contents
         or establish that the remote file is available. The existing choice of
         photo variant and animation/document arbitration still apply.
+
+        file_name_ends_with matches a literal suffix, not a path or verified
+        extension. ignore_file_name_case explicitly casefolds both the exact
+        and suffix filename conditions; all supplied conditions must match.
+        These options use plain valid UTF-8 filenames and patterns bounded
+        at 4096 code points and 16 KiB, without trimming or inspecting files.
+        They do not prove a file's content, format, or safety.
         """
         if type(require_typed) is not bool:
             raise TypeError("Media filter require_typed must be a boolean.")
+        if type(ignore_file_name_case) is not bool:
+            raise TypeError("Media filter ignore_file_name_case must be a boolean.")
         bounds = (
             ("file_size", min_size, max_size), ("duration", min_duration, max_duration),
             ("width", min_width, max_width), ("height", min_height, max_height),
@@ -671,6 +691,9 @@ class _MediaFilter(MessageFilter):
         }
         required = {key for key, low, high in bounds if low is not None or high is not None}
         required.update(key for key, value in equalities.items() if value is not None)
+        filename_patterns = file_name_ends_with is not None or ignore_file_name_case
+        if filename_patterns:
+            required.add("file_name")
         if unsupported := required - self._fields:
             raise ValueError(f"{self._field} does not support: {', '.join(sorted(unsupported))}")
         for key, low, high in bounds:
@@ -683,6 +706,23 @@ class _MediaFilter(MessageFilter):
         for key, value in (*equalities.items(), ("caption", caption)):
             if value is not None and not isinstance(value, str):
                 raise TypeError(f"{key} must be a string.")
+        if ignore_file_name_case and file_name is None and file_name_ends_with is None:
+            raise ValueError("ignore_file_name_case requires a filename condition.")
+
+        expected_name, expected_suffix = file_name, file_name_ends_with
+        if filename_patterns:
+            for value in (expected_name, expected_suffix):
+                if value is not None:
+                    if type(value) is not str:
+                        raise TypeError("Filename patterns must be plain strings.")
+                    if _bounded_file_name(value) is None:
+                        raise ValueError("Filename patterns require bounded valid UTF-8 text.")
+            if ignore_file_name_case:
+                expected_name = expected_name.casefold() if expected_name is not None else None
+                expected_suffix = expected_suffix.casefold() if expected_suffix is not None else None
+            # The opt-in comparisons below include the exact filename, while
+            # default exact-only comparisons continue to use raw equality.
+            equalities["file_name"] = None
 
         def matches(message: Message) -> bool:
             data = self._get_media(message)
@@ -700,6 +740,16 @@ class _MediaFilter(MessageFilter):
                 if type(value) is not int or value < 0 or (low is not None and value < low) or (
                     high is not None and value > high
                 ):
+                    return False
+            if filename_patterns:
+                actual = _bounded_file_name(data.get("file_name"))
+                if actual is None:
+                    return False
+                if ignore_file_name_case:
+                    actual = actual.casefold()
+                if expected_name is not None and actual != expected_name:
+                    return False
+                if expected_suffix is not None and not actual.endswith(expected_suffix):
                     return False
             return all(data.get(key) == value for key, value in equalities.items() if value is not None)
 

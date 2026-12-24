@@ -369,6 +369,13 @@ def use_webapp_data_patterns(app: bt.App) -> None:
     bt.filters.web_app_data(1)  # type: ignore[arg-type]
 
 
+def use_media_filename_patterns() -> None:
+    assert_type(bt.filters.document(file_name_ends_with=".pdf", ignore_file_name_case=True), bt.filters.MessageFilter)
+    assert_type(bt.filters.audio(file_name="sample.mp3", require_typed=True), bt.filters.MessageFilter)
+    bt.filters.document(file_name_ends_with=1)  # type: ignore[arg-type]
+    bt.filters.document(ignore_file_name_case=1)  # type: ignore[arg-type]
+
+
 def use_command_route_explanation(app: bt.App, router: bt.Router, message: bt.Message) -> None:
     report = assert_type(app.explain_command_route(message, username="MyBot"), bt.CommandRouteExplanation)
     assert_type(router.explain_command_route(message, edited=True), bt.CommandRouteExplanation)
