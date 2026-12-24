@@ -1056,3 +1056,7 @@ def use_reply_choice_correlated(menu: bt.ReplyChoiceMenu, message: bt.Message, b
     report = assert_type(menu.parse_reply(message, bot=bot, chat_id=42, prompt_id=8, user_id=7),
                          bt.PromptResult[str])
     assert_type(report.value, str | None)
+
+
+def use_rate_gate_inspection(gate: bt.MessageRateGate) -> None:
+    assert_type(gate.inspect(chat_id=42, user_id=7), bt.MessageRateDecision)

@@ -28,6 +28,13 @@ def _limit(value: object, maximum: int) -> int:
     return value
 
 
+def _read_clock(watermark: int | None) -> int:
+    now = monotonic_ns()
+    if type(now) is not int or not 0 <= now < 2**63 or (watermark is not None and now < watermark):
+        raise ValueError("Invalid local monotonic clock reading.")
+    return now
+
+
 @dataclass(frozen=True, slots=True, init=False)
 class MessageRateDecision:
     """Local admission status, with a rounded-up wait only when limited."""
@@ -112,9 +119,7 @@ class MessageRateGate:
         raise TypeError("Rate gates cannot be restored.")
 
     def _now(self) -> int:
-        now = monotonic_ns()
-        if type(now) is not int or not 0 <= now < 2**63 or (self._watermark is not None and now < self._watermark):
-            raise ValueError("Invalid local monotonic clock reading.")
+        now = _read_clock(self._watermark)
         self._watermark = now
         return now
 
@@ -217,6 +222,28 @@ class MessageRateGate:
             remaining = events[0] + self._window_ns - now
             return MessageRateDecision._create("limited", (remaining + _SECOND - 1) // _SECOND)
         events.append(now)
+        return MessageRateDecision._create("permitted")
+
+    def inspect(self, *, chat_id: int, user_id: int) -> MessageRateDecision:
+        """Preview a known actor/chat's current local budget without consuming it."""
+        key = (_identifier(chat_id), _identifier(user_id))
+        now = _read_clock(self._watermark)
+        events = self._events.get(key)
+        if events is None:
+            if len(self._events) >= self._max_keys:
+                return MessageRateDecision._create("capacity")
+            return MessageRateDecision._create("permitted")
+        cutoff = now - self._window_ns
+        live = 0
+        oldest: int | None = None
+        for stamp in events:
+            if stamp > cutoff:
+                live += 1
+                if oldest is None:
+                    oldest = stamp
+        if live >= self._max_events and oldest is not None:
+            remaining = oldest + self._window_ns - now
+            return MessageRateDecision._create("limited", (remaining + _SECOND - 1) // _SECOND)
         return MessageRateDecision._create("permitted")
 
     def prune(self) -> int:
