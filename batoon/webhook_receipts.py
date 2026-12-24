@@ -13,6 +13,7 @@ from .offset_store import _sqlite_file_path
 
 
 WebhookReceiptStatus = Literal["processing", "completed", "uncertain"]
+WebhookDispatchOutcome = Literal["dispatched", "processing", "completed", "uncertain"]
 _TABLE = "batoon_webhook_receipts_v1"
 _SCHEMA = (
     "CREATE TABLE batoon_webhook_receipts_v1 ("
@@ -91,13 +92,19 @@ class SQLiteWebhookReceiptStore:
         """Block automatic re-execution where the outcome is not known."""
         await self._finish(handle, "uncertain")
 
-    async def _finish(self, h: WebhookReceiptHandle, target: WebhookReceiptStatus) -> None:
+    def _validate_handle(self, h: object, *, update_id: int | None = None) -> WebhookReceiptHandle:
+        """Check local claim scope, shape and optional ID without querying storage."""
         if type(h) is not WebhookReceiptHandle or h._scope is not self._scope:
             raise ValueError("Invalid receipt handle for this store.")
         if (type(h._key) is not bytes or not h._key or type(h._owner) is not bytes
                 or len(h._owner) != 16):
             raise ValueError("Invalid receipt handle for this store.")
-        await asyncio.to_thread(self._transition, h, target)
+        if update_id is not None and h._key != _id_bytes(update_id):
+            raise ValueError("Receipt handle does not match the claimed update.")
+        return h
+
+    async def _finish(self, h: WebhookReceiptHandle, target: WebhookReceiptStatus) -> None:
+        await asyncio.to_thread(self._transition, SQLiteWebhookReceiptStore._validate_handle(self, h), target)
 
     @staticmethod
     def _table(db: sqlite3.Connection, *, create: bool) -> bool:

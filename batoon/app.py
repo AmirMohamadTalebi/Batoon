@@ -1,4 +1,5 @@
 from collections.abc import Callable, Iterable
+import math
 from types import TracebackType
 from typing import Any, Literal, Self, overload
 
@@ -22,7 +23,70 @@ from .router import (
 from .sqlite_state import SQLiteStateStore
 from .project_stores import ProjectStores
 from .state import BoundState, MemoryStateStore, StateStore, _state_key
-from .webhook_receipts import SQLiteWebhookReceiptStore
+from .webhook_receipts import SQLiteWebhookReceiptStore, WebhookClaim, WebhookDispatchOutcome
+
+
+def _snapshot_webhook_payload(payload: object) -> dict[str, Any]:
+    """Bound and detach an ordinary JSON tree before an awaited receipt claim."""
+    if type(payload) is not dict:
+        raise TypeError("Webhook receipt dispatch requires a plain JSON object.")
+    remaining_nodes = 16_384
+    remaining_bytes = 1024 * 1024
+
+    def charge(size: int) -> None:
+        nonlocal remaining_bytes
+        if size > remaining_bytes:
+            raise ValueError("Webhook receipt payload exceeds the scalar size limit.")
+        remaining_bytes -= size
+
+    def copy(value: object, depth: int) -> Any:
+        nonlocal remaining_nodes
+        if depth > 32 or remaining_nodes <= 0:
+            raise ValueError("Webhook receipt payload exceeds the nesting or node limit.")
+        remaining_nodes -= 1
+        if type(value) is str:
+            # At least one byte per code point, so reject before allocating a
+            # potentially enormous UTF-8 conversion. Never retain decoder errors.
+            if len(value) > remaining_bytes:
+                raise ValueError("Webhook receipt payload exceeds the scalar size limit.")
+            size = None
+            try:
+                size = len(value.encode("utf-8"))
+            except UnicodeError:
+                pass
+            if size is None:
+                raise ValueError("Webhook receipt payload strings must be valid UTF-8.")
+            charge(size)
+            return value
+        if type(value) is int:
+            bits = value.bit_length()
+            if bits > 16_384:
+                raise ValueError("Webhook receipt payload integer exceeds the size limit.")
+            charge(max(1, (bits + 7) // 8))
+            return value
+        if type(value) is float:
+            if not math.isfinite(value):
+                raise ValueError("Webhook receipt payload numbers must be finite.")
+            charge(8)
+            return value
+        if value is None or type(value) is bool:
+            charge(1)
+            return value
+        if type(value) is list:
+            return [copy(item, depth + 1) for item in value]
+        if type(value) is dict:
+            result: dict[str, Any] = {}
+            for key, item in value.items():
+                if type(key) is not str:
+                    raise TypeError("Webhook receipt payload keys must be plain strings.")
+                copy(key, depth + 1)
+                result[key] = copy(item, depth + 1)
+            return result
+        raise TypeError("Webhook receipt payload requires plain JSON values.")
+
+    result = copy(payload, 1)
+    assert type(result) is dict
+    return result
 
 
 def _validate_app_components(router: object, state_store: object) -> None:
@@ -281,6 +345,67 @@ class App:
     async def dispatch(self, update: Update | dict[str, Any], *, username: str | None = None) -> None:
         """Route one update without fetching identity; pass a bare username to match mentions."""
         await self.router.dispatch(self.bot, update, username=username)
+
+    async def dispatch_with_receipt(
+        self, payload: dict[str, Any], *, receipts: SQLiteWebhookReceiptStore,
+        username: str | None = None,
+    ) -> WebhookDispatchOutcome:
+        """Opt into local receipt orchestration for a caller-authenticated webhook.
+
+        The caller must authenticate the webhook, choose a dedicated stable
+        ledger for the bot/project, and not mutate it during this call.
+        An ordinary decoded payload is detached before any await (do not
+        mutate it concurrently during that snapshot). This opt-in accepts
+        plain JSON values with valid UTF-8 strings and finite floats, at most
+        16,384 nodes including keys, depth 32 with root at depth one, 1 MiB
+        aggregate scalar bytes, and integers up to 16,384 bits. These are local
+        snapshot limits, not limits on a network request or Bale's API.
+
+        Only a new claim reaches dispatch. Existing processing, completed
+        and uncertain receipts return their status without routing and without
+        checking whether the duplicate body matches. 'dispatched' means
+        local dispatch and receipt completion returned, even if no handler
+        matched; it does not verify external effects. Handler error is
+        re-raised after a best-effort attempt to mark uncertainty, unless that
+        attempt is canceled. Cancellation propagates; a database worker may
+        still commit. An ambiguous claim,
+        completion or failed uncertainty write requires caller reconciliation,
+        never automatic retry or rollback assumptions. This method neither
+        authenticates nor acknowledges an HTTP request, changes polling,
+        reclaims receipts, or guarantees exactly-once effects.
+        """
+        if type(receipts) is not SQLiteWebhookReceiptStore:
+            raise TypeError("Webhook receipt dispatch requires a SQLiteWebhookReceiptStore.")
+        snapshot = _snapshot_webhook_payload(payload)
+        update = self.parse_update(snapshot)
+        update_id = update.update_id
+        claim = await receipts.claim(update_id)
+        if type(claim) is not WebhookClaim:
+            raise RuntimeError("Unexpected webhook receipt claim result.")
+        outcome = claim.outcome
+        if type(outcome) is not str or outcome not in ("claimed", "processing", "completed", "uncertain"):
+            raise RuntimeError("Unexpected webhook receipt claim outcome.")
+        if outcome != "claimed":
+            if claim.handle is not None:
+                raise RuntimeError("Unexpected webhook receipt claim handle.")
+            return outcome
+        if claim.handle is None:
+            raise RuntimeError("Webhook receipt claim did not provide a handle.")
+        # Local consistency only: the native store's final transition still
+        # checks ledger ownership. Never dispatch against a different ID.
+        handle = receipts._validate_handle(claim.handle, update_id=update_id)
+        try:
+            await self.dispatch(update, username=username)
+        except Exception as error:
+            try:
+                await receipts.mark_uncertain(handle)
+            except Exception:
+                _add_cleanup_note(error, "Could not mark the webhook receipt uncertain.")
+            raise
+        # A completion failure can be ambiguous: do not automatically
+        # overwrite the receipt with uncertainty or return local success.
+        await receipts.complete(handle)
+        return "dispatched"
 
     def run(
         self, *, offset_store: OffsetStore | None = None, timeout: int = 20,

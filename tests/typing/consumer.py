@@ -690,3 +690,9 @@ async def use_text_send_batch(bot: bt.Bot) -> None:
         assert_type(receipt.part_index, int)
         assert_type(receipt.chat_id, int)
         assert_type(receipt.message_id, int)
+
+
+async def use_webhook_orchestration(app: bt.App, receipts: bt.SQLiteWebhookReceiptStore) -> None:
+    report = await app.dispatch_with_receipt({"update_id": 1}, receipts=receipts)
+    assert_type(report, bt.WebhookDispatchOutcome)
+    await app.dispatch_with_receipt({}, receipts="wrong")  # type: ignore[arg-type]

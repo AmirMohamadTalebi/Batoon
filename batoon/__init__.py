@@ -44,7 +44,7 @@ from .router import MessageRoute, OffsetStore, PollingRetryDecision, Router, Rou
 from .sqlite_state import SQLiteStateStore
 from .state import BoundState, ConversationState, InspectingStateStore, ConditionalClearStateStore, MergingTransitionStateStore, RemovingStateStore, UpdatingStateStore, MemoryStateStore, StateStore, TransitionStateStore
 
-from .webhook_receipts import SQLiteWebhookReceiptStore, WebhookClaim, WebhookReceiptCounts, WebhookReceiptHandle, WebhookReceiptStatus
+from .webhook_receipts import SQLiteWebhookReceiptStore, WebhookClaim, WebhookReceiptCounts, WebhookReceiptHandle, WebhookReceiptStatus, WebhookDispatchOutcome
 
 __all__ = [
     "TextSendBatch", "TextSendBatchPhase", "TextSendReceipt",
@@ -56,7 +56,7 @@ __all__ = [
     "FormField", "FormResult",
     "FormIssue", "FormSchema", "FormSchemaResult",
     "DateRangeResult", "validate_date_range",
-    "SQLiteWebhookReceiptStore", "WebhookClaim", "WebhookReceiptCounts", "WebhookReceiptHandle", "WebhookReceiptStatus",
+    "SQLiteWebhookReceiptStore", "WebhookClaim", "WebhookReceiptCounts", "WebhookReceiptHandle", "WebhookReceiptStatus", "WebhookDispatchOutcome",
     "WorkflowSpec", "ActionSpec", "FilterSpec", "CallbackLane", "CommandRoute", "CommandRouteExplanation", "MessageLane", "RouteManifest", "RouteSummary",
     "LabeledPrice",
     "LocaleCatalog",
