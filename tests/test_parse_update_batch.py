@@ -41,6 +41,7 @@ class ParseUpdateBatchTests(unittest.TestCase):
         valid = {"update_id": 17, "future": "PRIVATE"}
         for later in (
             {"update_id": 18, "message": {}},
+            {"update_id": 18, 1: "PRIVATE"},
             {"update_id": 18, "callback_query": {"id": "PRIVATE\ud800"}},
             Hostile(update_id=18), [],
             valid, dict(valid), {"update_id": 17, "other": "PRIVATE"},

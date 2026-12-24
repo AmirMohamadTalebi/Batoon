@@ -70,3 +70,23 @@ class UpdatePayloadInfoTests(unittest.TestCase):
         payload=bt.parse_webhook_body(b'{"update_id":17,"future":{"opaque":true}}')
         info=bt.inspect_update_payload(payload)
         self.assertEqual((info.update_id,info.kind),(17,"unknown"))
+
+    def test_non_json_top_level_keys_rejected_before_lookup(self):
+        class Name(str):
+            pass
+        class CollidingKey:
+            armed = False
+            def __hash__(self):
+                return hash("update_id")
+            def __eq__(self, other):
+                if self.armed:
+                    raise AssertionError("custom key comparison")
+                return False
+        key = CollidingKey()
+        raw = {key: "PRIVATE", "update_id": 17}
+        key.armed = True
+        for bad in (raw, {"update_id": 17, 1: None}, {"update_id": 17, Name("future"): None}):
+            with self.assertRaisesRegex(ValueError, "plain strings") as caught:
+                bt.inspect_update_payload(bad)
+            self.assertNotIn("PRIVATE", str(caught.exception))
+        self.assertEqual(bt.inspect_update_payload({"update_id": 17, "future": {"opaque": True}}).kind, "unknown")

@@ -43,6 +43,7 @@ def inspect_update_payload(payload: dict[str, Any]) -> UpdatePayloadInfo:
     """Validate an ordinary decoded update and report its known local lane.
 
     Accept a plain JSON-decoded dictionary, not arbitrary mapping adapters.
+    Top-level field names must be exact strings.
     Use the same structural checks as App.validate_update_payload; unknown
     fields and an otherwise unknown lane remain valid. No Bot, typed Message,
     handler, network or receipt binding is performed. This does not read or
@@ -52,6 +53,8 @@ def inspect_update_payload(payload: dict[str, Any]) -> UpdatePayloadInfo:
     """
     if type(payload) is not dict:
         raise ValueError("Cannot parse an invalid update identifier.")
+    if any(type(key) is not str for key in payload):
+        raise ValueError("Update field names must be plain strings.")
     problem = _raw_update_problem(payload)
     if problem is not None:
         raise ValueError(f"Cannot parse {problem}.")
