@@ -331,6 +331,12 @@ def use_command_alias_replacement(app: bt.App, router: bt.Router) -> None:
     router.command("guide", replace_aliases="true")  # type: ignore[arg-type]
 
 
+def use_typed_media_filters() -> None:
+    assert_type(bt.filters.document(require_typed=True, mime_type="application/pdf"), bt.filters.MessageFilter)
+    assert_type(bt.filters.photo(require_typed=False, max_width=640), bt.filters.MessageFilter)
+    bt.filters.video(require_typed=1)  # type: ignore[arg-type]
+
+
 def use_command_route_explanation(app: bt.App, router: bt.Router, message: bt.Message) -> None:
     report = assert_type(app.explain_command_route(message, username="MyBot"), bt.CommandRouteExplanation)
     assert_type(router.explain_command_route(message, edited=True), bt.CommandRouteExplanation)

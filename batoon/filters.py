@@ -566,8 +566,18 @@ class _MediaFilter(MessageFilter):
         mime_type: str | None = None, file_name: str | None = None,
         file_id: str | None = None, file_unique_id: str | None = None,
         caption: str | None = None, title: str | None = None,
-        sticker_type: str | None = None,
+        sticker_type: str | None = None, require_typed: bool = False,
     ) -> MessageFilter:
+        """Match media metadata; optionally require the corresponding typed attachment.
+
+        By default some filters match raw dictionary presence for compatibility.
+        The opt-in rejects incomplete metadata that cannot produce the local
+        attachment model. This does not download the file, validate its contents
+        or establish that the remote file is available. The existing choice of
+        photo variant and animation/document arbitration still apply.
+        """
+        if type(require_typed) is not bool:
+            raise TypeError("Media filter require_typed must be a boolean.")
         bounds = (
             ("file_size", min_size, max_size), ("duration", min_duration, max_duration),
             ("width", min_width, max_width), ("height", min_height, max_height),
@@ -594,6 +604,11 @@ class _MediaFilter(MessageFilter):
         def matches(message: Message) -> bool:
             data = self._get_media(message)
             if data is None or (caption is not None and message.caption != caption):
+                return False
+            # Photo selection above already uses _photo_items(), the same
+            # validated source as Message.photo; for other kinds use the typed
+            # model corresponding to the already-selected raw attachment.
+            if require_typed and self._field != "photo" and getattr(message, self._field) is None:
                 return False
             for key, low, high in bounds:
                 if low is None and high is None:
