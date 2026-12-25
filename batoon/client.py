@@ -355,6 +355,15 @@ def _check_telegram_member_target(chat_id: object, user_id: object) -> None:
         raise ValueError("user_id must be a positive Telegram identifier.")
 
 
+def _check_telegram_finite_until_date(until_date: int) -> None:
+    _check_exact_id(until_date, "until_date")
+    now = time()
+    # Telegram interprets durations outside 30 seconds to 366 days as
+    # indefinite. Give the local clock check a conservative margin.
+    if not now + 60 <= until_date <= now + 366 * 86400 - 60:
+        raise ValueError("until_date must be safely within the next 366 days and at least 60 seconds away.")
+
+
 def _snapshot_telegram_chat_permissions(permissions: object) -> dict[str, bool]:
     if type(permissions) is not dict:
         raise TypeError("Telegram permissions must be a plain dictionary.")
@@ -1470,9 +1479,37 @@ class Bot:
             raise ResponseError("getChatMember did not return the requested user.")
         return member
 
-    async def ban_chat_member(self, chat_id: int | str, user_id: int) -> bool:
-        """Ban one member from a group or channel. This changes real membership."""
-        return await self._member_admin_action("banChatMember", chat_id, user_id)
+    async def ban_chat_member(
+        self, chat_id: int | str, user_id: int, *,
+        until_date: int | None = None, revoke_messages: bool | None = None,
+    ) -> bool:
+        """Explicitly ban one member; this changes membership and may delete messages.
+
+        Telegram-only options: None omits the expiry (service default, which may
+        be indefinite). Finite expiry applies only to supergroups/channels and
+        uses a conservative local clock check. Server time and transit may differ.
+        Telegram always revokes messages in supergroups/channels, even if
+        revoke_messages=False. Verify the destination chat and admin rights.
+        """
+        if _webhook_platform(self) != "telegram":
+            if until_date is not None or revoke_messages is not None:
+                raise TypeError("until_date and revoke_messages for ban_chat_member are available only on Telegram.")
+            return await self._member_admin_action("banChatMember", chat_id, user_id)
+        _check_telegram_member_target(chat_id, user_id)
+        if until_date is None and revoke_messages is None:
+            return await self._member_admin_action("banChatMember", chat_id, user_id)
+        params: dict[str, Any] = {"chat_id": chat_id, "user_id": user_id}
+        if until_date is not None:
+            _check_telegram_finite_until_date(until_date)
+            params["until_date"] = until_date
+        if revoke_messages is not None:
+            if type(revoke_messages) is not bool:
+                raise TypeError("revoke_messages must be a boolean.")
+            params["revoke_messages"] = revoke_messages
+        result = await self.call("banChatMember", **params)
+        if type(result) is not bool:
+            raise ResponseError("banChatMember did not return a boolean result.")
+        return result
 
     async def unban_chat_member(
         self, chat_id: int | str, user_id: int, *, only_if_banned: bool = True,
@@ -1505,12 +1542,7 @@ class Bot:
             "use_independent_chat_permissions": use_independent_chat_permissions,
         }
         if until_date is not None:
-            _check_exact_id(until_date, "until_date")
-            now = time()
-            # Telegram interprets durations outside 30 seconds to 366 days as
-            # indefinite. Give the local clock check a conservative margin.
-            if not now + 60 <= until_date <= now + 366 * 86400 - 60:
-                raise ValueError("until_date must be safely within the next 366 days and at least 60 seconds away.")
+            _check_telegram_finite_until_date(until_date)
             params["until_date"] = until_date
         result = await self._private_request("restrictChatMember", params)
         if type(result) is not bool:
