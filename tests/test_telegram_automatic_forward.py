@@ -16,7 +16,7 @@ class TelegramAutomaticForwardTests(unittest.IsolatedAsyncioTestCase):
 
     def message(self, bot, **extra):
         return bt.Message.from_dict(bot, {
-            "message_id": 7, "chat": {"id": 42}, "from": {"id": 19},
+            "message_id": 7, "chat": {"id": 42}, "from": {"id": 19, "first_name": "Fixture", "is_bot": False},
             "contact": {"phone_number": "SYNTHETIC", "first_name": "Synthetic", "user_id": 19},
             **extra,
         })

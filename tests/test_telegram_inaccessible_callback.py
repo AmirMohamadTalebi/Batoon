@@ -23,7 +23,7 @@ class TelegramInaccessibleCallbackTests(unittest.IsolatedAsyncioTestCase):
 
     @staticmethod
     def raw_callback(**fields):
-        return {"id": "synthetic-query", "data": "select", "from": {"id": 7},
+        return {"id": "synthetic-query", "data": "select", "from": {"id": 7, "first_name": "Fixture", "is_bot": False},
                 "message": {"message_id": 25, "chat": {"id": 42, "type": "private"}, **fields}}
 
     async def test_explicit_inaccessible_attachment_blocks_bound_actions_not_dispatch_or_answer(self):

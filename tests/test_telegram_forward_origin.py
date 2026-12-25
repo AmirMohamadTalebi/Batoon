@@ -78,7 +78,7 @@ class TelegramForwardOriginTests(unittest.IsolatedAsyncioTestCase):
                                      trust_env=False) as http:
             bot = bt.Bot("10:TG_SYNTHETIC", http_client=http, platform="telegram")
             for value in malformed:
-                raw = {"message_id": 7, "chat": {"id": 42}, "from": {"id": 19},
+                raw = {"message_id": 7, "chat": {"id": 42}, "from": {"id": 19, "first_name": "Fixture", "is_bot": False},
                        "forward_origin": value, "forward_from": good_user, "forward_date": 99}
                 message = bt.Message.from_dict(bot, raw)
                 self.assertIsNone(message.forward_origin)

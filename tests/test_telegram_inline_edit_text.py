@@ -25,7 +25,7 @@ class TelegramInlineEditTextTests(unittest.IsolatedAsyncioTestCase):
 
     @staticmethod
     def callback(bot, **fields):
-        return bt.CallbackQuery.from_dict(bot, {"id": "test", "data": "select", "from": {"id": 7},
+        return bt.CallbackQuery.from_dict(bot, {"id": "test", "data": "select", "from": {"id": 7, "first_name": "Fixture", "is_bot": False},
                                                 "inline_message_id": "SYNTHETIC_INLINE", **fields})
 
     async def test_only_inline_identifier_sent_and_no_automatic_ack(self):

@@ -76,7 +76,7 @@ class TelegramSpecialContextTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(update.context())
         await app.dispatch(update)
         self.assertEqual(seen, ["synthetic"])
-        callback_raw = {"id": "test", "data": "select", "from": {"id": 7}, "message": raw}
+        callback_raw = {"id": "test", "data": "select", "from": {"id": 7, "first_name": "Fixture", "is_bot": False}, "message": raw}
         callback = bt.CallbackQuery.from_dict(self.telegram, callback_raw)
         self.assertIsNone(callback.message)
         self.assertFalse(callback.is_for_message(12, chat_id=42))
@@ -142,7 +142,7 @@ class TelegramSpecialContextTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaisesRegex(ValueError, "ordinary Telegram chat"):
                 app.state_for(message)
             self.assertEqual(gate.admit(message).status, "no_current_actor")
-            callback_raw = {"id": "test", "data": "select", "from": {"id": 7}, "message": raw}
+            callback_raw = {"id": "test", "data": "select", "from": {"id": 7, "first_name": "Fixture", "is_bot": False}, "message": raw}
             callback = bt.CallbackQuery.from_dict(self.telegram, callback_raw)
             self.assertIsNone(callback.message)
             self.assertIs(callback.raw["message"], raw)

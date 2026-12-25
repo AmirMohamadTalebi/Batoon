@@ -1505,7 +1505,7 @@ def _telegram_entity_user(value: object) -> User | None:
     user_id = value.get("id")
     is_bot = value.get("is_bot")
     first_name = _telegram_entity_string(value.get("first_name"))
-    if type(user_id) is not int or user_id <= 0 or type(is_bot) is not bool or first_name is None:
+    if type(user_id) is not int or not 0 < user_id < 2**52 or type(is_bot) is not bool or first_name is None:
         return None
     # Keep optional malformed metadata unknown, and the original wire object
     # available through both the entity's User.raw and Message.raw.
@@ -1522,6 +1522,38 @@ def _telegram_entity_user(value: object) -> User | None:
         can_join_groups=_wire_bool(value.get("can_join_groups")),
         raw=value,
     )
+
+
+def _telegram_entity_chat(value: object) -> Chat | None:
+    if type(value) is not dict or any(type(key) is not str for key in value):
+        return None
+    chat_id, kind = value.get("id"), value.get("type")
+    if (type(chat_id) is not int or chat_id == 0 or abs(chat_id) >= 2**52
+            or type(kind) is not str or kind not in ("private", "group", "supergroup", "channel")):
+        return None
+    return Chat(id=chat_id, type=kind, title=_telegram_entity_string(value.get("title")),
+                username=_telegram_entity_string(value.get("username")),
+                first_name=_telegram_entity_string(value.get("first_name")),
+                last_name=_telegram_entity_string(value.get("last_name")))
+
+
+def _telegram_identity_raw(
+    event: object, model: type[Message] | type[CallbackQuery],
+) -> tuple[bool, dict[str, Any] | None]:
+    """Select safe native Telegram metadata; legacy adapters retain their path."""
+    if not issubclass(type(event), model):
+        return False, None
+    try:
+        bot = model.__dict__["_bot"].__get__(event, model)
+        telegram = _is_telegram_bot(bot)
+    except (AttributeError, TypeError, ValueError):
+        return True, None
+    if not telegram:
+        return False, None
+    raw = model.__dict__["raw"].__get__(event, model)
+    if type(raw) is not dict or any(type(key) is not str for key in raw):
+        return True, None
+    return True, raw
 
 
 def _message_entities(value: object, *, telegram: bool = False) -> tuple[MessageEntity, ...]:
@@ -1770,6 +1802,12 @@ class Message:
     @property
     def new_chat_members(self) -> tuple[User, ...]:
         """Valid new members in wire order, separate from the service message sender."""
+        telegram, raw = _telegram_identity_raw(self, Message)
+        if telegram:
+            value = raw.get("new_chat_members") if raw is not None else None
+            if type(value) is not list:
+                return ()
+            return tuple(member for item in value if (member := _telegram_entity_user(item)) is not None)
         data = self.raw.get("new_chat_members")
         if not isinstance(data, list):
             return ()
@@ -1778,10 +1816,20 @@ class Message:
     @property
     def left_chat_member(self) -> User | None:
         """The member who left or was removed, not the service message sender."""
+        telegram, raw = _telegram_identity_raw(self, Message)
+        if telegram:
+            return _telegram_entity_user(raw.get("left_chat_member")) if raw is not None else None
         return _service_member(self.raw.get("left_chat_member"))
 
     @property
     def sender(self) -> User | None:
+        telegram, raw = _telegram_identity_raw(self, Message)
+        if telegram:
+            # Even explicit null/malformed sender_chat cannot establish that the
+            # fallback User (potentially Telegram's anonymous placeholder) sent it.
+            if raw is None or "sender_chat" in raw:
+                return None
+            return _telegram_entity_user(raw.get("from"))
         # A malformed sender chat is not evidence that the fallback user sent the message.
         if self.raw.get("sender_chat") is not None:
             return None
@@ -1790,6 +1838,9 @@ class Message:
 
     @property
     def sender_chat(self) -> Chat | None:
+        telegram, raw = _telegram_identity_raw(self, Message)
+        if telegram:
+            return _telegram_entity_chat(raw.get("sender_chat")) if raw is not None else None
         data = _entity_data(self.raw.get("sender_chat"))
         return Chat.from_dict(data) if data is not None else None
 
@@ -3218,6 +3269,9 @@ class CallbackQuery:
 
     @property
     def sender(self) -> User | None:
+        telegram, raw = _telegram_identity_raw(self, CallbackQuery)
+        if telegram:
+            return _telegram_entity_user(raw.get("from")) if raw is not None else None
         data = _entity_data(self.raw.get("from"))
         return User.from_dict(data) if data is not None else None
 

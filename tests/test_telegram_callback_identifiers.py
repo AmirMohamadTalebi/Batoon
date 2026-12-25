@@ -15,7 +15,7 @@ class TelegramCallbackIdentifiersTests(unittest.IsolatedAsyncioTestCase):
         self.bale = bt.Bot("BALE_SYNTHETIC", http_client=client)
 
     def callback(self, bot, **extra):
-        raw = {"id": "synthetic", "data": "menu", "from": {"id": 71}, **extra}
+        raw = {"id": "synthetic", "data": "menu", "from": {"id": 71, "first_name": "Fixture", "is_bot": False}, **extra}
         return bt.CallbackQuery("synthetic", "menu", raw, bot)
 
     async def test_reported_inline_identity_is_not_an_attached_message_or_chat(self):

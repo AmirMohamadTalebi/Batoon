@@ -24,7 +24,7 @@ class TelegramAmbiguousCallbackTests(unittest.IsolatedAsyncioTestCase):
 
     @staticmethod
     def raw(**fields):
-        return {"id": "test", "data": "select", "from": {"id": 7},
+        return {"id": "test", "data": "select", "from": {"id": 7, "first_name": "Fixture", "is_bot": False},
                 "message": {"message_id": 12, "date": 123, "chat": {"id": 42}}, **fields}
 
     async def test_native_both_targets_fail_closed_but_dispatch_and_answer_preserved(self):
