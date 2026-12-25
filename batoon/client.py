@@ -63,6 +63,31 @@ def _check_reply_ids(params: Mapping[str, Any]) -> None:
             raise TypeError(f"{key} must be an integer or None.")
 
 
+def _telegram_reply_parameters(params: dict[str, Any]) -> dict[str, Any]:
+    """Translate legacy typed reply options without mutating the source dictionary."""
+    translated = params.copy()
+    # Typed text replies use Telegram's current ReplyParameters shape.
+    # Do not silently combine caller-supplied native and legacy options.
+    has_legacy_reply = "reply_to_message_id" in translated
+    has_legacy_allow = "allow_sending_without_reply" in translated
+    if "reply_parameters" in translated and (has_legacy_reply or has_legacy_allow):
+        raise TypeError("Do not combine reply_parameters with legacy reply options.")
+    reply_id = translated.pop("reply_to_message_id", None)
+    allow: bool | None = None
+    if has_legacy_allow:
+        allow = translated.pop("allow_sending_without_reply")
+        if type(allow) is not bool:
+            raise TypeError("allow_sending_without_reply must be a boolean.")
+        if reply_id is None:
+            raise ValueError("allow_sending_without_reply requires a reply_to_message_id.")
+    if reply_id is not None:
+        reply_parameters: dict[str, Any] = {"message_id": reply_id}
+        if allow is not None:
+            reply_parameters["allow_sending_without_reply"] = allow
+        translated["reply_parameters"] = reply_parameters
+    return translated
+
+
 def _check_exact_id(value: object, field: str) -> None:
     if type(value) is not int:
         raise TypeError(f"{field} must be an integer.")
@@ -1436,25 +1461,7 @@ class Bot:
         _check_wire_unicode(text, "text")
         _check_reply_ids(params)
         if getattr(self, "_platform", "bale") == "telegram":
-            # Typed text replies use Telegram's current ReplyParameters shape.
-            # Do not silently combine caller-supplied native and legacy options.
-            has_legacy_reply = "reply_to_message_id" in params
-            has_legacy_allow = "allow_sending_without_reply" in params
-            if "reply_parameters" in params and (has_legacy_reply or has_legacy_allow):
-                raise TypeError("Do not combine reply_parameters with legacy reply options.")
-            reply_id = params.pop("reply_to_message_id", None)
-            allow: bool | None = None
-            if has_legacy_allow:
-                allow = params.pop("allow_sending_without_reply")
-                if type(allow) is not bool:
-                    raise TypeError("allow_sending_without_reply must be a boolean.")
-                if reply_id is None:
-                    raise ValueError("allow_sending_without_reply requires a reply_to_message_id.")
-            if reply_id is not None:
-                reply_parameters: dict[str, Any] = {"message_id": reply_id}
-                if allow is not None:
-                    reply_parameters["allow_sending_without_reply"] = allow
-                params["reply_parameters"] = reply_parameters
+            params = _telegram_reply_parameters(params)
         result = await self.send_message(chat_id, text, **params)
         sent = Message._from_optional_dict(self, result)
         if sent is None:
@@ -1537,6 +1544,8 @@ class Bot:
             params["reply_to_message_id"] = reply_to_message_id
         if reply_markup is not None:
             params["reply_markup"] = reply_markup
+        if getattr(self, "_platform", "bale") == "telegram":
+            params = _telegram_reply_parameters(params)
         result = await self._private_request(method, params)
         message = Message._from_optional_dict(self, result)
         if message is None:
@@ -1561,10 +1570,13 @@ class Bot:
         if not isinstance(media, Sequence) or isinstance(media, (str, bytes, bytearray, memoryview)):
             raise TypeError("media must be a sequence of AlbumPhoto or AlbumVideo items.")
         items = tuple(media)
+        reply_options: dict[str, Any] = {}
+        if reply_to_message_id is not None:
+            reply_options["reply_to_message_id"] = reply_to_message_id
+        if getattr(self, "_platform", "bale") == "telegram":
+            reply_options = _telegram_reply_parameters(reply_options)
         with _prepare_album(items) as (entries, files):
-            params: dict[str, Any] = {"chat_id": chat_id, "media": entries}
-            if reply_to_message_id is not None:
-                params["reply_to_message_id"] = reply_to_message_id
+            params: dict[str, Any] = {"chat_id": chat_id, "media": entries, **reply_options}
             result = await self._private_request("sendMediaGroup", params, files=files or None)
         if not isinstance(result, list) or len(result) != len(entries):
             raise ResponseError("sendMediaGroup returned an unexpected message list.")
@@ -1746,6 +1758,9 @@ class Bot:
     ) -> Message:
         self._validate_chat_id(chat_id)
         _check_reply_ids(params)
+        if (getattr(self, "_platform", "bale") == "telegram"
+                and method in ("sendPhoto", "sendVideo", "sendDocument", "sendAudio", "sendVoice", "sendAnimation")):
+            params = _telegram_reply_parameters(params)
         caption = params.get("caption")
         if caption is not None:
             if not isinstance(caption, str):
