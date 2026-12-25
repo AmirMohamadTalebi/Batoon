@@ -101,6 +101,17 @@ class SQLiteOffsetStore(AdvancingOffsetStore):
         """Inspect the configured offset without creating the database or any table."""
         return await asyncio.to_thread(self._inspect_checkpoint)
 
+    async def clear_checkpoint(self, expected_next_offset: int) -> bool:
+        """Delete this local cursor only if its current stored value matches.
+
+        Stop every poller for this scope first, inspect_checkpoint, and retain
+        the old position separately if needed. Missing or changed positions
+        return False; corrupt storage raises rather than being repaired.
+        This does not acknowledge, delete, or inspect a remote update queue.
+        A canceled await may leave a committed local change.
+        """
+        return await asyncio.to_thread(self._clear_checkpoint, _check_sqlite_offset(expected_next_offset))
+
     async def save(self, offset: int) -> None:
         await asyncio.to_thread(self._save, _check_sqlite_offset(offset))
 
@@ -201,6 +212,69 @@ class SQLiteOffsetStore(AdvancingOffsetStore):
                 self._validate_legacy_schema(db, stored)
             offset = self._read(db)
             return OffsetCheckpoint("unset" if offset is None else "stored", self._project_key, offset)
+
+    def _clear_checkpoint(self, expected: int) -> bool:
+        try:
+            original = self._path.stat()
+        except FileNotFoundError:
+            return False
+
+        def same_path() -> bool:
+            # Detect ordinary path replacement/disappearance conservatively.
+            # Do not concurrently rename or replace a live SQLite database.
+            try:
+                return os.path.samestat(original, self._path.stat())
+            except FileNotFoundError:
+                return False
+
+        try:
+            # mode=rw is mandatory: never recreate an absent DB in a clear.
+            handle = sqlite3.connect(f"{self._path.as_uri()}?mode=rw", uri=True)
+        except sqlite3.OperationalError as error:
+            if getattr(error, "sqlite_errorcode", None) == sqlite3.SQLITE_CANTOPEN:
+                try:
+                    if not same_path():
+                        return False
+                except OSError:
+                    pass  # Preserve the original failure if absence is unconfirmed.
+            raise
+        with closing(handle) as db, db:
+            if not same_path():
+                return False
+            db.execute("BEGIN IMMEDIATE")
+            if not same_path():
+                return False
+            table = _LEGACY_TABLE if self._project_key is None else _KEYED_TABLE
+            stored = self._schema_entry(db, table)
+            if stored is None:
+                return False
+            if self._project_key is None:
+                self._validate_legacy_schema(db, stored)
+            else:
+                self._validate_keyed_schema(db, stored)
+            current = self._read(db)
+            if current is None or current != expected or not same_path():
+                return False
+            before_changes = db.total_changes
+            if self._project_key is None:
+                result = db.execute(
+                    "DELETE FROM batoon_polling_offset WHERE slot = 1 "
+                    "AND typeof(next_offset) = 'integer' AND next_offset = ?", (expected,),
+                )
+            else:
+                result = db.execute(
+                    "DELETE FROM batoon_polling_offsets_v1 WHERE project_key = ? "
+                    "AND typeof(next_offset) = 'integer' AND next_offset = ?",
+                    (self._project_key, expected),
+                )
+            # Roll back any unexpected multi-row/cascade effect rather than
+            # approving a broader deletion than the selected cursor.
+            if result.rowcount != 1 or db.total_changes - before_changes != 1:
+                raise sqlite3.DatabaseError("Unexpected polling checkpoint deletion result.")
+            if not same_path():
+                db.rollback()
+                return False
+            return True
 
     def _read(self, db: sqlite3.Connection) -> int | None:
         # Never pass an invalid TEXT cursor through the driver's UTF-8 decoder.
