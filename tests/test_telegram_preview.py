@@ -43,6 +43,11 @@ class TelegramPreviewTests(unittest.IsolatedAsyncioTestCase):
                         with self.assertRaisesRegex(ValueError, "Bot platform"):
                             bt.Bot("SYNTHETIC_ONLY", platform=platform)
                 for factory in (bt.Bot.from_env, bt.App.from_env):
+                    with patch("batoon.client.os.environ.get") as lookup:
+                        for platform in ("bale", "telegram"):
+                            with self.assertRaisesRegex(ValueError, "environment variable name"):
+                                factory(None, platform=platform)
+                        lookup.assert_not_called()
                     with self.assertRaisesRegex(ValueError, "other bot platform"):
                         factory("bale_bot_token", platform="telegram")
                     with self.assertRaisesRegex(ValueError, "other bot platform"):

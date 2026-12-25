@@ -28,6 +28,15 @@ API_BASE_URL = "https://tapi.bale.ai"
 _TELEGRAM_API_BASE_URL = "https://api.telegram.org"
 _BALE_TOKEN_ENV = "BALE_BOT_TOKEN"
 _TELEGRAM_TOKEN_ENV = "TELEGRAM_BOT_TOKEN"
+
+
+class _DefaultTokenEnv(str):
+    """Distinguish an omitted variable from explicit values, including None."""
+
+
+_DEFAULT_TOKEN_ENV: str = _DefaultTokenEnv(_BALE_TOKEN_ENV)
+
+
 ChatAction = Literal[
     "typing", "upload_photo", "record_video", "upload_video",
     "record_voice", "upload_voice", "choose_sticker",
@@ -494,7 +503,7 @@ class Bot:
 
     @classmethod
     def from_env(
-        cls, variable: str | None = None, *,
+        cls, variable: str = _DEFAULT_TOKEN_ENV, *,
         http_client: httpx.AsyncClient | None = None,
         platform: Literal["bale", "telegram"] = "bale",
     ) -> Self:
@@ -502,7 +511,7 @@ class Bot:
         _validate_bot_platform(platform)
         default_variable = _TELEGRAM_TOKEN_ENV if platform == "telegram" else _BALE_TOKEN_ENV
         opposite_variable = _BALE_TOKEN_ENV if platform == "telegram" else _TELEGRAM_TOKEN_ENV
-        if variable is None:
+        if variable is _DEFAULT_TOKEN_ENV:
             variable = default_variable
         if not isinstance(variable, str) or not variable.strip() or "=" in variable or "\0" in variable:
             raise ValueError("A valid environment variable name is required. Pass its name, not the token.")
