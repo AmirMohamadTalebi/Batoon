@@ -289,16 +289,13 @@ class Poll:
         if (
             type(identifier) is not str or not _valid_wire_identifier(identifier)
             or type(question) is not str or not 1 <= len(question) <= 300 or not _valid_wire_identifier(question)
-            or type(options) is not list or not 1 <= len(options) <= 128
             or type(count) is not int or not 0 <= count < 2**63
             or type(closed) is not bool or type(anonymous) is not bool
             or type(kind) is not str or kind not in ("regular", "quiz")
         ):
             return None
-        # A caller-visible raw list could change after len(). Validate only a
-        # detached bounded snapshot, including one extra element to detect growth.
-        option_snapshot = tuple(islice(options, 129))
-        if not 1 <= len(option_snapshot) <= 128:
+        option_snapshot = _telegram_bounded_list(options, minimum=1)
+        if option_snapshot is None:
             return None
         parsed: list[PollOption] = []
         for option in option_snapshot:
@@ -316,9 +313,9 @@ class Poll:
         # or malformed metadata in raw instead of deriving an answer from counts.
         indices = data.get("correct_option_ids")
         correct = None
-        if kind == "quiz" and type(indices) is list and 1 <= len(indices) <= len(parsed):
-            snapshot = tuple(islice(indices, 129))
-            if (1 <= len(snapshot) <= len(parsed)
+        if kind == "quiz":
+            snapshot = _telegram_bounded_list(indices, minimum=1, maximum=len(parsed))
+            if (snapshot is not None
                     and all(type(index) is int and 0 <= index < len(parsed) for index in snapshot)
                     and len(set(snapshot)) == len(snapshot)):
                 correct = snapshot
@@ -736,6 +733,60 @@ class Chat:
 _TelegramMemberStatus = Literal["creator", "administrator", "member", "restricted", "left", "kicked"]
 
 
+def _telegram_event_user(value: object) -> User | None:
+    # Unlike a full received-message User, these local event reports retain
+    # only three scalar fields and never alias raw actor metadata.
+    if type(value) is not dict or any(type(key) is not str for key in value):
+        return None
+    user_id, first, is_bot = value.get("id"), value.get("first_name"), value.get("is_bot")
+    if (type(user_id) is not int or not 0 < user_id < 2**52
+            or type(first) is not str or not _valid_wire_identifier(first) or type(is_bot) is not bool):
+        return None
+    return User(id=user_id, first_name=first, is_bot=is_bot)
+
+
+def _telegram_event_chat(value: object) -> tuple[int, str] | None:
+    if type(value) is not dict or any(type(key) is not str for key in value):
+        return None
+    chat_id, kind = value.get("id"), value.get("type")
+    if (type(chat_id) is not int or chat_id == 0 or abs(chat_id) >= 2**52
+            or type(kind) is not str or kind not in ("private", "group", "supergroup", "channel")):
+        return None
+    return chat_id, kind
+
+
+def _telegram_event_actor(data: dict[str, Any], chat_key: str) -> tuple[User | None, Chat | None] | None:
+    # Call only after validating the containing mapping's exact string keys.
+    # Presence, including null, is meaningful for mutually exclusive actors.
+    has_user, has_chat = "user" in data, chat_key in data
+    if has_user == has_chat:
+        return None
+    if has_user:
+        user = _telegram_event_user(data["user"])
+        return (user, None) if user is not None else None
+    chat = _telegram_event_chat(data[chat_key])
+    return (None, Chat(id=chat[0], type=chat[1])) if chat is not None else None
+
+
+def _telegram_event_message_coordinates(data: dict[str, Any]) -> tuple[int, int, int] | None:
+    chat = _telegram_event_chat(data.get("chat"))
+    message_id, date = data.get("message_id"), data.get("date")
+    if (chat is None or type(message_id) is not int or not 0 < message_id < 2**63
+            or type(date) is not int or not 0 < date < 2**63):
+        return None
+    return chat[0], message_id, date
+
+
+def _telegram_bounded_list(
+    value: object, *, minimum: int = 0, maximum: int = 128,
+) -> tuple[Any, ...] | None:
+    if type(value) is not list or not minimum <= len(value) <= maximum:
+        return None
+    # One extra entry detects growth after len(), without unbounded traversal.
+    snapshot = tuple(islice(value, maximum + 1))
+    return snapshot if minimum <= len(snapshot) <= maximum else None
+
+
 @dataclass(frozen=True, slots=True)
 class ChatMemberChange:
     """Reported Telegram membership transition; not a current authorization decision."""
@@ -752,19 +803,10 @@ class ChatMemberChange:
     def _from_optional_dict(cls, data: object) -> Self | None:
         if type(data) is not dict or any(type(key) is not str for key in data):
             return None
-        chat = data.get("chat")
-        actor = data.get("from")
+        chat = _telegram_event_chat(data.get("chat"))
+        actor = _telegram_event_user(data.get("from"))
         date = data.get("date")
-        if (type(chat) is not dict or any(type(key) is not str for key in chat)
-                or type(actor) is not dict or any(type(key) is not str for key in actor)
-                or type(date) is not int or not 0 < date < 2**63):
-            return None
-        chat_id, chat_type = chat.get("id"), chat.get("type")
-        actor_id, first, is_bot = actor.get("id"), actor.get("first_name"), actor.get("is_bot")
-        if (type(chat_id) is not int or chat_id == 0 or abs(chat_id) >= 2**52
-                or type(chat_type) is not str or chat_type not in ("private", "group", "supergroup", "channel")
-                or type(actor_id) is not int or not 0 < actor_id < 2**52
-                or type(first) is not str or not _valid_wire_identifier(first) or type(is_bot) is not bool):
+        if chat is None or actor is None or type(date) is not int or not 0 < date < 2**63:
             return None
 
         def member(value: object) -> tuple[int, _TelegramMemberStatus, bool | None] | None:
@@ -784,8 +826,8 @@ class ChatMemberChange:
         new = member(data.get("new_chat_member"))
         if old is None or new is None or old[0] != new[0]:
             return None
-        return cls(chat_id, User(id=actor_id, first_name=first, is_bot=is_bot), old[0],
-                   old[1], new[1], date, old_is_member=old[2], new_is_member=new[2])
+        return cls(chat[0], actor, old[0], old[1], new[1], date,
+                   old_is_member=old[2], new_is_member=new[2])
 
 
 @dataclass(frozen=True, slots=True)
@@ -805,25 +847,16 @@ class ChatJoinRequest:
     def _from_optional_dict(cls, data: object) -> Self | None:
         if type(data) is not dict or any(type(key) is not str for key in data):
             return None
-        chat, user = data.get("chat"), data.get("from")
+        chat, user = _telegram_event_chat(data.get("chat")), _telegram_event_user(data.get("from"))
         date, user_chat_id = data.get("date"), data.get("user_chat_id")
-        if (type(chat) is not dict or any(type(key) is not str for key in chat)
-                or type(user) is not dict or any(type(key) is not str for key in user)
-                or type(date) is not int or not 0 < date < 2**63
+        if (chat is None or user is None or type(date) is not int or not 0 < date < 2**63
                 or type(user_chat_id) is not int or not 0 < user_chat_id < 2**52):
-            return None
-        chat_id, kind = chat.get("id"), chat.get("type")
-        user_id, first, is_bot = user.get("id"), user.get("first_name"), user.get("is_bot")
-        if (type(chat_id) is not int or chat_id == 0 or abs(chat_id) >= 2**52
-                or type(kind) is not str or kind not in ("private", "group", "supergroup", "channel")
-                or type(user_id) is not int or not 0 < user_id < 2**52
-                or type(first) is not str or not _valid_wire_identifier(first) or type(is_bot) is not bool):
             return None
         # No invite-link, contact, or query-related metadata is copied into the
         # report. The temporary user_chat_id is reported only, not a send target.
         bio = data.get("bio")
         bio = bio if type(bio) is str and len(bio) <= 4096 and _valid_wire_identifier(bio) else None
-        return cls(chat_id, User(id=user_id, first_name=first, is_bot=is_bot), date, user_chat_id, bio=bio)
+        return cls(chat[0], user, date, user_chat_id, bio=bio)
 
 
 @dataclass(frozen=True, slots=True)
@@ -841,11 +874,10 @@ class InlineQuery:
     def _from_optional_dict(cls, data: object) -> Self | None:
         if type(data) is not dict or any(type(key) is not str for key in data):
             return None
-        identifier, user = data.get("id"), data.get("from")
+        identifier, user = data.get("id"), _telegram_event_user(data.get("from"))
         query, offset = data.get("query"), data.get("offset")
         if (type(identifier) is not str or not _valid_wire_identifier(identifier)
-                or type(user) is not dict or any(type(key) is not str for key in user)
-                or type(query) is not str or len(query) > 256
+                or user is None or type(query) is not str or len(query) > 256
                 or type(offset) is not str or len(offset) > 64):
             return None
         try:
@@ -855,13 +887,9 @@ class InlineQuery:
                 return None
         except UnicodeError:
             return None
-        user_id, first, is_bot = user.get("id"), user.get("first_name"), user.get("is_bot")
-        if (type(user_id) is not int or not 0 < user_id < 2**52
-                or type(first) is not str or not _valid_wire_identifier(first) or type(is_bot) is not bool):
-            return None
         kind = data.get("chat_type")
         chat_type = kind if type(kind) is str and kind in ("sender", "private", "group", "supergroup", "channel") else None
-        return cls(identifier, User(id=user_id, first_name=first, is_bot=is_bot), query, offset,
+        return cls(identifier, user, query, offset,
                    chat_type=chat_type)
 
 
@@ -877,10 +905,10 @@ class ChosenInlineResult:
     def _from_optional_dict(cls, data: object) -> Self | None:
         if type(data) is not dict or any(type(key) is not str for key in data):
             return None
-        identifier, user, query = data.get("result_id"), data.get("from"), data.get("query")
+        identifier, query = data.get("result_id"), data.get("query")
+        user = _telegram_event_user(data.get("from"))
         if (type(identifier) is not str or len(identifier) > 64 or not _valid_wire_identifier(identifier)
-                or type(user) is not dict or any(type(key) is not str for key in user)
-                or type(query) is not str or len(query) > 256):
+                or user is None or type(query) is not str or len(query) > 256):
             return None
         try:
             query.encode("utf-8")
@@ -888,13 +916,9 @@ class ChosenInlineResult:
                 return None
         except UnicodeError:
             return None
-        user_id, first, is_bot = user.get("id"), user.get("first_name"), user.get("is_bot")
-        if (type(user_id) is not int or not 0 < user_id < 2**52
-                or type(first) is not str or not _valid_wire_identifier(first) or type(is_bot) is not bool):
-            return None
         inline = data.get("inline_message_id")
         inline = inline if type(inline) is str and _valid_wire_identifier(inline) else None
-        return cls(identifier, User(id=user_id, first_name=first, is_bot=is_bot), query,
+        return cls(identifier, user, query,
                    inline_message_id=inline)
 
 
@@ -952,44 +976,16 @@ class MessageReactionChange:
     def _from_optional_dict(cls, data: object) -> Self | None:
         if type(data) is not dict or any(type(key) is not str for key in data):
             return None
-        chat = data.get("chat")
-        message_id, date = data.get("message_id"), data.get("date")
-        if (type(chat) is not dict or any(type(key) is not str for key in chat)
-                or type(message_id) is not int or not 0 < message_id < 2**63
-                or type(date) is not int or not 0 < date < 2**63):
+        coordinates = _telegram_event_message_coordinates(data)
+        actor = _telegram_event_actor(data, "actor_chat")
+        if coordinates is None or actor is None:
             return None
-        chat_id, kind = chat.get("id"), chat.get("type")
-        if (type(chat_id) is not int or chat_id == 0 or abs(chat_id) >= 2**52
-                or type(kind) is not str or kind not in ("private", "group", "supergroup", "channel")):
-            return None
-        fields = data.keys() & {"user", "actor_chat"}
-        if len(fields) != 1:
-            return None
-        actor = data[next(iter(fields))]
-        if type(actor) is not dict or any(type(key) is not str for key in actor):
-            return None
-        actor_id = actor.get("id")
-        if type(actor_id) is not int or actor_id == 0 or abs(actor_id) >= 2**52:
-            return None
-        user = None
-        actor_chat = None
-        if "user" in fields:
-            first, is_bot = actor.get("first_name"), actor.get("is_bot")
-            if (actor_id <= 0 or type(first) is not str or not _valid_wire_identifier(first)
-                    or type(is_bot) is not bool):
-                return None
-            user = User(id=actor_id, first_name=first, is_bot=is_bot)
-        else:
-            actor_kind = actor.get("type")
-            if type(actor_kind) is not str or actor_kind not in ("private", "group", "supergroup", "channel"):
-                return None
-            actor_chat = Chat(id=actor_id, type=actor_kind)
+        chat_id, message_id, date = coordinates
+        user, actor_chat = actor
 
         def reactions(values: object) -> tuple[ReactionType, ...] | None:
-            if type(values) is not list or len(values) > 128:
-                return None
-            snapshot = tuple(islice(values, 129))
-            if len(snapshot) > 128:
+            snapshot = _telegram_bounded_list(values)
+            if snapshot is None:
                 return None
             result: list[ReactionType] = []
             for value in snapshot:
@@ -1025,20 +1021,11 @@ class MessageReactionCounts:
     def _from_optional_dict(cls, data: object) -> Self | None:
         if type(data) is not dict or any(type(key) is not str for key in data):
             return None
-        chat = data.get("chat")
-        message_id, date, reactions = data.get("message_id"), data.get("date"), data.get("reactions")
-        if (type(chat) is not dict or any(type(key) is not str for key in chat)
-                or type(message_id) is not int or not 0 < message_id < 2**63
-                or type(date) is not int or not 0 < date < 2**63
-                or type(reactions) is not list or len(reactions) > 128):
+        coordinates = _telegram_event_message_coordinates(data)
+        snapshot = _telegram_bounded_list(data.get("reactions"))
+        if coordinates is None or snapshot is None:
             return None
-        chat_id, kind = chat.get("id"), chat.get("type")
-        if (type(chat_id) is not int or chat_id == 0 or abs(chat_id) >= 2**52
-                or type(kind) is not str or kind not in ("private", "group", "supergroup", "channel")):
-            return None
-        snapshot = tuple(islice(reactions, 129))
-        if len(snapshot) > 128:
-            return None
+        chat_id, message_id, date = coordinates
         parsed: list[ReactionCount] = []
         for item in snapshot:
             if type(item) is not dict or any(type(key) is not str for key in item):
@@ -1067,46 +1054,22 @@ class PollAnswer:
         if type(data) is not dict or any(type(key) is not str for key in data):
             return None
         identifier = data.get("poll_id")
-        indices = data.get("option_ids")
-        if (type(identifier) is not str or not _valid_wire_identifier(identifier)
-                or type(indices) is not list or len(indices) > 128):
-            return None
-        snapshot = tuple(islice(indices, 129))
-        if (len(snapshot) > 128 or any(type(index) is not int or not 0 <= index < 2**63 for index in snapshot)
+        snapshot = _telegram_bounded_list(data.get("option_ids"))
+        if (type(identifier) is not str or not _valid_wire_identifier(identifier) or snapshot is None
+                or any(type(index) is not int or not 0 <= index < 2**63 for index in snapshot)
                 or len(set(snapshot)) != len(snapshot)):
             return None
-        fields = data.keys() & {"user", "voter_chat"}
-        if len(fields) != 1:
+        actor = _telegram_event_actor(data, "voter_chat")
+        if actor is None:
             return None
-        actor = data[next(iter(fields))]
-        if type(actor) is not dict or any(type(key) is not str for key in actor):
-            return None
-        actor_id = actor.get("id")
-        if type(actor_id) is not int or actor_id == 0 or abs(actor_id) >= 2**52:
-            return None
-        user = None
-        chat = None
-        if "user" in fields:
-            first = actor.get("first_name")
-            is_bot = actor.get("is_bot")
-            if (actor_id <= 0 or type(first) is not str or not _valid_wire_identifier(first)
-                    or type(is_bot) is not bool):
-                return None
-            # Retain only validated scalar identity metadata, not a mutable raw alias.
-            user = User(id=actor_id, first_name=first, is_bot=is_bot)
-        else:
-            kind = actor.get("type")
-            if type(kind) is not str or kind not in ("private", "group", "supergroup", "channel"):
-                return None
-            chat = Chat(id=actor_id, type=kind)
+        user, chat = actor
         persistent = data.get("option_persistent_ids")
         persistent_snapshot = None
-        if type(persistent) is list and len(persistent) == len(snapshot):
-            candidate = tuple(islice(persistent, 129))
-            if (len(candidate) == len(snapshot)
-                    and all(type(value) is str and _valid_wire_identifier(value) for value in candidate)
-                    and len(set(candidate)) == len(candidate)):
-                persistent_snapshot = candidate
+        candidate = _telegram_bounded_list(persistent, minimum=len(snapshot), maximum=len(snapshot))
+        if (candidate is not None
+                and all(type(value) is str and _valid_wire_identifier(value) for value in candidate)
+                and len(set(candidate)) == len(candidate)):
+            persistent_snapshot = candidate
         return cls(identifier, snapshot, user, chat, option_persistent_ids=persistent_snapshot)
 
 
