@@ -12,6 +12,7 @@ from .command_menu_diff import CommandMenuDiff
 from .callback_revision import CallbackRevision, CallbackRevisionResult
 from .inline_multi_select import InlineMultiSelect, InlineMultiSelectCallbackStep, InlineMultiSelectStep
 from .inline_menu_binding import InlineMenuBinding, InlineMenuResult
+from .inline_article import InlineArticle
 from .prompt_binding import PromptBinding, PromptResult
 from .callback_acknowledgement import CallbackAcknowledgement, CallbackAcknowledgementPhase
 from .web_app_json import WebAppJSONResult
@@ -89,7 +90,7 @@ __all__ = [
     "ForwardOrigin", "MessageEntity",
     "Invoice", "PreCheckoutQuery", "SuccessfulPayment", "Transaction",
     "BoundState", "ConversationState", "InspectingStateStore", "ConditionalClearStateStore", "MergingTransitionStateStore", "PruningTransitionStateStore", "RemovingStateStore", "UpdatingStateStore", "MemoryStateStore", "SQLiteStateStore", "StateStore", "TakenStateData", "TakingTransitionStateStore", "TransitionStateStore",
-    "Contact", "Location", "Dice", "Poll", "PollOption", "PollAnswer", "InlineQuery", "ChosenInlineResult", "WebAppData",
+    "Contact", "Location", "Dice", "Poll", "PollOption", "PollAnswer", "InlineQuery", "ChosenInlineResult", "InlineArticle", "WebAppData",
     "PhotoSize", "ReplyKeyboardMarkup", "ReplyKeyboardRemove", "ResponseError", "Router", "RouterIncludeConflict", "SQLiteOffsetStore", "Update", "UpdateContext", "User",
     "Video", "WebhookDeliveryReport", "WebhookInfo", "filters", "run_polling", "start_polling",
 ]

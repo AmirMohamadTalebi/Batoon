@@ -25,6 +25,7 @@ from .models import (
 )
 from .album import AlbumPhoto, AlbumVideo, _prepare_album
 from .invoices import LabeledPrice, _invoice_fields, _text
+from .inline_article import InlineArticle, _plain_text as _inline_plain_text
 from .telegram_webhook import _validate_telegram_webhook_secret
 
 API_BASE_URL = "https://tapi.bale.ai"
@@ -1864,6 +1865,44 @@ class Bot:
         if dice is None or dice.emoji != emoji:
             raise ResponseError("sendDice did not return the requested valid dice result.")
         return sent
+
+    async def answer_inline_query(
+        self, inline_query_id: str, results: Sequence[InlineArticle], *,
+        cache_time: int = 0, is_personal: bool = True,
+    ) -> bool:
+        """Return explicit plain article choices to a Telegram inline query once."""
+        if _webhook_platform(self) != "telegram":
+            raise ValueError("Typed answer_inline_query is available only for Telegram.")
+        identifier = _inline_plain_text(inline_query_id, "Inline query ID", 256, max_bytes=256)
+        if type(cache_time) is not int:
+            raise TypeError("cache_time must be an integer.")
+        if not 0 <= cache_time < 2**31:
+            raise ValueError("cache_time must be between 0 and 2147483647 seconds.")
+        if type(is_personal) is not bool:
+            raise TypeError("is_personal must be a boolean.")
+        if not isinstance(results, Sequence) or isinstance(results, (str, bytes, bytearray, memoryview)):
+            raise TypeError("results must be a sequence of InlineArticle.")
+        snapshot = tuple(islice(results, 51))
+        if len(snapshot) > 50:
+            raise ValueError("Telegram inline queries accept at most 50 results.")
+        wire: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        for article in snapshot:
+            if type(article) is not InlineArticle:
+                raise TypeError("Each inline result must be an InlineArticle.")
+            item = InlineArticle._snapshot(article)
+            result_id = item["id"]
+            if result_id in seen:
+                raise ValueError("Inline result IDs must be unique within the answer.")
+            seen.add(result_id)
+            wire.append(item)
+        result = await self._private_request("answerInlineQuery", {
+            "inline_query_id": identifier, "results": wire,
+            "cache_time": cache_time, "is_personal": is_personal,
+        })
+        if type(result) is not bool:
+            raise ResponseError("answerInlineQuery did not return a boolean result.")
+        return result
 
     async def send_poll(
         self, chat_id: int | str, question: str, options: Sequence[str], *,
