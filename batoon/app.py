@@ -12,7 +12,7 @@ from .keyboard import InlineKeyboard
 from .command_menu_diff import CommandMenuDiff, _snapshot as _command_menu_snapshot
 from .models import (
     BotCommand, CallbackQuery, Chat, Message, Update, User,
-    _raw_update_problem, _valid_callback_fields,
+    _context_message_coordinates, _is_telegram_bot, _raw_update_problem, _valid_callback_fields,
 )
 from .offset_store import SQLiteOffsetStore
 from .route_manifest import CallbackRouteExplanation, CommandRoute, CommandRouteExplanation, KeyboardRouteReport, RouteManifest, RouteSummary
@@ -166,6 +166,8 @@ class App:
             if (not isinstance(attached.chat, Chat) or type(attached.chat.id) is not int
                     or type(attached.message_id) is not int):
                 raise ValueError("Callback state requires a valid attached Message.")
+            if _is_telegram_bot(self.bot) and _context_message_coordinates(attached) is None:
+                raise ValueError("Callback state requires valid Telegram message coordinates.")
             clicker = message.sender
             if not isinstance(clicker, User) or type(clicker.id) is not int:
                 raise ValueError("Callback state requires an integer clicker ID.")
@@ -176,6 +178,8 @@ class App:
         if message._bot is not self.bot:
             raise ValueError("This Message belongs to a different Bot instance.")
         Message._require_ordinary_context(message)
+        if _is_telegram_bot(self.bot) and _context_message_coordinates(message) is None:
+            raise ValueError("Conversation state requires valid Telegram message coordinates.")
         if not isinstance(message.raw, dict):
             raise ValueError("Conversation state requires valid Message data.")
         if message.raw.get("sender_chat") is not None:

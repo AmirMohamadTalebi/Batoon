@@ -5,7 +5,7 @@ from typing import Literal, NoReturn
 from .callback_revision import CallbackRevision
 from .client import Bot
 from .keyboard import _check_callback_data
-from .models import CallbackQuery, Chat, Message, _telegram_identity_raw
+from .models import CallbackQuery, Chat, Message, _context_message_coordinates, _telegram_identity_raw
 
 _Reason = Literal['malformed', 'wrong_target', 'wrong_actor', 'stale', 'out_of_range']
 
@@ -130,7 +130,7 @@ class InlineMenuBinding:
         # Telegram's strict callback attachment rejects inaccessible, inline/
         # ordinary ambiguity and private business/guest/ephemeral contexts.
         attached = callback.message if telegram else None
-        if telegram and attached is None:
+        if telegram and _context_message_coordinates(attached) is None:
             return rejected('wrong_target')
         reported = raw.get('message')
         if type(reported) is not dict:

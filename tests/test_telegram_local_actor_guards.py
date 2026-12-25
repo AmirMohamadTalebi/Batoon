@@ -82,3 +82,72 @@ class TelegramLocalActorGuards(unittest.IsolatedAsyncioTestCase):
         menu = bt.InlineMenuBinding(self.bale, chat_id=42, message_id=11, user_id=7, codec=self.codec)
         self.assertEqual(prompt.decode(message).value, 2)
         self.assertEqual(menu.decode(query).value, 2)
+
+    def test_native_coordinate_preflight_consistent_across_local_consumers(self):
+        app = bt.App(self.telegram)
+        prompt = bt.PromptBinding(self.telegram, chat_id=42, prompt_id=11, user_id=7,
+                                  field=bt.FormField.integer(minimum=0, maximum=3))
+        valid = bt.Message.from_dict(self.telegram, self.message_raw())
+        invalid = [
+            bt.Message.from_dict(self.telegram, self.message_raw(message_id=mid))
+            for mid in (0, -1, 2**63)
+        ]
+        invalid.extend(
+            bt.Message.from_dict(self.telegram, self.message_raw(chat=chat))
+            for chat in ({"id": 0, "type": "private"}, {"id": 2**52, "type": "private"},
+                         {"id": 42}, {"id": 42, "type": "unknown"})
+        )
+        invalid.extend(
+            bt.Message.from_dict(self.telegram, self.message_raw(**fields))
+            for fields in ({"is_topic_message": True}, {"is_topic_message": False},
+                           {"is_topic_message": None}, {"message_thread_id": -1},
+                           {"message_thread_id": 2**63})
+        )
+        invalid.extend(
+            bt.Message(12, bt.Chat(42, "private"), "2", self.message_raw(**fields), self.telegram)
+            for fields in ({"message_id": 13}, {"chat": {"id": 43, "type": "private"}},
+                           {"chat": {"id": 42, "type": "group"}})
+        )
+        gate = bt.MessageRateGate(max_events=1, window_seconds=60)
+        for message in invalid:
+            update = bt.Update(1, message, {"update_id": 1})
+            self.assertIsNone(update.context())
+            with self.assertRaises(ValueError):
+                app.state_for(message)
+            with self.assertRaises(ValueError):
+                app.state_for_update(update)
+            self.assertEqual(gate.admit(message).status, "no_current_actor")
+            self.assertEqual(gate.admit_update(update).status, "no_current_actor")
+            self.assertEqual(prompt.decode(message).reason, "wrong_target")
+            self.assertFalse(bt.filters.message_ids(12, chat_id=42).matches(message))
+        self.assertEqual(gate.admit(valid).status, "permitted")
+        self.assertEqual(gate.admit(valid).status, "limited")
+        valid_update = app.parse_update({"update_id": 1, "message": valid.raw})
+        self.assertEqual(valid_update.context().chat_id, 42)
+        self.assertEqual(app.state_for_update(valid_update)._key, app.state_for_ids(42, 7)._key)
+        self.assertEqual(prompt.decode(valid).value, 2)
+
+    def test_malformed_topic_callback_never_binds_or_consumes_ordinary_state(self):
+        app = bt.App(self.telegram)
+        menu = bt.InlineMenuBinding(self.telegram, chat_id=42, message_id=11, user_id=7, codec=self.codec)
+        gate = bt.MessageRateGate(max_events=1, window_seconds=60)
+        for fields in ({"is_topic_message": True}, {"is_topic_message": False, "message_thread_id": 3},
+                       {"is_topic_message": None}, {"message_thread_id": -1}, {"message_thread_id": 2**63}):
+            update = app.parse_update({"update_id": 1, "callback_query": self.callback_raw(
+                message={**self.prompt, **fields})})
+            query = update.callback_query
+            self.assertEqual(update.kind, "callback_query")
+            self.assertIsNone(update.context().chat_id)
+            self.assertIsNone(update.context().sender_id)
+            self.assertEqual(query.sender_id, 7)  # Raw actor still inspectable.
+            with self.assertRaises(ValueError):
+                app.state_for(query)
+            with self.assertRaises(ValueError):
+                app.state_for_update(update)
+            self.assertEqual(gate.admit_callback(query).status, "no_current_actor")
+            self.assertEqual(gate.admit_update(update).status, "no_current_actor")
+            self.assertEqual(menu.decode(query).reason, "wrong_target")
+        valid = app.parse_update({"update_id": 1, "callback_query": self.callback_raw()})
+        self.assertEqual(gate.admit_callback(valid.callback_query).status, "permitted")
+        self.assertEqual(menu.decode(valid.callback_query).value, 2)
+        self.assertEqual(app.state_for_update(valid)._key, app.state_for_ids(42, 7)._key)

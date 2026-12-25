@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from time import monotonic_ns
 from typing import Literal, NoReturn
 
-from .models import CallbackQuery, Chat, Message, Update, _telegram_identity_raw
+from .models import CallbackQuery, Chat, Message, Update, _context_message_coordinates, _telegram_identity_raw
 
 _AdmissionStatus = Literal["permitted", "limited", "no_current_actor", "capacity"]
 _SECOND = 1_000_000_000
@@ -133,7 +133,7 @@ class MessageRateGate:
         if type(message) is not Message or type(message.raw) is not dict or type(message.chat) is not Chat:
             raise TypeError("Native message and destination metadata are required.")
         telegram, telegram_raw = _telegram_identity_raw(message, Message)
-        if telegram and telegram_raw is None:
+        if telegram and (telegram_raw is None or _context_message_coordinates(message) is None):
             return MessageRateDecision._create("no_current_actor")
         if not Message._ordinary_context(message):
             return MessageRateDecision._create("no_current_actor")
@@ -174,7 +174,7 @@ class MessageRateGate:
                 return MessageRateDecision._create("no_current_actor")
             actor = callback.sender
             message = callback.message
-            if actor is None or message is None:
+            if actor is None or _context_message_coordinates(message) is None:
                 return MessageRateDecision._create("no_current_actor")
             user_id = actor.id
         else:

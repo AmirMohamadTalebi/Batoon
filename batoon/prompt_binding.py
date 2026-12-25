@@ -7,7 +7,7 @@ from typing import Generic, Literal, NoReturn, TypeVar, cast
 from .client import Bot
 from .form_schema import _copy_rule, _MAX_CONFIG_BYTES
 from .forms import FormField, FormReason
-from .models import Chat, Message, _ordinary_telegram_context, _telegram_identity_raw
+from .models import Chat, Message, _context_message_coordinates, _ordinary_telegram_context, _telegram_identity_raw
 
 _T = TypeVar('_T', int, str)
 _Reason = Literal['wrong_target', 'wrong_actor', 'invalid_input']
@@ -122,7 +122,7 @@ class PromptBinding(Generic[_T]):
         except AttributeError:
             return rejected('wrong_target')
         telegram, telegram_raw = _telegram_identity_raw(message, Message)
-        if telegram and telegram_raw is None:
+        if telegram and (telegram_raw is None or _context_message_coordinates(message) is None):
             return rejected('wrong_target')
         if (bot is not self._bot or type(chat) is not Chat or type(chat.id) is not int or chat.id != self._chat
                 or type(mid) is not int or not -(2**63) <= mid < 2**63
@@ -138,6 +138,8 @@ class PromptBinding(Generic[_T]):
         if (type(attached) is not Message or not Message._ordinary_context(attached) or type(attached.chat) is not Chat
                 or type(attached.chat.id) is not int or attached.chat.id != self._chat
                 or type(attached.message_id) is not int or attached.message_id != self._prompt):
+            return rejected('wrong_target')
+        if telegram and _context_message_coordinates(attached) is None:
             return rejected('wrong_target')
         if not (_topic_matches(raw.get('message_thread_id'), self._thread)
                 and _topic_matches(attached.raw.get('message_thread_id'), self._thread)):

@@ -2652,8 +2652,8 @@ class Message:
             return True, None
         if type(thread_id) is not int:
             raise TypeError("This message requires an integer topic ID.")
-        if thread_id <= 0:
-            raise ValueError("This message requires a positive topic ID.")
+        if not 0 < thread_id < 2**63:
+            raise ValueError("This message requires a positive topic ID within range.")
         return True, thread_id
 
     def _set_bound_topic_default(self, params: dict[str, Any]) -> None:
@@ -3690,6 +3690,14 @@ def _context_message_coordinates(message: object) -> tuple[int, int, int | None]
         or not Message._ordinary_context(message)
     ):
         return None
+    if _is_telegram_bot(message._bot):
+        try:
+            chat_id = Message._numeric_chat_id(message)
+            message_id = Message._numeric_message_id(message)
+            _, thread_id = Message._telegram_bound_topic(message)
+        except (TypeError, ValueError):
+            return None
+        return chat_id, message_id, thread_id
     chat_id, message_id = message.chat.id, message.message_id
     raw_id = message.raw.get("message_id", message_id)
     if type(raw_id) is not int or raw_id != message_id:
@@ -3784,6 +3792,9 @@ class Update:
                 return None
             sender = callback.sender
             coordinates = _context_message_coordinates(callback.message)
+            telegram, telegram_raw = _telegram_identity_raw(callback, CallbackQuery)
+            if telegram and (telegram_raw is None or ("message" in telegram_raw and coordinates is None)):
+                sender = None
             attached_chat_id, attached_message_id, attached_thread_id = coordinates or (None, None, None)
             return UpdateContext._create(
                 kind, sender_id=_wire_int(sender.id) if type(sender) is User else None,
