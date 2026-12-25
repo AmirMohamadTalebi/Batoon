@@ -33,6 +33,8 @@ HELPERS = {
     "send_text": "bot.send_text",
     "send_poll": "bot.send_poll",
     "stop_poll": "bot.stop_poll",
+    "approve_chat_join_request": "bot.approve_chat_join_request",
+    "decline_chat_join_request": "bot.decline_chat_join_request",
     "download_file": "bot.download_file",
     "unpin_latest_chat_message": "bot.unpin_latest_chat_message",
 }

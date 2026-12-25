@@ -1339,6 +1339,38 @@ class Bot:
                 raise ValueError("chat_id must not be empty.")
             _check_wire_unicode(chat_id, "chat_id")
 
+    async def approve_chat_join_request(self, chat_id: int | str, user_id: int) -> bool:
+        """Explicitly approve one Telegram join request; requires server-side admin rights."""
+        return await self._telegram_join_request_action("approveChatJoinRequest", chat_id, user_id)
+
+    async def decline_chat_join_request(self, chat_id: int | str, user_id: int) -> bool:
+        """Explicitly decline one Telegram join request; no automatic rule or contact."""
+        return await self._telegram_join_request_action("declineChatJoinRequest", chat_id, user_id)
+
+    async def _telegram_join_request_action(self, method: str, chat_id: int | str, user_id: int) -> bool:
+        if _webhook_platform(self) != "telegram":
+            raise ValueError("Typed join request actions are available only for Telegram.")
+        if type(chat_id) is int:
+            if chat_id == 0 or abs(chat_id) >= 2**52:
+                raise ValueError("chat_id must be a nonzero Telegram identifier.")
+        elif type(chat_id) is str:
+            # Accept a plain channel username or bounded decimal address. No
+            # URLs, whitespace, coercion hooks or guessed destination aliases.
+            if not re.fullmatch(r"@[A-Za-z0-9_]{1,32}", chat_id):
+                if (not re.fullmatch(r"-?[1-9][0-9]{0,15}", chat_id)
+                        or abs(int(chat_id)) >= 2**52):
+                    raise ValueError("chat_id must be a Telegram identifier or @username.")
+        else:
+            raise TypeError("chat_id must be a plain integer or string.")
+        if type(user_id) is not int:
+            raise TypeError("user_id must be an integer.")
+        if not 0 < user_id < 2**52:
+            raise ValueError("user_id must be a positive Telegram identifier.")
+        result = await self._private_request(method, {"chat_id": chat_id, "user_id": user_id})
+        if type(result) is not bool:
+            raise ResponseError(f"{method} did not return a boolean result.")
+        return result
+
     async def get_chat_member(self, chat_id: int | str, user_id: int) -> ChatMember:
         self._validate_chat_id(chat_id)
         if type(user_id) is not int:
