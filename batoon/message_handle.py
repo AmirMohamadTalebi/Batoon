@@ -76,12 +76,14 @@ class MessageHandle:
             raise TypeError("MessageHandle requires a Bot.")
         chat = _address_id(chat_id)
         message = _address_id(message_id)
-        if (message <= 0 or chat == 0) and _snapshot_platform(bot) == "telegram":
+        telegram = _snapshot_platform(bot) == "telegram"
+        if telegram:
             if message <= 0:
                 raise ValueError("Telegram message handles require a positive message ID.")
-            raise ValueError("Telegram message handles require a nonzero chat ID.")
+            if chat == 0 or abs(chat) >= 2**52:
+                raise ValueError("Telegram message handles require a nonzero chat ID within range.")
         topic = None if thread_id is None else _address_id(thread_id)
-        if topic is not None and topic <= 0 and _snapshot_platform(bot) == "telegram":
+        if topic is not None and topic <= 0 and telegram:
             raise ValueError("Telegram message handles require a positive topic ID.")
         object.__setattr__(self, "_bot", bot)
         object.__setattr__(self, "chat_id", chat)
@@ -91,9 +93,17 @@ class MessageHandle:
     @classmethod
     def from_message(cls, message: Message) -> Self:
         """Capture a typed message's address using its own Bot, without I/O."""
-        if not issubclass(type(message), Message) or not issubclass(type(message.chat), Chat):
+        if not issubclass(type(message), Message):
             raise TypeError("MessageHandle requires a typed Message.")
+        bot = Message.__dict__["_bot"].__get__(message, Message)
         Message._require_ordinary_context(message)
+        if _snapshot_platform(bot) == "telegram":
+            chat_id = Message._numeric_chat_id(message)
+            message_id = Message._numeric_message_id(message)
+            _, topic = Message._telegram_bound_topic(message)
+            return cls(bot, chat_id=chat_id, message_id=message_id, thread_id=topic)
+        if not issubclass(type(message.chat), Chat):
+            raise TypeError("MessageHandle requires a typed Message.")
         chat_id = _address_id(message.chat.id)
         message_id = _address_id(message.message_id)
         raw = message.raw

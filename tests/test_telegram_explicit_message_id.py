@@ -62,7 +62,7 @@ class TelegramExplicitMessageIdTests(unittest.IsolatedAsyncioTestCase):
                          + [("api.telegram.org", 0)])
 
     def test_telegram_handle_rejects_chat_zero_and_preserves_both_valid_signs(self):
-        for invalid in (0,):
+        for invalid in (0, 2**52, -(2**52)):
             with self.assertRaisesRegex(ValueError, "nonzero chat ID"):
                 bt.MessageHandle(self.telegram, chat_id=invalid, message_id=12)
             with self.assertRaisesRegex(ValueError, "nonzero chat ID"):
@@ -71,11 +71,36 @@ class TelegramExplicitMessageIdTests(unittest.IsolatedAsyncioTestCase):
                     "message_id": 12, "thread_id": None,
                 })
             raw = {"message_id": 12, "chat": {"id": invalid}}
-            with self.assertRaisesRegex(ValueError, "nonzero chat ID"):
+            with self.assertRaisesRegex(ValueError, "nonzero.*chat ID"):
                 bt.MessageHandle.from_message(bt.Message.from_dict(self.telegram, raw))
-        for chat_id in (-10042, 42):
+        for chat_id in (-(2**52)+1, -10042, 42, 2**52-1):
             handle = bt.MessageHandle(self.telegram, chat_id=chat_id, message_id=12)
             self.assertEqual(bt.MessageHandle.from_dict(self.telegram, handle.to_dict()).chat_id, chat_id)
         bale = bt.MessageHandle(self.bale, chat_id=0, message_id=0)
         self.assertEqual(bt.MessageHandle.from_dict(self.bale, bale.to_dict()).chat_id, 0)
+        self.assertEqual(self.posts, [])
+
+    def test_native_handle_capture_uses_same_identity_validation_as_bound_actions(self):
+        for raw in (
+            {"chat": {"id": 43, "type": "private"}},
+            {"chat": {"id": 42, "type": "group"}},
+            {"chat": {"id": 42}},
+            {"chat": {"type": "private"}},
+            {"chat": {"id": 42, "type": "unknown"}},
+            {"message_id": True},
+            {"message_id": 13},
+        ):
+            message = bt.Message(12, bt.Chat(42, "private"), None, raw, self.telegram)
+            with self.subTest(raw=raw), self.assertRaises(ValueError):
+                bt.MessageHandle.from_message(message)
+        for raw in ({}, {"chat": {"id": 42, "type": "private"}, "message_id": 12}):
+            message = bt.Message(12, bt.Chat(42, "private"), None, raw, self.telegram)
+            handle = bt.MessageHandle.from_message(message)
+            self.assertEqual((handle.chat_id, handle.message_id), (42, 12))
+        # A Bale v1 saved address retains the signed-64 range and historical
+        # type-agnostic capture behavior.
+        for value in (-(2**63), 2**63-1):
+            message = bt.Message(12, bt.Chat(value), None, {"chat": {"id": value}}, self.bale)
+            handle = bt.MessageHandle.from_message(message)
+            self.assertEqual(bt.MessageHandle.from_dict(self.bale, handle.to_dict()).chat_id, value)
         self.assertEqual(self.posts, [])
