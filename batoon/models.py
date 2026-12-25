@@ -3841,18 +3841,16 @@ class Update:
 
         if type(edited) is not bool:
             raise TypeError("edited must be a boolean.")
-        if (type(self) is not Update or type(self.raw) is not dict
-                or any(type(key) is not str for key in self.raw)):
-            return None
-        bot = self._telegram_channel_bot
-        if type(bot) is not Bot or bot.platform != "telegram":
-            return None
-        raw_id = self.raw.get("update_id")
-        if not _valid_update_id(raw_id) or not _valid_update_id(self.update_id) or raw_id != self.update_id:
+        if type(self) is not Update:
             return None
         lane = "edited_channel_post" if edited else "channel_post"
-        if (self._telegram_unknown_lane != lane or not _single_telegram_channel_lane(self.raw, lane)
-                or self.kind != "unknown"):
+        bot = self._telegram_channel_bot
+        if (type(bot) is not Bot or bot.platform != "telegram" or self._telegram_unknown_lane != lane
+                or _single_telegram_unknown_lane(self.raw) != lane):
+            return None
+        raw_id = self.raw.get("update_id")
+        if (not _valid_update_id(raw_id) or not _valid_update_id(self.update_id)
+                or raw_id != self.update_id or self.kind != "unknown"):
             return None
         body = self.raw.get(lane)
         if type(body) is not dict or any(type(key) is not str for key in body):
@@ -3874,16 +3872,15 @@ class Update:
     def _telegram_unknown_event_body(self, lane: Literal["poll", "poll_answer", "chat_member", "my_chat_member", "chat_join_request", "inline_query", "chosen_inline_result", "message_reaction", "message_reaction_count"]) -> object:
         from .client import Bot
 
-        if (type(self) is not Update or type(self.raw) is not dict
-                or any(type(key) is not str for key in self.raw)):
+        if type(self) is not Update:
             return None
         bot = self._telegram_channel_bot
-        if type(bot) is not Bot or bot.platform != "telegram" or self._telegram_unknown_lane != lane:
+        if (type(bot) is not Bot or bot.platform != "telegram" or self._telegram_unknown_lane != lane
+                or _single_telegram_unknown_lane(self.raw) != lane):
             return None
         raw_id = self.raw.get("update_id")
-        if not _valid_update_id(raw_id) or not _valid_update_id(self.update_id) or raw_id != self.update_id:
-            return None
-        if not _single_telegram_channel_lane(self.raw, lane) or self.kind != "unknown":
+        if (not _valid_update_id(raw_id) or not _valid_update_id(self.update_id)
+                or raw_id != self.update_id or self.kind != "unknown"):
             return None
         return self.raw.get(lane)
 
@@ -3947,30 +3944,42 @@ class Update:
             return cls(update_id, message, data, callback, edited_message=edited_message, _pre_checkout_bot=bot)
         if edited_message is None:
             if cls is Update and type(data) is dict:
-                for lane in ("channel_post", "edited_channel_post", "poll_answer", "poll", "chat_member",
-                             "my_chat_member", "chat_join_request", "inline_query", "chosen_inline_result", "message_reaction",
-                             "message_reaction_count"):
-                    if _single_telegram_channel_lane(data, lane):
-                        from .client import Bot
-                        if type(bot) is Bot and bot.platform == "telegram":
-                            result = cls(update_id, message, data, callback)
-                            # This existing owner slot is checked by the router for
-                            # all explicitly bound unknown Telegram event lanes.
-                            object.__setattr__(result, "_telegram_channel_bot", bot)
-                            object.__setattr__(result, "_telegram_unknown_lane", lane)
-                            return result
+                from .client import Bot
+                if type(bot) is Bot and bot.platform == "telegram":
+                    lane = _single_telegram_unknown_lane(data)
+                    if lane is not None:
+                        result = cls(update_id, message, data, callback)
+                        # This existing owner slot is checked by the router for
+                        # all explicitly bound unknown Telegram event lanes.
+                        object.__setattr__(result, "_telegram_channel_bot", bot)
+                        object.__setattr__(result, "_telegram_unknown_lane", lane)
+                        return result
             return cls(update_id, message, data, callback)
         return cls(update_id, message, data, callback, edited_message=edited_message)
 
 
-def _single_telegram_channel_lane(data: dict[str, Any], lane: str) -> bool:
-    # Telegram Update has at most one optional event field. Preserve every
-    # raw field for generic inspection but bind only one unambiguous event.
-    if any(type(key) is not str for key in data):
-        return False
-    return data.get(lane) is not None and all(
-        key in ("update_id", lane) or value is None for key, value in data.items()
-    )
+_TELEGRAM_UNKNOWN_EVENT_LANES = frozenset((
+    "channel_post", "edited_channel_post", "poll_answer", "poll", "chat_member",
+    "my_chat_member", "chat_join_request", "inline_query", "chosen_inline_result",
+    "message_reaction", "message_reaction_count",
+))
+
+
+def _single_telegram_unknown_lane(data: object) -> str | None:
+    # Select one unambiguous original lane in one traversal. A string key
+    # must be checked before any hashing/comparison; null fields remain raw.
+    if type(data) is not dict:
+        return None
+    selected = None
+    for key, value in data.items():
+        if type(key) is not str:
+            return None
+        if key == "update_id" or value is None:
+            continue
+        if selected is not None or key not in _TELEGRAM_UNKNOWN_EVENT_LANES:
+            return None
+        selected = key
+    return selected
 
 
 def _has_mixed_update_types(event: Update | dict[str, Any]) -> bool:
