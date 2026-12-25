@@ -16,11 +16,13 @@ class TelegramBanOptionsTests(unittest.IsolatedAsyncioTestCase):
         self.enterContext(block_external_network())
         self.posts = []
         self.result = True
+        self.chat_result = {"id": -10042, "type": "supergroup", "username": "example"}
 
         def fake_api(request):
-            self.posts.append((request.url.host, request.url.path.rsplit("/", 1)[-1],
-                               json.loads(request.content)))
-            return httpx.Response(200, json={"ok": True, "result": self.result})
+            method = request.url.path.rsplit("/", 1)[-1]
+            self.posts.append((request.url.host, method, json.loads(request.content)))
+            result = self.chat_result if method == "getChat" else self.result
+            return httpx.Response(200, json={"ok": True, "result": result})
 
         http = httpx.AsyncClient(transport=httpx.MockTransport(fake_api), trust_env=False)
         self.addAsyncCleanup(http.aclose)
@@ -36,7 +38,8 @@ class TelegramBanOptionsTests(unittest.IsolatedAsyncioTestCase):
             for flag in (True, False):
                 self.assertTrue(await self.telegram.ban_chat_member("@example", 7, until_date=NOW+3600,
                                                                      revoke_messages=flag))
-                self.assertEqual(self.posts[-1][2], {"chat_id": "@example", "user_id": 7,
+                self.assertEqual(self.posts[-2], ("api.telegram.org", "getChat", {"chat_id": "@example"}))
+                self.assertEqual(self.posts[-1][2], {"chat_id": -10042, "user_id": 7,
                                                      "until_date": NOW+3600, "revoke_messages": flag})
         # Boolean False is submitted as requested, not proof the service retained history.
         await self.telegram.ban_chat_member(-10042, 7, revoke_messages=False)
@@ -62,6 +65,24 @@ class TelegramBanOptionsTests(unittest.IsolatedAsyncioTestCase):
             for expiration in (NOW+60, NOW+366*86400-60):
                 await self.telegram.ban_chat_member(-10042, 7, until_date=expiration)
                 self.assertEqual(self.posts[-1][2]["until_date"], expiration)
+
+    async def test_finite_ban_never_mutates_unverified_or_unsupported_target(self):
+        for result in ({"id": -10042, "type": "group"}, {"id": -10042, "type": "private"},
+                       {"id": -10043, "type": "supergroup"}, {"id": 0, "type": "channel"},
+                       {"id": True, "type": "channel"}, {"id": -10042, "type": "unknown"},
+                       {"id": -10042, "type": "supergroup", "is_direct_messages": True}, None):
+            self.chat_result = result
+            with patch("batoon.client.time", return_value=NOW):
+                with self.assertRaises((ValueError, bt.ResponseError)):
+                    await self.telegram.ban_chat_member(-10042, 7, until_date=NOW+3600)
+            self.assertEqual(self.posts[-1][1], "getChat")
+        self.assertEqual(len(self.posts), 8)
+        self.chat_result = {"id": -10042, "type": "channel"}
+        with patch("batoon.client.time", side_effect=[NOW, NOW+3550]):
+            with self.assertRaisesRegex(ValueError, "until_date"):
+                await self.telegram.ban_chat_member("@example", 7, until_date=NOW+3600)
+        self.assertEqual(self.posts[-1], ("api.telegram.org", "getChat", {"chat_id": "@example"}))
+        self.assertEqual(len(self.posts), 9)
 
     async def test_bale_unchanged_raw_escape_and_no_retry_on_bad_receipt(self):
         for opts in ({"until_date": NOW+3600}, {"revoke_messages": True}, {"revoke_messages": False}):

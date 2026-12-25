@@ -1556,10 +1556,11 @@ class Bot:
         """Explicitly ban one member; this changes membership and may delete messages.
 
         Telegram-only options: None omits the expiry (service default, which may
-        be indefinite). Finite expiry applies only to supergroups/channels and
-        uses a conservative local clock check. Server time and transit may differ.
-        Telegram always revokes messages in supergroups/channels, even if
-        revoke_messages=False. Verify the destination chat and admin rights.
+        be indefinite). Finite expiry requires a read-only getChat check of the
+        supergroup/channel type and destination ID, then a renewed local clock
+        check. Server time and transit may differ. Telegram always revokes
+        messages in supergroups/channels, even if revoke_messages=False.
+        Verify the destination, user and admin rights independently.
         """
         if _webhook_platform(self) != "telegram":
             if until_date is not None or revoke_messages is not None:
@@ -1569,13 +1570,29 @@ class Bot:
         if until_date is None and revoke_messages is None:
             return await self._member_admin_action("banChatMember", chat_id, user_id)
         params: dict[str, Any] = {"chat_id": chat_id, "user_id": user_id}
-        if until_date is not None:
-            _check_telegram_finite_until_date(until_date)
-            params["until_date"] = until_date
         if revoke_messages is not None:
             if type(revoke_messages) is not bool:
                 raise TypeError("revoke_messages must be a boolean.")
             params["revoke_messages"] = revoke_messages
+        if until_date is not None:
+            _check_telegram_finite_until_date(until_date)
+            # Basic groups can ignore until_date, potentially creating an
+            # unintended indefinite ban. Resolve and verify before mutation.
+            target = await self.get_chat(chat_id)
+            if (type(target) is not ChatFullInfo or type(target.id) is not int
+                    or target.id == 0 or abs(target.id) >= 2**52
+                    or type(target.type) is not str or target.type not in ("supergroup", "channel")
+                    or not _matches_media_destination(chat_id, target.id)
+                    or type(target.raw) is not dict or any(type(key) is not str for key in target.raw)
+                    or type(target.raw.get("id")) is not int or target.raw["id"] != target.id
+                    or type(target.raw.get("type")) is not str or target.raw["type"] != target.type
+                    or "is_direct_messages" in target.raw):
+                raise ValueError("A finite Telegram ban requires a verified supergroup or channel.")
+            # Pin the resolved numeric destination, including username lookups.
+            # Do not let time consumed by the read silently become indefinite.
+            _check_telegram_finite_until_date(until_date)
+            params["chat_id"] = target.id
+            params["until_date"] = until_date
         result = await self.call("banChatMember", **params)
         if type(result) is not bool:
             raise ResponseError("banChatMember did not return a boolean result.")
