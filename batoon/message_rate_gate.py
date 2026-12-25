@@ -154,9 +154,10 @@ class MessageRateGate:
             sender = raw.get("from")
             if raw.get("sender_chat") is not None or type(sender) is not dict:
                 return MessageRateDecision._create("no_current_actor")
-            user_id = sender.get("id")
-            if type(user_id) is not int or not -(2**63) <= user_id < 2**63:
+            reported_id = sender.get("id")
+            if type(reported_id) is not int or not -(2**63) <= reported_id < 2**63:
                 return MessageRateDecision._create("no_current_actor")
+            user_id = reported_id
         return MessageRateGate._admit_key(self, chat_id, user_id)
 
     def admit_callback(self, callback: CallbackQuery) -> MessageRateDecision:
@@ -182,9 +183,10 @@ class MessageRateGate:
             sender = raw.get("from")
             if type(sender) is not dict:
                 return MessageRateDecision._create("no_current_actor")
-            user_id = sender.get("id")
-            if type(user_id) is not int or not -(2**63) <= user_id < 2**63:
+            reported_id = sender.get("id")
+            if type(reported_id) is not int or not -(2**63) <= reported_id < 2**63:
                 return MessageRateDecision._create("no_current_actor")
+            user_id = reported_id
             attached = raw.get("message")
             if type(attached) is not dict or type(attached.get("chat")) is not dict:
                 return MessageRateDecision._create("no_current_actor")

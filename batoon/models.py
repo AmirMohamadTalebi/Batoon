@@ -319,7 +319,8 @@ class Poll:
                     and all(type(index) is int and 0 <= index < len(parsed) for index in snapshot)
                     and len(set(snapshot)) == len(snapshot)):
                 correct = snapshot
-        return cls(identifier, question, tuple(parsed), count, closed, anonymous, kind,
+        return cls(identifier, question, tuple(parsed), count, closed, anonymous,
+                   cast(Literal["regular", "quiz"], kind),
                    correct_option_ids=correct)
 
 
@@ -890,7 +891,7 @@ class InlineQuery:
         kind = data.get("chat_type")
         chat_type = kind if type(kind) is str and kind in ("sender", "private", "group", "supergroup", "channel") else None
         return cls(identifier, user, query, offset,
-                   chat_type=chat_type)
+                   chat_type=cast(Literal["sender", "private", "group", "supergroup", "channel"] | None, chat_type))
 
 
 @dataclass(frozen=True, slots=True)
@@ -2100,7 +2101,7 @@ class Message:
         # Bounds also reject NaN/infinity before conversion. Telegram live_period
         # can exceed one day after an edit and 0x7FFFFFFF denotes indefinite updates.
         horizontal = float(accuracy) if (
-            type(accuracy) in (int, float) and 0 <= accuracy <= 1500
+            (type(accuracy) is int or type(accuracy) is float) and 0 <= accuracy <= 1500
         ) else None
         return Location(
             latitude=float(lat), longitude=float(lon), horizontal_accuracy=horizontal,
@@ -3433,9 +3434,9 @@ class CallbackQuery:
             coordinates = _context_message_coordinates(message)
             if coordinates is None:
                 return False
-            attached_chat, attached_id, attached_thread = coordinates
-            return (attached_chat == chat_id and attached_id == message_id
-                    and (thread_id is None or attached_thread == thread_id))
+            native_chat, native_id, native_thread = coordinates
+            return (native_chat == chat_id and native_id == message_id
+                    and (thread_id is None or native_thread == thread_id))
         message = self.message
         if not isinstance(message, Message):
             return False
