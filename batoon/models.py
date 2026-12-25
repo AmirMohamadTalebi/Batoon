@@ -217,6 +217,68 @@ _TELEGRAM_DICE_MAX = {"🎲": 6, "🎯": 6, "🎳": 6, "🏀": 5, "⚽": 5, "�
 
 
 @dataclass(frozen=True, slots=True)
+class PollOption:
+    """Reported option text and count; zero may mean the count is unknown."""
+    text: str = field(repr=False)
+    voter_count: int = field(repr=False)
+    persistent_id: str | None = field(default=None, kw_only=True, repr=False)
+
+
+@dataclass(frozen=True, slots=True)
+class Poll:
+    """Detached subset of a reported Telegram poll, never a voting authorization."""
+    id: str = field(repr=False)
+    question: str = field(repr=False)
+    options: tuple[PollOption, ...] = field(repr=False)
+    total_voter_count: int = field(repr=False)
+    is_closed: bool = field(repr=False)
+    is_anonymous: bool = field(repr=False)
+    type: Literal["regular", "quiz"] = field(repr=False)
+    correct_option_ids: tuple[int, ...] | None = field(default=None, kw_only=True, repr=False)
+
+    @classmethod
+    def _from_optional_dict(cls, data: object) -> Self | None:
+        if type(data) is not dict or any(type(key) is not str for key in data):
+            return None
+        identifier = data.get("id")
+        question = data.get("question")
+        options = data.get("options")
+        count = data.get("total_voter_count")
+        closed, anonymous, kind = data.get("is_closed"), data.get("is_anonymous"), data.get("type")
+        if (
+            type(identifier) is not str or not _valid_wire_identifier(identifier)
+            or type(question) is not str or not 1 <= len(question) <= 300 or not _valid_wire_identifier(question)
+            or type(options) is not list or not 1 <= len(options) <= 128
+            or type(count) is not int or not 0 <= count < 2**63
+            or type(closed) is not bool or type(anonymous) is not bool
+            or type(kind) is not str or kind not in ("regular", "quiz")
+        ):
+            return None
+        parsed: list[PollOption] = []
+        for option in options:
+            if type(option) is not dict or any(type(key) is not str for key in option):
+                return None
+            text, voters = option.get("text"), option.get("voter_count")
+            if (type(text) is not str or not 1 <= len(text) <= 100 or not _valid_wire_identifier(text)
+                    or type(voters) is not int or not 0 <= voters < 2**63):
+                return None
+            persistent = option.get("persistent_id")
+            parsed.append(PollOption(text, voters, persistent_id=persistent if (
+                type(persistent) is str and _valid_wire_identifier(persistent)
+            ) else None))
+        # Current Telegram reports plural correct indices. Keep optional unknown
+        # or malformed metadata in raw instead of deriving an answer from counts.
+        indices = data.get("correct_option_ids")
+        correct = None
+        if (kind == "quiz" and type(indices) is list and 1 <= len(indices) <= len(parsed)
+                and all(type(index) is int and 0 <= index < len(parsed) for index in indices)
+                and len(set(indices)) == len(indices)):
+            correct = tuple(indices)
+        return cls(identifier, question, tuple(parsed), count, closed, anonymous, kind,
+                   correct_option_ids=correct)
+
+
+@dataclass(frozen=True, slots=True)
 class WebAppData:
     """Untrusted Mini App text; not parsed automatically or executed by Batoon."""
     data: str = field(repr=False)
@@ -1609,6 +1671,23 @@ class Message:
             return None
         maximum = _TELEGRAM_DICE_MAX.get(emoji)
         return Dice(emoji, value) if maximum is not None and 1 <= value <= maximum else None
+
+    @property
+    def poll(self) -> Poll | None:
+        """Read a bounded valid Telegram poll snapshot; unknown details remain in raw."""
+        return Message._telegram_poll_record(self)
+
+    def _telegram_poll_record(self) -> Poll | None:
+        bot = Message.__dict__["_bot"].__get__(self, Message)
+        try:
+            if not _is_telegram_bot(bot):
+                return None
+        except ValueError:
+            return None
+        raw = Message.__dict__["raw"].__get__(self, Message)
+        if type(raw) is not dict or any(type(key) is not str for key in raw):
+            return None
+        return Poll._from_optional_dict(raw.get("poll"))
 
     @property
     def web_app_data(self) -> WebAppData | None:

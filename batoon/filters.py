@@ -552,6 +552,8 @@ sender_contact = MessageFilter(_sender_contact_matches)
 location = MessageFilter(lambda message: message.location is not None)
 # Recognized reported Telegram dice metadata only; no result-generation or verification.
 dice = MessageFilter(lambda message: Message._telegram_dice_record(message) is not None)
+# Recognized reported Telegram poll snapshot, not vote or identity verification.
+poll = MessageFilter(lambda message: Message._telegram_poll_record(message) is not None)
 
 
 def _web_app_data_value(message: Message) -> str | None:
