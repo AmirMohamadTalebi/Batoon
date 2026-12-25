@@ -22,7 +22,8 @@ from ._upload import _open_upload_stream
 from .keyboard import InlineKeyboard, ReplyKeyboardMarkup, ReplyKeyboardRemove
 from .models import (
     BotCommand, ChatFullInfo, ChatMember, File, ForumTopic, Message, Poll, Transaction, Update, User, WebhookInfo,
-    _TELEGRAM_DICE_MAX, _TELEGRAM_REACTION_EMOJI, _is_http_file_url, _ordinary_telegram_context, _raw_update_problem,
+    _TELEGRAM_DICE_MAX, _TELEGRAM_REACTION_EMOJI, _check_bound_telegram_context_params,
+    _is_http_file_url, _ordinary_telegram_context, _raw_update_problem,
 )
 from .album import AlbumPhoto, AlbumVideo, _prepare_album
 from .invoices import LabeledPrice, _invoice_fields, _text
@@ -1803,7 +1804,7 @@ class Bot:
             raise ResponseError("forwardMessage did not return a message.")
         if not _matches_media_destination(chat_id, forwarded.chat.id):
             raise ResponseError("forwardMessage did not return a message from the requested destination.")
-        if message_thread_id is not None and not _ordinary_telegram_context(self, forwarded.raw):
+        if not _ordinary_telegram_context(self, forwarded.raw):
             raise ResponseError("forwardMessage returned a message outside the ordinary chat context.")
         _check_sent_topic("forwardMessage", forwarded.raw, message_thread_id)
         return forwarded
@@ -1880,6 +1881,7 @@ class Bot:
         _check_wire_unicode(text, "text")
         _check_reply_ids(params)
         if _webhook_platform(self) == "telegram":
+            _check_bound_telegram_context_params(self, params)
             params = _telegram_link_preview_options(_telegram_reply_parameters(params))
         result = await self.send_message(chat_id, text, **params)
         sent = Message._from_optional_dict(self, result)
@@ -1887,6 +1889,8 @@ class Bot:
             raise ResponseError("sendMessage did not return a message.")
         if not _matches_media_destination(chat_id, sent.chat.id):
             raise ResponseError("sendMessage did not return a message from the requested destination.")
+        if not _ordinary_telegram_context(self, sent.raw):
+            raise ResponseError("sendMessage returned a message outside the ordinary chat context.")
         _check_sent_topic("sendMessage", sent.raw, params.get("message_thread_id"))
         return sent
 
@@ -2199,7 +2203,7 @@ class Bot:
             raise ResponseError(f"{method} did not return a message.")
         if not _matches_media_destination(chat_id, message.chat.id):
             raise ResponseError(f"{method} did not return a message from the requested destination.")
-        if params.get("message_thread_id") is not None and not _ordinary_telegram_context(self, message.raw):
+        if not _ordinary_telegram_context(self, message.raw):
             raise ResponseError(f"{method} returned a message outside the ordinary chat context.")
         _check_sent_topic(method, message.raw, params.get("message_thread_id"))
         return message
@@ -2464,10 +2468,11 @@ class Bot:
     ) -> Message:
         self._validate_chat_id(chat_id)
         _check_reply_ids(params)
-        if (_webhook_platform(self) == "telegram"
-                and method in ("sendPhoto", "sendVideo", "sendDocument", "sendAudio",
-                               "sendVoice", "sendAnimation", "sendSticker")):
-            params = _telegram_reply_parameters(params)
+        if _webhook_platform(self) == "telegram":
+            _check_bound_telegram_context_params(self, params)
+            if method in ("sendPhoto", "sendVideo", "sendDocument", "sendAudio",
+                          "sendVoice", "sendAnimation", "sendSticker"):
+                params = _telegram_reply_parameters(params)
         caption = params.get("caption")
         if caption is not None:
             if not isinstance(caption, str):
@@ -2487,8 +2492,8 @@ class Bot:
             raise ResponseError(f"{method} did not return a message.")
         if not _matches_media_destination(chat_id, message.chat.id):
             raise ResponseError(f"{method} did not return a message from the requested destination.")
-        if method == "sendSticker" and not _ordinary_telegram_context(self, message.raw):
-            raise ResponseError("sendSticker returned a message outside the ordinary chat context.")
+        if not _ordinary_telegram_context(self, message.raw):
+            raise ResponseError(f"{method} returned a message outside the ordinary chat context.")
         _check_sent_topic(method, message.raw, params.get("message_thread_id"))
         return message
 

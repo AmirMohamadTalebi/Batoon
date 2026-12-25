@@ -52,22 +52,23 @@ def _ordinary_telegram_context(bot: object, raw: object) -> bool:
 
 
 def _check_bound_telegram_context_params(bot: object, params: dict[str, Any]) -> None:
+    """Validate ordinary typed/bound request selectors before any I/O."""
     if not _is_telegram_bot(bot):
         return
     if _TELEGRAM_SPECIAL_CONTEXT_FIELDS & params.keys():
         raise ValueError(
-            "Bound helpers do not support Telegram business or guest contexts, direct-message topics, "
+            "Ordinary typed helpers do not support Telegram business or guest contexts, direct-message topics, "
             "or ephemeral messages."
         )
     reply = params.get("reply_parameters")
     if reply is not None:
         if type(reply) is not dict:
-            raise ValueError("Ordinary bound Telegram reply_parameters must be a plain dictionary.")
+            raise ValueError("Ordinary typed Telegram reply_parameters must be a plain dictionary.")
         # Snapshot before examining keys. Do not execute custom mapping hooks
         # or allow an opaque JSON string to smuggle an ephemeral reply target.
         snapshot = reply.copy()
         if any(type(key) is not str for key in snapshot) or "ephemeral_message_id" in snapshot:
-            raise ValueError("Ordinary bound Telegram helpers cannot target an ephemeral reply.")
+            raise ValueError("Ordinary typed Telegram helpers cannot target an ephemeral reply.")
         params["reply_parameters"] = snapshot
 
 
