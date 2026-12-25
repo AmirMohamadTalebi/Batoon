@@ -26,6 +26,9 @@ def _is_telegram_bot(bot: object) -> bool:
 
 _TELEGRAM_SPECIAL_CONTEXT_FIELDS = frozenset((
     "business_connection_id", "guest_query_id", "direct_messages_topic", "direct_messages_topic_id",
+    "receiver_user", "ephemeral_message_id", "ephemeral_message_parameters",
+    # Telegram's previous ephemeral-send fields were replaced by the object.
+    "receiver_user_id", "callback_query_id",
 ))
 
 
@@ -35,7 +38,9 @@ def _ordinary_telegram_context(bot: object, raw: object) -> bool:
         return True
     # Business/guest chats may have overlapping IDs; channel direct messages
     # require a distinct topic address that ordinary bound helpers do not retain.
-    # Even malformed presence cannot establish an ordinary chat destination.
+    # Ephemeral messages are private inside a chat; an ordinary answer would
+    # risk sending publicly. Even malformed presence cannot prove an ordinary
+    # chat destination.
     if (type(raw) is not dict or any(type(key) is not str for key in raw)
             or _TELEGRAM_SPECIAL_CONTEXT_FIELDS & raw.keys()):
         return False
@@ -47,8 +52,23 @@ def _ordinary_telegram_context(bot: object, raw: object) -> bool:
 
 
 def _check_bound_telegram_context_params(bot: object, params: dict[str, Any]) -> None:
-    if _is_telegram_bot(bot) and _TELEGRAM_SPECIAL_CONTEXT_FIELDS & params.keys():
-        raise ValueError("Bound helpers do not support Telegram business or guest contexts, or direct-message topics.")
+    if not _is_telegram_bot(bot):
+        return
+    if _TELEGRAM_SPECIAL_CONTEXT_FIELDS & params.keys():
+        raise ValueError(
+            "Bound helpers do not support Telegram business or guest contexts, direct-message topics, "
+            "or ephemeral messages."
+        )
+    reply = params.get("reply_parameters")
+    if reply is not None:
+        if type(reply) is not dict:
+            raise ValueError("Ordinary bound Telegram reply_parameters must be a plain dictionary.")
+        # Snapshot before examining keys. Do not execute custom mapping hooks
+        # or allow an opaque JSON string to smuggle an ephemeral reply target.
+        snapshot = reply.copy()
+        if any(type(key) is not str for key in snapshot) or "ephemeral_message_id" in snapshot:
+            raise ValueError("Ordinary bound Telegram helpers cannot target an ephemeral reply.")
+        params["reply_parameters"] = snapshot
 
 
 _SendMarkup = InlineKeyboard | ReplyKeyboardMarkup | ReplyKeyboardRemove | dict[str, Any]
@@ -2248,7 +2268,7 @@ class Message:
 
     def _require_ordinary_context(self) -> None:
         if not Message._ordinary_context(self):
-            raise ValueError("Bound helpers require an ordinary Telegram chat, not a business or guest context or direct-message topic.")
+            raise ValueError("Bound helpers require an ordinary Telegram chat, not a business or guest context, direct-message topic or ephemeral message.")
 
     def _telegram_bound_topic(self) -> tuple[bool, int | None]:
         """Validate Telegram's reported bound destination before any send."""
