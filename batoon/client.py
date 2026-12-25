@@ -1483,9 +1483,14 @@ class Bot:
             raise ResponseError("unpinChatMessage did not return a boolean result.")
         return result
 
+    def _check_typed_message_id(self, message_id: int) -> None:
+        _check_exact_id(message_id, "message_id")
+        if message_id <= 0 and _webhook_platform(self) == "telegram":
+            raise ValueError("Telegram message_id must be positive.")
+
     async def _message_action(self, method: str, chat_id: int | str, message_id: int) -> bool:
         _check_chat_target(chat_id)
-        _check_exact_id(message_id, "message_id")
+        self._check_typed_message_id(message_id)
         result = await self._private_request(method, {"chat_id": chat_id, "message_id": message_id})
         if not isinstance(result, bool):
             raise ResponseError(f"{method} did not return a boolean result.")
@@ -1527,7 +1532,7 @@ class Bot:
     ) -> Message:
         _check_chat_target(chat_id)
         _check_chat_target(from_chat_id, "from_chat_id")
-        _check_exact_id(message_id, "message_id")
+        self._check_typed_message_id(message_id)
         result = await self._private_request(
             "forwardMessage", {"chat_id": chat_id, "from_chat_id": from_chat_id, "message_id": message_id},
         )
@@ -1543,7 +1548,7 @@ class Bot:
     ) -> int:
         _check_chat_target(chat_id)
         _check_chat_target(from_chat_id, "from_chat_id")
-        _check_exact_id(message_id, "message_id")
+        self._check_typed_message_id(message_id)
         result = await self._private_request(
             "copyMessage", {"chat_id": chat_id, "from_chat_id": from_chat_id, "message_id": message_id},
         )

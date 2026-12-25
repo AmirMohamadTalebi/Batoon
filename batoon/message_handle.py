@@ -76,8 +76,10 @@ class MessageHandle:
             raise TypeError("MessageHandle requires a Bot.")
         chat = _address_id(chat_id)
         message = _address_id(message_id)
-        if message <= 0 and _snapshot_platform(bot) == "telegram":
-            raise ValueError("Telegram message handles require a positive message ID.")
+        if (message <= 0 or chat == 0) and _snapshot_platform(bot) == "telegram":
+            if message <= 0:
+                raise ValueError("Telegram message handles require a positive message ID.")
+            raise ValueError("Telegram message handles require a nonzero chat ID.")
         topic = None if thread_id is None else _address_id(thread_id)
         object.__setattr__(self, "_bot", bot)
         object.__setattr__(self, "chat_id", chat)
