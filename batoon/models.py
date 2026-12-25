@@ -1856,9 +1856,12 @@ class Message:
         raw = Message.__dict__["raw"].__get__(self, Message)
         if type(raw) is not dict or any(type(key) is not str for key in raw):
             raise ValueError("This message has invalid topic metadata.")
+        marker = raw.get("is_topic_message")
+        if marker is not None and marker is not True:
+            raise ValueError("This message has an invalid topic marker.")
         thread_id = raw.get("message_thread_id")
         if thread_id is None:
-            if raw.get("is_topic_message") is True:
+            if marker is True:
                 raise ValueError("This topic message requires a reported topic ID.")
             return True, None
         if type(thread_id) is not int:
