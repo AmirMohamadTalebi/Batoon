@@ -331,7 +331,8 @@ def _init_project(
     if telegram:
         readme = (readme.replace("اولین بازو با Batoon", "اولین ربات تلگرام با Batoon")
                   .replace("بازو", "ربات").replace("Bale bot token", "Telegram bot token")
-                  .replace("به بله وصل می‌شود", "به تلگرام وصل می‌شود"))
+                  .replace("به بله وصل می‌شود", "به تلگرام وصل می‌شود")
+                  .replace("https://mintra.ir/quickstart/", "https://mintra.ir/telegram/"))
         readme = readme.replace(
             "## چه فایل‌هایی داریم؟",
             "پشتیبانی تلگرام آزمایشی و محدود به قابلیت‌های مستندشده است. فقط توکن ربات تلگرام را وارد کنید؛ "
@@ -344,9 +345,9 @@ def _init_project(
         ).replace(
             '"reply_to_message_id": 11', '"reply_parameters": {"message_id": 11}',
         ).replace(
-            '"message_id": 11, "chat"', '"message_id": 11, "date": 123, "chat"',
+            '"message_id": 11, "chat"', '"message_id": 11, "date": 123, "from": {"id": 42, "first_name": "Fixture", "is_bot": False}, "chat"',
         ).replace(
-            '"message_id": 22, "chat"', '"message_id": 22, "date": 123, "chat"',
+            '"message_id": 22, "chat"', '"message_id": 22, "date": 123, "from": {"id": 43, "first_name": "Fixture", "is_bot": False}, "chat"',
         ).replace(
             'self.assertEqual(method, "sendMessage")',
             'self.assertEqual(request.url.host, "api.telegram.org")\n            self.assertEqual(method, "sendMessage")',
@@ -354,12 +355,14 @@ def _init_project(
         webhook_test = webhook_test.replace(
             'bt.Bot("synthetic-webhook-test", http_client=http)',
             'bt.Bot("synthetic-webhook-test", http_client=http, platform="telegram")',
-        ).replace('"chat":{"id":3}', '"date":123,"chat":{"id":3,"type":"private"}')
+        ).replace('"chat":{"id":3}', '"date":123,"from":{"id":3,"first_name":"Fixture","is_bot":false},"chat":{"id":3,"type":"private"}')
         if with_webhook_example:
             readme += ("\nبرای نمونهٔ وب‌هوک تلگرام App را صریحاً با "
                        f"`bt.App.from_env({', '.join(arguments)})` و هندلرهای ثبت‌شدهٔ خود بسازید. "
-                       "میزبان باید پیش از فراخوانی تابع، هدر `X-Telegram-Bot-Api-Secret-Token` را "
-                       "با راز تنظیم‌شدهٔ خودش بررسی کند؛ نمونه هیچ راز، سرور یا وب‌هوکی را ایجاد نمی‌کند.\n")
+                       "میزبان باید پیش از فراخوانی تابع دقیقاً یک مقدار هدر `X-Telegram-Bot-Api-Secret-Token` را "
+                       "دریافت کند (هدر غایب یا تکراری را رد کند) و با "
+                       "`bt.verify_telegram_webhook_secret(expected, supplied)` آن را با راز تنظیم‌شدهٔ خودش بررسی کند؛ "
+                       "فقط در صورت موفقیت، بدنه را بخواند و تابع را فراخوانی کند. نمونه هیچ راز، سرور یا وب‌هوکی را ایجاد نمی‌کند.\n")
     files: tuple[tuple[str, str], ...] = (
         ("bot.py", starter),
         (".gitignore", _GITIGNORE),
