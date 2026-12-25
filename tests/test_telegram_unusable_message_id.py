@@ -16,7 +16,7 @@ class TelegramUnusableMessageIdTests(unittest.IsolatedAsyncioTestCase):
             method = request.url.path.rsplit("/", 1)[-1]
             body = json.loads(request.content)
             self.posts.append((request.url.host, method, body))
-            result = ({"message_id": 0, "chat": {"id": 42}, "text": body["text"]}
+            result = ({"message_id": 0, "chat": {"id": 42, "type": "private"}, "text": body["text"]}
                       if method == "sendMessage" else True)
             return httpx.Response(200, json={"ok": True, "result": result})
 
@@ -26,7 +26,7 @@ class TelegramUnusableMessageIdTests(unittest.IsolatedAsyncioTestCase):
         self.bale = bt.Bot("BALE_SYNTHETIC", http_client=self.http)
 
     def message(self, bot, mid):
-        return bt.Message.from_dict(bot, {"message_id": mid, "chat": {"id": 42}, "text": "x"})
+        return bt.Message.from_dict(bot, {"message_id": mid, "chat": {"id": 42, "type": "private"}, "text": "x"})
 
     async def test_reported_zero_send_remains_inspectable_but_bound_actions_stop(self):
         sent = await self.telegram.send_text(42, "first")
@@ -95,7 +95,7 @@ class TelegramUnusableMessageIdTests(unittest.IsolatedAsyncioTestCase):
     async def test_telegram_callback_zero_target_is_unusable_but_answerable(self):
         for mid in (0, -1):
             raw = {"id": "synthetic", "data": "test", "message": {
-                "message_id": mid, "date": 123, "chat": {"id": 42},
+                "message_id": mid, "date": 123, "chat": {"id": 42, "type": "private"},
             }}
             query = bt.CallbackQuery.from_dict(self.telegram, raw)
             self.assertIsNone(query.message)
@@ -141,7 +141,7 @@ class TelegramUnusableMessageIdTests(unittest.IsolatedAsyncioTestCase):
         self.assertIs(await message.delete(), True)
         self.assertEqual(adapter.calls, [(42, 0)])
         query = bt.CallbackQuery.from_dict(adapter, {"id": "test", "message": {
-            "message_id": 0, "date": 0, "chat": {"id": 42},
+            "message_id": 0, "date": 0, "chat": {"id": 42, "type": "private"},
         }})
         self.assertIsInstance(query.message, bt.Message)
         self.assertEqual(bt.MessageRevisionTracker().observe(message).status, "unknown")

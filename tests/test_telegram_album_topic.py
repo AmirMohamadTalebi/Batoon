@@ -22,7 +22,7 @@ class TelegramAlbumTopicTests(unittest.IsolatedAsyncioTestCase):
             self.posts.append((request.url.host, body))
             result = []
             for index in range(len(body["media"])):
-                member = {"message_id": 25 + index, "chat": {"id": 42}}
+                member = {"message_id": 25 + index, "chat": {"id": 42, "type": "private"}}
                 if "message_thread_id" in body:
                     member["message_thread_id"] = body["message_thread_id"]
                 if index == 1:
@@ -37,7 +37,7 @@ class TelegramAlbumTopicTests(unittest.IsolatedAsyncioTestCase):
 
     @staticmethod
     def message(bot, **fields):
-        return bt.Message.from_dict(bot, {"message_id": 12, "chat": {"id": 42}, **fields})
+        return bt.Message.from_dict(bot, {"message_id": 12, "chat": {"id": 42, "type": "private"}, **fields})
 
     async def test_native_explicit_bound_and_restored_saved_topics(self):
         sent = await self.telegram.send_media_group(42, self.albums, message_thread_id=9)

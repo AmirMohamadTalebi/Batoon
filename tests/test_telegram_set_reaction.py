@@ -24,7 +24,7 @@ class TelegramReactionSetTests(unittest.IsolatedAsyncioTestCase):
 
     def message(self, bot=None):
         return bt.Message.from_dict(self.telegram if bot is None else bot, {
-            "message_id": 8, "chat": {"id": -10012345}, "text": "synthetic",
+            "message_id": 8, "chat": {"id": -10012345, "type": "supergroup"}, "text": "synthetic",
         })
 
     async def test_native_explicit_reaction_and_clear_wire(self):

@@ -18,7 +18,7 @@ class TelegramContactLocationTopicTests(unittest.IsolatedAsyncioTestCase):
             method = request.url.path.rsplit("/", 1)[-1]
             body = json.loads(request.content)
             self.posts.append((request.url.host, method, body))
-            result = {"message_id": 25, "chat": {"id": 42}}
+            result = {"message_id": 25, "chat": {"id": 42, "type": "private"}}
             if "message_thread_id" in body:
                 result["message_thread_id"] = body["message_thread_id"]
             result.update(self.override)
@@ -31,7 +31,7 @@ class TelegramContactLocationTopicTests(unittest.IsolatedAsyncioTestCase):
 
     @staticmethod
     def message(bot, **fields):
-        return bt.Message.from_dict(bot, {"message_id": 12, "chat": {"id": 42}, **fields})
+        return bt.Message.from_dict(bot, {"message_id": 12, "chat": {"id": 42, "type": "private"}, **fields})
 
     @staticmethod
     def bound_operations(message):

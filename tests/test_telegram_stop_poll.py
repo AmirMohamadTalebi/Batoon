@@ -32,7 +32,7 @@ class TelegramStopPollTests(unittest.IsolatedAsyncioTestCase):
 
     def message(self, bot=None):
         return bt.Message.from_dict(self.telegram if bot is None else bot, {
-            "message_id": 8, "chat": {"id": -10012345}, "poll": reported_poll(),
+            "message_id": 8, "chat": {"id": -10012345, "type": "supergroup"}, "poll": reported_poll(),
         })
 
     async def test_native_close_once_returning_closed_poll(self):

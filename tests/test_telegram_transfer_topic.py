@@ -35,7 +35,7 @@ class TelegramTransferTopicTests(unittest.IsolatedAsyncioTestCase):
 
     @staticmethod
     def message(bot, **fields):
-        return bt.Message.from_dict(bot, {"message_id": 12, "chat": {"id": 42},
+        return bt.Message.from_dict(bot, {"message_id": 12, "chat": {"id": 42, "type": "private"},
                                          "message_thread_id": 7, **fields})
 
     def operations(self, bot):

@@ -35,7 +35,7 @@ class TelegramStickerSendTests(unittest.IsolatedAsyncioTestCase):
             else:
                 body = json.loads(request.content)
             self.posts.append((request.url.host, body))
-            result = {"message_id": 25, "chat": {"id": 42}}
+            result = {"message_id": 25, "chat": {"id": 42, "type": "private"}}
             if "message_thread_id" in body:
                 result["message_thread_id"] = body["message_thread_id"]
             result.update(self.override)
@@ -48,7 +48,7 @@ class TelegramStickerSendTests(unittest.IsolatedAsyncioTestCase):
 
     @staticmethod
     def message(bot, **fields):
-        return bt.Message.from_dict(bot, {"message_id": 12, "chat": {"id": 42}, **fields})
+        return bt.Message.from_dict(bot, {"message_id": 12, "chat": {"id": 42, "type": "private"}, **fields})
 
     async def test_native_bound_topic_reply_markup_and_multipart(self):
         keyboard = bt.InlineKeyboard().row(bt.InlineButton.callback("Fixture", "choose"))

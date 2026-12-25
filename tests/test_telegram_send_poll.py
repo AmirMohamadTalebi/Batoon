@@ -12,7 +12,7 @@ class TelegramSendPollTests(unittest.IsolatedAsyncioTestCase):
         self.calls = []
         self.echo_poll_text = True
         self.raw = {
-            "message_id": 8, "chat": {"id": -10012345}, "message_thread_id": 9,
+            "message_id": 8, "chat": {"id": -10012345, "type": "supergroup"}, "message_thread_id": 9,
             "poll": {"id": "synthetic-poll", "type": "regular", "is_anonymous": True,
                      "allows_multiple_answers": False, "question": "Synthetic?",
                      "options": [{"text": "A", "voter_count": 0}],

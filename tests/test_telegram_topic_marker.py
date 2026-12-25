@@ -16,7 +16,7 @@ class TelegramTopicMarkerTests(unittest.IsolatedAsyncioTestCase):
             method = request.url.path.rsplit("/", 1)[-1]
             self.posts.append((request.url.host, method, body))
             result = True if method == "sendChatAction" else {
-                "message_id": 17, "chat": {"id": 42},
+                "message_id": 17, "chat": {"id": 42, "type": "private"},
                 **({"message_thread_id": body["message_thread_id"]} if "message_thread_id" in body else {}),
             }
             return httpx.Response(200, json={"ok": True, "result": result})
@@ -27,7 +27,7 @@ class TelegramTopicMarkerTests(unittest.IsolatedAsyncioTestCase):
         self.bale = bt.Bot("BALE_SYNTHETIC", http_client=client)
 
     def message(self, bot, **extra):
-        return bt.Message.from_dict(bot, {"message_id": 7, "chat": {"id": 42}, **extra})
+        return bt.Message.from_dict(bot, {"message_id": 7, "chat": {"id": 42, "type": "private"}, **extra})
 
     async def test_reported_marker_and_thread_are_independent(self):
         for marker in (True, False, 1, 0, "true", None):

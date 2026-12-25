@@ -18,7 +18,7 @@ class TelegramDiceSendTests(unittest.IsolatedAsyncioTestCase):
             body = json.loads(request.content)
             self.posts.append((request.url.host, request.url.path.rsplit("/", 1)[-1], body))
             emoji = body.get("emoji", "🎲")
-            result = {"message_id": 25, "chat": {"id": 42},
+            result = {"message_id": 25, "chat": {"id": 42, "type": "private"},
                       "dice": {"emoji": emoji, "value": self.values.get(emoji, 1)}}
             if "message_thread_id" in body:
                 result["message_thread_id"] = body["message_thread_id"]
@@ -32,7 +32,7 @@ class TelegramDiceSendTests(unittest.IsolatedAsyncioTestCase):
 
     @staticmethod
     def message(bot, **fields):
-        return bt.Message.from_dict(bot, {"message_id": 12, "chat": {"id": 42}, **fields})
+        return bt.Message.from_dict(bot, {"message_id": 12, "chat": {"id": 42, "type": "private"}, **fields})
 
     async def test_six_animations_report_provider_results_and_no_local_roll(self):
         for emoji, value in self.values.items():

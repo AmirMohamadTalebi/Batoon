@@ -22,7 +22,7 @@ class TelegramChatActionTests(unittest.IsolatedAsyncioTestCase):
         self.bale = bt.Bot("BALE_SYNTHETIC", http_client=self.http)
 
     def message(self, bot, **extra):
-        return bt.Message.from_dict(bot, {"message_id": 25, "chat": {"id": 42}, **extra})
+        return bt.Message.from_dict(bot, {"message_id": 25, "chat": {"id": 42, "type": "private"}, **extra})
 
     async def test_extra_actions_and_explicit_or_inherited_telegram_topic(self):
         for action in ("upload_document", "find_location", "record_video_note", "upload_video_note"):

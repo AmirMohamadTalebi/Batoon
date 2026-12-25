@@ -2677,6 +2677,24 @@ class Message:
 
     def _numeric_chat_id(self) -> int:
         Message._require_ordinary_context(self)
+        telegram, raw = _telegram_identity_raw(self, Message)
+        if telegram:
+            chat = Message.__dict__["chat"].__get__(self, Message)
+            if raw is None or not issubclass(type(chat), Chat):
+                raise ValueError("This message contains invalid Telegram chat metadata.")
+            chat_id = Chat.__dict__["id"].__get__(chat, Chat)
+            if type(chat_id) is not int:
+                raise TypeError("This message requires an integer chat ID.")
+            if chat_id == 0 or abs(chat_id) >= 2**52:
+                raise ValueError("Telegram bound actions require a nonzero bounded chat ID.")
+            if "chat" in raw:
+                reported = _telegram_entity_chat(raw["chat"])
+                chat_type = Chat.__dict__["type"].__get__(chat, Chat)
+                if (reported is None or reported.id != chat_id
+                        or (chat_type is not None
+                            and (type(chat_type) is not str or chat_type != reported.type))):
+                    raise ValueError("This message contains inconsistent Telegram identifiers.")
+            return chat_id
         if type(self.chat.id) is not int:
             raise TypeError("This message requires an integer chat ID.")
         return self.chat.id
@@ -3055,6 +3073,17 @@ class Message:
 
     def _numeric_message_id(self) -> int:
         Message._require_ordinary_context(self)
+        telegram, raw = _telegram_identity_raw(self, Message)
+        if telegram:
+            message_id = Message.__dict__["message_id"].__get__(self, Message)
+            if type(message_id) is not int:
+                raise TypeError("This message requires an integer message ID.")
+            if not 0 < message_id < 2**63:
+                raise ValueError("Telegram message actions require a positive message ID within range.")
+            if raw is None or ("message_id" in raw and
+                               (type(raw["message_id"]) is not int or raw["message_id"] != message_id)):
+                raise ValueError("This message contains inconsistent Telegram identifiers.")
+            return message_id
         if type(self.message_id) is not int:
             raise TypeError("This message requires an integer message ID.")
         if self.message_id <= 0 and _is_telegram_bot(self._bot):
