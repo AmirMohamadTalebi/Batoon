@@ -10,7 +10,11 @@ from typing import Any, Literal, Self, NoReturn
 from .album import AlbumPhoto, AlbumVideo
 from .client import Bot, ResponseError, _check_file_reference, _check_sent_topic, _snapshot_media_group, _transfer_topic_params
 from .keyboard import InlineKeyboard, ReplyKeyboardMarkup, ReplyKeyboardRemove
-from .models import Chat, Message, _SendMarkup, _edit_bound_target, _ordinary_telegram_context, _reported_receipt_identity_conflicts, _validate_wire_text
+from .models import (
+    Chat, Message, _SendMarkup, _bound_telegram_raw, _checked_telegram_chat_id,
+    _checked_telegram_message_id, _checked_telegram_topic, _edit_bound_target,
+    _ordinary_telegram_context, _reported_receipt_identity_conflicts, _validate_wire_text,
+)
 from .state import _JSONValue
 
 
@@ -96,12 +100,17 @@ class MessageHandle:
         if not issubclass(type(message), Message):
             raise TypeError("MessageHandle requires a typed Message.")
         bot = Message.__dict__["_bot"].__get__(message, Message)
-        Message._require_ordinary_context(message)
-        if _snapshot_platform(bot) == "telegram":
-            chat_id = Message._numeric_chat_id(message)
-            message_id = Message._numeric_message_id(message)
-            _, topic = Message._telegram_bound_topic(message)
+        telegram_raw = _bound_telegram_raw(message)
+        if telegram_raw is not None:
+            # Native provider and ordinary metadata are checked once, before
+            # reading all three coordinates in their original validation order.
+            chat_id = _checked_telegram_chat_id(message, telegram_raw)
+            message_id = _checked_telegram_message_id(message, telegram_raw)
+            topic = _checked_telegram_topic(telegram_raw)
             return cls(bot, chat_id=chat_id, message_id=message_id, thread_id=topic)
+        # The ordinary context helper intentionally permits structural adapters;
+        # the handle still requires a genuine Bot before legacy address checks.
+        _snapshot_platform(bot)
         if not issubclass(type(message.chat), Chat):
             raise TypeError("MessageHandle requires a typed Message.")
         chat_id = _address_id(message.chat.id)
