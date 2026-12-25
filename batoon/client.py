@@ -20,7 +20,7 @@ import httpx
 from ._upload import _open_upload_stream
 from .keyboard import InlineKeyboard, ReplyKeyboardMarkup, ReplyKeyboardRemove
 from .models import (
-    BotCommand, ChatFullInfo, ChatMember, File, ForumTopic, Message, Transaction, Update, User, WebhookInfo,
+    BotCommand, ChatFullInfo, ChatMember, File, ForumTopic, Message, Poll, Transaction, Update, User, WebhookInfo,
     _is_http_file_url, _ordinary_telegram_context, _raw_update_problem,
 )
 from .album import AlbumPhoto, AlbumVideo, _prepare_album
@@ -1855,6 +1855,25 @@ class Bot:
         ):
             raise ResponseError("sendPoll did not return the requested regular poll settings.")
         return sent
+
+    async def stop_poll(self, chat_id: int | str, message_id: int) -> Poll:
+        """Explicitly close a Telegram bot-sent poll in an ordinary chat once."""
+        if _webhook_platform(self) != "telegram":
+            raise ValueError("Typed stop_poll is available only for Telegram.")
+        if type(chat_id) not in (int, str):
+            raise TypeError("chat_id must be an integer or string.")
+        self._validate_chat_id(chat_id)
+        numeric_text = chat_id[1:] if type(chat_id) is str and chat_id[:1] in ("-", "+") else chat_id
+        if chat_id == 0 or (
+            type(numeric_text) is str and numeric_text and all(char == "0" for char in numeric_text)
+        ):
+            raise ValueError("chat_id must not be zero.")
+        self._check_typed_message_id(message_id)
+        result = await self._private_request("stopPoll", {"chat_id": chat_id, "message_id": message_id})
+        poll = Poll._from_optional_dict(result)
+        if poll is None or poll.is_closed is not True:
+            raise ResponseError("stopPoll did not return a valid closed poll.")
+        return poll
 
     async def ask_review(self, user_id: int, delay_seconds: int) -> bool:
         """Ask Bale to show its review form to a user after the requested delay."""

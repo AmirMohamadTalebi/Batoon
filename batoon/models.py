@@ -2367,6 +2367,26 @@ class Message:
     async def delete(self) -> bool:
         return await self._bot.delete_message(self._numeric_chat_id(), self._numeric_message_id())
 
+    async def stop_poll(self) -> Poll:
+        """Explicitly close this reported ordinary Telegram poll by message address."""
+        from .client import ResponseError
+
+        bot = Message.__dict__["_bot"].__get__(self, Message)
+        if not _is_telegram_bot(bot):
+            raise ValueError("Typed stop_poll is available only for Telegram.")
+        Message._require_ordinary_context(self)
+        poll = Message._telegram_poll_record(self)
+        if poll is None:
+            raise ValueError("This message must contain a valid Telegram poll.")
+        chat_id, message_id = self._numeric_chat_id(), self._numeric_message_id()
+        raw = Message.__dict__["raw"].__get__(self, Message)
+        if _reported_receipt_identity_conflicts(raw, chat_id=chat_id, message_id=message_id):
+            raise ValueError("This message contains inconsistent Telegram identifiers.")
+        closed = await bot.stop_poll(chat_id, message_id)
+        if type(closed) is not Poll or closed.id != poll.id or closed.is_closed is not True:
+            raise ResponseError("stopPoll did not return the requested closed poll.")
+        return closed
+
     async def pin(self) -> bool:
         return await self._bot.pin_chat_message(self._numeric_chat_id(), self._numeric_message_id())
 
