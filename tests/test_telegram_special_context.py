@@ -91,7 +91,7 @@ class TelegramSpecialContextTests(unittest.IsolatedAsyncioTestCase):
     async def test_prompt_binding_never_confuses_special_reply_or_prompt(self):
         binding = bt.PromptBinding(self.telegram, chat_id=42, prompt_id=11, user_id=7,
                                    field=bt.FormField.integer(minimum=0, maximum=3))
-        prompt = {"message_id": 11, "chat": {"id": 42}}
+        prompt = {"message_id": 11, "date": 1, "chat": {"id": 42, "type": "private"}}
         ordinary = self.raw(reply_to_message=prompt)
         self.assertTrue(binding.decode(bt.Message.from_dict(self.telegram, ordinary)).ok)
         for marker in ("business_connection_id", "guest_query_id"):

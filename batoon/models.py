@@ -2495,16 +2495,77 @@ class Message:
             return None
         return cls.from_dict(bot, data, update_id=update_id)
 
+    def _telegram_same_reply_scope(self, original: Message) -> bool:
+        """Require ordinary, matching reported Telegram chat and topic coordinates."""
+        telegram, raw = _telegram_identity_raw(self, Message)
+        if not telegram:
+            return True
+        if raw is None or not issubclass(type(original), Message):
+            return False
+        original_bot = Message.__dict__["_bot"].__get__(original, Message)
+        if original_bot is not Message.__dict__["_bot"].__get__(self, Message):
+            return False
+        _, original_raw = _telegram_identity_raw(original, Message)
+        if original_raw is None:
+            return False
+        original_id = Message.__dict__["message_id"].__get__(original, Message)
+        raw_id, date = original_raw.get("message_id"), original_raw.get("date")
+        if (type(original_id) is not int or not 0 < original_id < 2**63
+                or type(raw_id) is not int or raw_id != original_id
+                or type(date) is not int or not 0 < date < 2**63):
+            return False
+        chat = Message.__dict__["chat"].__get__(self, Message)
+        original_chat = Message.__dict__["chat"].__get__(original, Message)
+        if (type(chat) is not Chat or type(original_chat) is not Chat
+                or type(chat.id) is not int or chat.id == 0 or abs(chat.id) >= 2**52
+                or type(original_chat.id) is not int or original_chat.id != chat.id):
+            return False
+        reported_original_chat = _telegram_entity_chat(original_raw.get("chat"))
+        if (reported_original_chat is None or reported_original_chat.id != original_chat.id
+                or reported_original_chat.type != original_chat.type):
+            return False
+        if "chat" in raw:
+            reported_chat = raw["chat"]
+            if (type(reported_chat) is not dict or any(type(key) is not str for key in reported_chat)
+                    or type(reported_chat.get("id")) is not int or reported_chat["id"] != chat.id):
+                return False
+        try:
+            _, current_thread = Message._telegram_bound_topic(self)
+            _, original_thread = Message._telegram_bound_topic(original)
+        except (ValueError, TypeError):
+            return False
+        # Telegram's same-thread attachment does not authorize assuming a
+        # different or missing coordinate when only one side reports a topic.
+        return current_thread == original_thread
+
     @property
     def reply_to_message(self) -> Message | None:
-        return Message._from_optional_dict(self._bot, self.raw.get("reply_to_message"))
+        telegram, raw = _telegram_identity_raw(self, Message)
+        if not telegram:
+            return Message._from_optional_dict(self._bot, self.raw.get("reply_to_message"))
+        if raw is None:
+            return None
+        item = raw.get("reply_to_message")
+        bot = Message.__dict__["_bot"].__get__(self, Message)
+        if (type(item) is not dict or any(type(key) is not str for key in item)
+                or not _ordinary_telegram_context(bot, item)):
+            return None
+        message_id, date, chat = item.get("message_id"), item.get("date"), item.get("chat")
+        if (type(message_id) is not int or not 0 < message_id < 2**63
+                or type(date) is not int or not 0 < date < 2**63
+                or _telegram_entity_chat(chat) is None
+                or (item.get("text") is not None and type(item["text"]) is not str)):
+            return None
+        original = Message._from_optional_dict(bot, item)
+        return original if original is not None and Message._telegram_same_reply_scope(self, original) else None
 
     @property
     def reply_id(self) -> int | None:
         """ID of the attached replied-to message in this chat, if available."""
         original = self.reply_to_message
         if (original is None or type(self.chat.id) is not int or original.chat.id != self.chat.id
-                or not Message._ordinary_context(self) or not Message._ordinary_context(original)):
+                or not Message._ordinary_context(self) or not Message._ordinary_context(original)
+                or not Message._telegram_same_reply_scope(self, original)):
             return None
         return original.message_id
 
@@ -2515,7 +2576,8 @@ class Message:
         original = self.reply_to_message
         if not isinstance(original, Message) or type(original.message_id) is not int:
             return None
-        if not Message._ordinary_context(self) or not Message._ordinary_context(original):
+        if (not Message._ordinary_context(self) or not Message._ordinary_context(original)
+                or not Message._telegram_same_reply_scope(self, original)):
             return None
         original_chat = original.chat_id
         return original if type(original_chat) is int and original_chat == current_chat else None
