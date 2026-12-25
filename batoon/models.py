@@ -1228,9 +1228,6 @@ class Message:
 
     def _telegram_forward_record(self) -> tuple[bool, ForwardOrigin | None]:
         """Recognize the explicit structured origin only for a native Telegram bot."""
-        raw = self.raw
-        if not issubclass(type(raw), dict) or not dict.__contains__(raw, "forward_origin"):
-            return False, None
         from .client import _webhook_platform
         try:
             platform = _webhook_platform(self._bot)
@@ -1239,8 +1236,14 @@ class Message:
             return True, None
         if platform != "telegram":
             return False, None
-        if type(raw) is not dict:
+        raw = self.raw
+        # Reject custom mappings and keys before any lookup can invoke their
+        # methods or equality operators. Only ordinary absent metadata may
+        # use the older Telegram forwarding fields.
+        if type(raw) is not dict or any(type(key) is not str for key in raw):
             return True, None
+        if "forward_origin" not in raw:
+            return False, None
         return True, _parse_telegram_forward_origin(raw["forward_origin"])
 
     @property

@@ -100,3 +100,29 @@ class TelegramForwardOriginTests(unittest.IsolatedAsyncioTestCase):
                 message = bt.Message.from_dict(bot, value)
                 self.assertEqual(message.forward_origin, bt.ForwardOrigin(user=bt.User(8), date=0))
                 self.assertTrue(bt.filters.forwarded_from(user_id=8).matches(message))
+
+    async def test_untrusted_raw_dict_keys_never_trigger_equality_during_telegram_origin_read(self):
+        class HostileKey:
+            def __hash__(self):
+                return hash("forward_origin")
+
+            def __eq__(self, other):
+                raise AssertionError("origin lookup compared a custom key")
+
+        class HostileDict(dict):
+            def __iter__(self):
+                raise AssertionError("origin lookup iterated custom mapping")
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(lambda request: self.fail("unexpected request")),
+                                     trust_env=False) as http:
+            bot = bt.Bot("10:TG_SYNTHETIC", http_client=http, platform="telegram")
+            # Construct the typed Message directly, without invoking unrelated
+            # raw message parsing that is not part of this diagnostic.
+            for raw in ({HostileKey(): True}, HostileDict(forward_from={"id": 8})):
+                message = bt.Message(7, bt.Chat(42), None, raw, bot)
+                self.assertIsNone(message.forward_origin)
+                self.assertIsNone(message.forward_from)
+                self.assertIsNone(message.forward_from_chat)
+                self.assertIsNone(message.forward_from_message_id)
+                self.assertIsNone(message.forward_date)
+                self.assertFalse(bt.filters.forwarded.matches(message))
