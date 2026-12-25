@@ -2412,13 +2412,15 @@ class Message:
         self._validate_bound_media_receipt(sent, chat_id, params.get("message_thread_id"), bot=self._bot)
         return sent
 
-    def _validate_bound_album_receipt(self, receipt: object, chat_id: int) -> None:
+    def _validate_bound_album_receipt(
+        self, receipt: object, chat_id: int, expected_topic: int | None = None,
+    ) -> None:
         if type(receipt) is list:
             from .client import ResponseError
 
             message_ids: set[int] = set()
             for sent in receipt:
-                self._validate_bound_media_receipt(sent, chat_id, bot=self._bot)
+                self._validate_bound_media_receipt(sent, chat_id, expected_topic, bot=self._bot)
                 # Only compare validated, genuine Message identities. Do not
                 # inspect or reinterpret opaque adapter receipts.
                 if issubclass(type(sent), Message):
@@ -2551,7 +2553,7 @@ class Message:
             raise ValueError("Telegram message actions require a positive message ID.")
         return self.message_id
 
-    def _contact_location_topic_params(self) -> dict[str, int]:
+    def _telegram_only_bound_topic_params(self) -> dict[str, int]:
         """Retain a usable Telegram topic; preserve Bale's non-topic-only contract."""
         telegram, thread_id = Message._telegram_bound_topic(self)
         if not telegram and self.raw.get("message_thread_id") is not None:
@@ -2567,7 +2569,7 @@ class Message:
             self._bot.send_contact,
             self._numeric_chat_id(), phone_number, first_name,
             last_name=last_name, reply_markup=reply_markup,
-            **Message._contact_location_topic_params(self),
+            **Message._telegram_only_bound_topic_params(self),
         )
 
     async def reply_contact(
@@ -2579,7 +2581,7 @@ class Message:
             self._bot.send_contact,
             self._numeric_chat_id(), phone_number, first_name, last_name=last_name,
             reply_to_message_id=self._numeric_message_id(), reply_markup=reply_markup,
-            **Message._contact_location_topic_params(self),
+            **Message._telegram_only_bound_topic_params(self),
         )
 
     async def answer_location(
@@ -2595,7 +2597,7 @@ class Message:
             self._bot.send_location,
             self._numeric_chat_id(), latitude, longitude,
             horizontal_accuracy=horizontal_accuracy, reply_markup=reply_markup,
-            **Message._contact_location_topic_params(self),
+            **Message._telegram_only_bound_topic_params(self),
             **_telegram_live_location_options(
                 self._bot, live_period=live_period, heading=heading, proximity_alert_radius=proximity_alert_radius,
             ),
@@ -2614,24 +2616,28 @@ class Message:
             self._bot.send_location,
             self._numeric_chat_id(), latitude, longitude, horizontal_accuracy=horizontal_accuracy,
             reply_to_message_id=self._numeric_message_id(), reply_markup=reply_markup,
-            **Message._contact_location_topic_params(self),
+            **Message._telegram_only_bound_topic_params(self),
             **_telegram_live_location_options(
                 self._bot, live_period=live_period, heading=heading, proximity_alert_radius=proximity_alert_radius,
             ),
         )
 
     async def answer_media_group(self, media: Sequence[AlbumPhoto | AlbumVideo]) -> list[Message]:
-        """Send an album to this non-topic chat, not as a quoted reply."""
-        chat_id = self._chat_id_without_topic()
-        sent = await self._bot.send_media_group(chat_id, media)
-        self._validate_bound_album_receipt(sent, chat_id)
+        """Send an album to this chat or supported Telegram topic without quoting."""
+        chat_id = self._numeric_chat_id()
+        params = Message._telegram_only_bound_topic_params(self)
+        sent = await self._bot.send_media_group(chat_id, media, **params)
+        self._validate_bound_album_receipt(sent, chat_id, params.get("message_thread_id"))
         return sent
 
     async def reply_media_group(self, media: Sequence[AlbumPhoto | AlbumVideo]) -> list[Message]:
-        """Send an album in reply to this non-topic message."""
-        chat_id = self._chat_id_without_topic()
-        sent = await self._bot.send_media_group(chat_id, media, reply_to_message_id=self._numeric_message_id())
-        self._validate_bound_album_receipt(sent, chat_id)
+        """Send an album in reply to this message in its chat or supported Telegram topic."""
+        chat_id = self._numeric_chat_id()
+        params = Message._telegram_only_bound_topic_params(self)
+        sent = await self._bot.send_media_group(
+            chat_id, media, reply_to_message_id=self._numeric_message_id(), **params,
+        )
+        self._validate_bound_album_receipt(sent, chat_id, params.get("message_thread_id"))
         return sent
 
     async def answer_sticker(self, sticker: Path | str) -> Message:

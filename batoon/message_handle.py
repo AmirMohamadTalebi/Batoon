@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any, Literal, Self, NoReturn
 
 from .album import AlbumPhoto, AlbumVideo
-from .client import Bot, ResponseError, _check_file_reference, _check_sent_topic, _transfer_topic_params
+from .client import Bot, ResponseError, _check_file_reference, _check_sent_topic, _snapshot_media_group, _transfer_topic_params
 from .keyboard import InlineKeyboard, ReplyKeyboardMarkup, ReplyKeyboardRemove
 from .models import Chat, Message, _SendMarkup, _edit_bound_target, _ordinary_telegram_context, _reported_receipt_identity_conflicts, _validate_wire_text
 from .state import _JSONValue
@@ -270,15 +270,16 @@ class MessageHandle:
         return MessageHandle._validate_reply_receipt(self, sent, method)
 
     async def reply_media_group(self, media: Sequence[AlbumPhoto | AlbumVideo]) -> list[Message]:
-        """Reply to a saved message with a native album, without a configured topic."""
-        if self.thread_id is not None:
+        """Reply to a saved message, including a supported Telegram destination topic."""
+        if self.thread_id is not None and _snapshot_platform(self._bot) != "telegram":
             raise ValueError("Saved album replies do not support a configured topic.")
-        if not isinstance(media, Sequence) or isinstance(media, (str, bytes, bytearray, memoryview)):
-            raise TypeError("media must be a sequence of AlbumPhoto or AlbumVideo items.")
-        items = tuple(media)
+        items = _snapshot_media_group(self._bot, media)
         if not items:
             raise ValueError("Add at least one photo or video to the album.")
-        sent = await self._bot.send_media_group(self.chat_id, items, reply_to_message_id=self.message_id)
+        sent = await self._bot.send_media_group(
+            self.chat_id, items, reply_to_message_id=self.message_id,
+            **_transfer_topic_params(self._bot, self.thread_id, operation="sending a media group"),
+        )
         if type(sent) is not list or len(sent) != len(items):
             raise ResponseError("sendMediaGroup returned an unexpected message list.")
         message_ids: set[int] = set()

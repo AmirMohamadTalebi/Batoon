@@ -113,6 +113,24 @@ def _transfer_topic_params(
     return {"message_thread_id": topic}
 
 
+def _snapshot_media_group(
+    bot: object, media: Sequence[AlbumPhoto | AlbumVideo],
+) -> tuple[AlbumPhoto | AlbumVideo, ...]:
+    if not isinstance(media, Sequence) or isinstance(media, (str, bytes, bytearray, memoryview)):
+        raise TypeError("media must be a sequence of AlbumPhoto or AlbumVideo items.")
+    if _webhook_platform(bot) != "telegram":
+        return tuple(media)
+    declared_count = len(media)
+    if not 2 <= declared_count <= 10:
+        raise ValueError("Telegram media groups require 2 to 10 items.")
+    # A custom or changing Sequence can disagree with len(). Snapshot no more
+    # than one extra item, before any upload file is opened.
+    items = tuple(islice(media, 11))
+    if len(items) != declared_count:
+        raise ValueError("Telegram media group size changed or does not match the sequence.")
+    return items
+
+
 def _telegram_link_preview_options(params: dict[str, Any]) -> dict[str, Any]:
     """Translate Telegram's legacy preview flag only for typed text helpers."""
     if "disable_web_page_preview" not in params:
@@ -1897,32 +1915,21 @@ class Bot:
 
     async def send_media_group(
         self, chat_id: int | str, media: Sequence[AlbumPhoto | AlbumVideo], *,
-        reply_to_message_id: int | None = None,
+        reply_to_message_id: int | None = None, message_thread_id: int | None = None,
     ) -> list[Message]:
-        """Send a photo/video album in one request; return its messages in API order."""
+        """Send a photo/video album once; destination topics are Telegram-only."""
         self._validate_chat_id(chat_id)
         _check_reply_ids({"reply_to_message_id": reply_to_message_id})
-        if not isinstance(media, Sequence) or isinstance(media, (str, bytes, bytearray, memoryview)):
-            raise TypeError("media must be a sequence of AlbumPhoto or AlbumVideo items.")
-        telegram = getattr(self, "_platform", "bale") == "telegram"
-        if telegram:
-            declared_count = len(media)
-            if not 2 <= declared_count <= 10:
-                raise ValueError("Telegram media groups require 2 to 10 items.")
-            # A custom or changing Sequence can disagree with len(). Snapshot
-            # no more than one extra item, before any upload file is opened.
-            items = tuple(islice(media, 11))
-            if len(items) != declared_count:
-                raise ValueError("Telegram media group size changed or does not match the sequence.")
-        else:
-            items = tuple(media)
+        telegram = _webhook_platform(self) == "telegram"
+        topic_params = _transfer_topic_params(self, message_thread_id, operation="sending a media group")
+        items = _snapshot_media_group(self, media)
         reply_options: dict[str, Any] = {}
         if reply_to_message_id is not None:
             reply_options["reply_to_message_id"] = reply_to_message_id
         if telegram:
             reply_options = _telegram_reply_parameters(reply_options)
         with _prepare_album(items) as (entries, files):
-            params: dict[str, Any] = {"chat_id": chat_id, "media": entries, **reply_options}
+            params: dict[str, Any] = {"chat_id": chat_id, "media": entries, **topic_params, **reply_options}
             result = await self._private_request("sendMediaGroup", params, files=files or None)
         if not isinstance(result, list) or len(result) != len(entries):
             raise ResponseError("sendMediaGroup returned an unexpected message list.")
@@ -1939,6 +1946,9 @@ class Bot:
             if wrong_chat:
                 raise ResponseError("sendMediaGroup did not return messages from the requested destination.")
             response_chat_id = message.chat.id
+            if telegram and not _ordinary_telegram_context(self, message.raw):
+                raise ResponseError("sendMediaGroup returned a message outside the ordinary chat context.")
+            _check_sent_topic("sendMediaGroup", message.raw, message_thread_id)
             if message.message_id in message_ids:
                 raise ResponseError("sendMediaGroup returned duplicate message IDs.")
             message_ids.add(message.message_id)
