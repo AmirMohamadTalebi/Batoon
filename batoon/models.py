@@ -860,6 +860,114 @@ class ChosenInlineResult:
                    inline_message_id=inline)
 
 
+# Current documented Telegram built-in reaction glyphs, including explicit
+# emoji-presentation variants for the same glyph. Future kinds stay in raw.
+_TELEGRAM_REACTION_EMOJI = frozenset((
+    "❤", "❤️", "👍", "👎", "🔥", "🥰", "👏", "😁", "🤔", "🤯", "😱", "🤬", "😢", "🎉", "🤩", "🤮", "💩",
+    "🙏", "👌", "🕊", "🕊️", "🤡", "🥱", "🥴", "😍", "🐳", "❤‍🔥", "❤️‍🔥", "🌚", "🌭", "💯", "🤣", "⚡", "🍌", "🏆",
+    "💔", "🤨", "😐", "🍓", "🍾", "💋", "🖕", "😈", "😴", "😭", "🤓", "👻", "👨‍💻", "👀", "🎃", "🙈", "😇", "😨",
+    "🤝", "✍", "✍️", "🤗", "🫡", "🎅", "🎄", "☃", "☃️", "💅", "🤪", "🗿", "🆒", "💘", "🙉", "🦄", "😘", "💊",
+    "🙊", "😎", "👾", "🤷‍♂", "🤷‍♂️", "🤷", "🤷‍♀", "🤷‍♀️", "😡",
+))
+
+
+@dataclass(frozen=True, slots=True)
+class ReactionType:
+    """Reported Telegram reaction marker, never a payment or authorization receipt."""
+    type: Literal["emoji", "custom_emoji", "paid"] = field(repr=False)
+    emoji: str | None = field(default=None, kw_only=True, repr=False)
+    custom_emoji_id: str | None = field(default=None, kw_only=True, repr=False)
+
+    @classmethod
+    def _from_optional_dict(cls, data: object) -> Self | None:
+        if type(data) is not dict or any(type(key) is not str for key in data):
+            return None
+        kind = data.get("type")
+        if type(kind) is not str:
+            return None
+        payload = data.keys() & {"emoji", "custom_emoji_id"}
+        if kind == "emoji" and payload == {"emoji"}:
+            emoji = data["emoji"]
+            if type(emoji) is str and emoji in _TELEGRAM_REACTION_EMOJI:
+                return cls("emoji", emoji=emoji)
+        elif kind == "custom_emoji" and payload == {"custom_emoji_id"}:
+            identifier = data["custom_emoji_id"]
+            if type(identifier) is str and len(identifier) <= 128 and _valid_wire_identifier(identifier):
+                return cls("custom_emoji", custom_emoji_id=identifier)
+        elif kind == "paid" and not payload:
+            return cls("paid")
+        return None
+
+
+@dataclass(frozen=True, slots=True)
+class MessageReactionChange:
+    """Reported Telegram reaction transition, not a verified identity or payment."""
+    chat_id: int = field(repr=False)
+    message_id: int = field(repr=False)
+    date: int = field(repr=False)
+    old_reaction: tuple[ReactionType, ...] = field(repr=False)
+    new_reaction: tuple[ReactionType, ...] = field(repr=False)
+    user: User | None = field(default=None, kw_only=True, repr=False)
+    actor_chat: Chat | None = field(default=None, kw_only=True, repr=False)
+
+    @classmethod
+    def _from_optional_dict(cls, data: object) -> Self | None:
+        if type(data) is not dict or any(type(key) is not str for key in data):
+            return None
+        chat = data.get("chat")
+        message_id, date = data.get("message_id"), data.get("date")
+        if (type(chat) is not dict or any(type(key) is not str for key in chat)
+                or type(message_id) is not int or not 0 < message_id < 2**63
+                or type(date) is not int or not 0 < date < 2**63):
+            return None
+        chat_id, kind = chat.get("id"), chat.get("type")
+        if (type(chat_id) is not int or chat_id == 0 or abs(chat_id) >= 2**52
+                or type(kind) is not str or kind not in ("private", "group", "supergroup", "channel")):
+            return None
+        fields = data.keys() & {"user", "actor_chat"}
+        if len(fields) != 1:
+            return None
+        actor = data[next(iter(fields))]
+        if type(actor) is not dict or any(type(key) is not str for key in actor):
+            return None
+        actor_id = actor.get("id")
+        if type(actor_id) is not int or actor_id == 0 or abs(actor_id) >= 2**52:
+            return None
+        user = None
+        actor_chat = None
+        if "user" in fields:
+            first, is_bot = actor.get("first_name"), actor.get("is_bot")
+            if (actor_id <= 0 or type(first) is not str or not _valid_wire_identifier(first)
+                    or type(is_bot) is not bool):
+                return None
+            user = User(id=actor_id, first_name=first, is_bot=is_bot)
+        else:
+            actor_kind = actor.get("type")
+            if type(actor_kind) is not str or actor_kind not in ("private", "group", "supergroup", "channel"):
+                return None
+            actor_chat = Chat(id=actor_id, type=actor_kind)
+
+        def reactions(values: object) -> tuple[ReactionType, ...] | None:
+            if type(values) is not list or len(values) > 128:
+                return None
+            snapshot = tuple(islice(values, 129))
+            if len(snapshot) > 128:
+                return None
+            result: list[ReactionType] = []
+            for value in snapshot:
+                item = ReactionType._from_optional_dict(value)
+                if item is None:
+                    return None
+                result.append(item)
+            # Preserve the reported sequence; do not infer counts or identity.
+            return tuple(result)
+
+        old, new = reactions(data.get("old_reaction")), reactions(data.get("new_reaction"))
+        if old is None or new is None:
+            return None
+        return cls(chat_id, message_id, date, old, new, user=user, actor_chat=actor_chat)
+
+
 @dataclass(frozen=True, slots=True)
 class PollAnswer:
     """Reported Telegram answer and actor; an empty selection reports withdrawal."""
@@ -3466,7 +3574,7 @@ class Update:
             return None
         return message
 
-    def _telegram_unknown_event_body(self, lane: Literal["poll", "poll_answer", "chat_member", "my_chat_member", "chat_join_request", "inline_query", "chosen_inline_result"]) -> object:
+    def _telegram_unknown_event_body(self, lane: Literal["poll", "poll_answer", "chat_member", "my_chat_member", "chat_join_request", "inline_query", "chosen_inline_result", "message_reaction"]) -> object:
         from .client import Bot
 
         if (type(self) is not Update or type(self.raw) is not dict
@@ -3509,6 +3617,10 @@ class Update:
         """Read an explicitly bound Telegram inline selection; no edit, response or tracking occurs."""
         return ChosenInlineResult._from_optional_dict(Update._telegram_unknown_event_body(self, "chosen_inline_result"))
 
+    def telegram_message_reaction(self) -> MessageReactionChange | None:
+        """Read an explicitly bound Telegram reaction change; no reply, reaction or analytics occurs."""
+        return MessageReactionChange._from_optional_dict(Update._telegram_unknown_event_body(self, "message_reaction"))
+
     @property
     def pre_checkout_query(self) -> PreCheckoutQuery | None:
         """Read a pre-checkout event; this neither approves nor rejects it."""
@@ -3535,7 +3647,7 @@ class Update:
         if edited_message is None:
             if cls is Update and type(data) is dict:
                 for lane in ("channel_post", "edited_channel_post", "poll_answer", "poll", "chat_member",
-                             "my_chat_member", "chat_join_request", "inline_query", "chosen_inline_result"):
+                             "my_chat_member", "chat_join_request", "inline_query", "chosen_inline_result", "message_reaction"):
                     if _single_telegram_channel_lane(data, lane):
                         from .client import Bot
                         if type(bot) is Bot and bot.platform == "telegram":
