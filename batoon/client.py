@@ -337,6 +337,35 @@ _TELEGRAM_CHAT_PERMISSION_FIELDS = frozenset((
 ))
 
 
+def _check_native_telegram_chat_target(bot: object, target: object, field: str = "chat_id") -> None:
+    """Reject ambiguous native typed Telegram targets without coercion."""
+    if _webhook_platform(bot) != "telegram":
+        return
+    if type(target) is int:
+        if target == 0:
+            raise ValueError(f"{field} must not be zero.")
+        if abs(target) < 2**52:
+            return
+    elif type(target) is str:
+        # Keep supported decimal-string spellings (including leading zeros)
+        # but cap raw size and compare only the significant digits.
+        if len(target) <= 64:
+            if re.fullmatch(r"@[A-Za-z0-9_]{1,32}", target):
+                return
+            digits = target.removeprefix("-")
+            if digits.isascii() and digits.isdecimal():
+                significant = digits.lstrip("0")
+                if not significant:
+                    raise ValueError(f"{field} must not be zero.")
+                if len(significant) <= 16 and int(significant) < 2**52:
+                    return
+            if target.startswith("+") and target[1:] and all(char == "0" for char in target[1:]):
+                raise ValueError(f"{field} must not be zero.")
+    else:
+        raise TypeError(f"{field} must be a plain integer or string.")
+    raise ValueError(f"{field} must be a bounded Telegram identifier or @username.")
+
+
 def _check_telegram_member_target(chat_id: object, user_id: object) -> None:
     if type(chat_id) is int:
         if chat_id == 0 or abs(chat_id) >= 2**52:
@@ -404,6 +433,14 @@ def _matches_media_destination(target: int | str, received: int) -> bool:
     magnitude = digits.lstrip("0") or "0"
     canonical = "-" + magnitude if str.startswith(target, "-") and magnitude != "0" else magnitude
     return str(received) == canonical
+
+
+def _matches_typed_destination(bot: object, target: int | str, received: int) -> bool:
+    if _webhook_platform(bot) == "telegram" and (
+        type(received) is not int or received == 0 or abs(received) >= 2**52
+    ):
+        return False
+    return _matches_media_destination(target, received)
 
 
 def _check_topic_chat(value: object) -> None:
@@ -1006,6 +1043,9 @@ class Bot:
         self, method: str, params: dict[str, Any], *, files: dict[str, tuple[str, BinaryIO]] | None = None,
     ) -> Any:
         """Use one request without redirecting potentially private input or exposing server echoes."""
+        for field in ("chat_id", "from_chat_id"):
+            if field in params:
+                _check_native_telegram_chat_target(self, params[field], field)
         return await self._request(method, params, files=files, hide_error_description=True, block_redirects=True)
 
     async def get_me(self) -> dict[str, Any]:
@@ -1291,6 +1331,7 @@ class Bot:
         return commands
 
     async def create_forum_topic(self, chat_id: int | str, name: str) -> ForumTopic:
+        _check_native_telegram_chat_target(self, chat_id)
         _check_topic_chat(chat_id)
         _check_admin_text(name, "name", 64, empty=False, nonblank=True)
         result = await self._administrative_change("createForumTopic", chat_id=chat_id, name=name)
@@ -1305,6 +1346,7 @@ class Bot:
     async def edit_forum_topic(
         self, chat_id: int | str, message_thread_id: int, name: str,
     ) -> bool:
+        _check_native_telegram_chat_target(self, chat_id)
         _check_topic_chat(chat_id)
         _check_exact_id(message_thread_id, "message_thread_id")
         _check_admin_text(name, "name", 64, empty=True, nonblank=True)
@@ -1316,6 +1358,7 @@ class Bot:
         return result
 
     async def delete_forum_topic(self, chat_id: int | str, message_thread_id: int) -> bool:
+        _check_native_telegram_chat_target(self, chat_id)
         _check_topic_chat(chat_id)
         _check_exact_id(message_thread_id, "message_thread_id")
         result = await self._administrative_change(
@@ -1333,6 +1376,7 @@ class Bot:
         """Send a Bale wallet invoice once. This is not evidence of payment."""
         if _webhook_platform(self) == "telegram":
             raise ValueError("Typed send_invoice supports Bale wallet invoices only.")
+        _check_native_telegram_chat_target(self, chat_id)
         self._validate_chat_id(chat_id)
         params = _invoice_fields(title, description, payload, provider_token, prices)
         if photo_url is not None:
@@ -1346,7 +1390,7 @@ class Bot:
         message = Message._from_optional_dict(self, result)
         if message is None:
             raise ResponseError("sendInvoice did not return a valid message.")
-        if not _matches_media_destination(chat_id, message.chat.id):
+        if not _matches_typed_destination(self, chat_id, message.chat.id):
             raise ResponseError("sendInvoice did not return a message from the requested destination.")
         _check_sent_topic("sendInvoice", message.raw, message_thread_id)
         return message
@@ -1397,6 +1441,7 @@ class Bot:
         return transaction
 
     async def get_chat(self, chat_id: int | str) -> ChatFullInfo:
+        _check_native_telegram_chat_target(self, chat_id)
         self._validate_chat_id(chat_id)
         result = await self._private_request("getChat", {"chat_id": chat_id})
         if (
@@ -1454,6 +1499,7 @@ class Bot:
         creates_join_request: bool | None = None,
     ) -> Any:
         """Create an additional invite link; optional settings are Telegram-only."""
+        _check_native_telegram_chat_target(self, chat_id)
         self._validate_chat_id(chat_id)
         params: dict[str, Any] = {"chat_id": chat_id}
         if any(value is not None for value in (name, expire_date, member_limit, creates_join_request)):
@@ -1475,6 +1521,7 @@ class Bot:
             raise ValueError("Typed edit_chat_invite_link is available only for Telegram.")
         if type(chat_id) not in (int, str):
             raise TypeError("chat_id must be an integer or string.")
+        _check_native_telegram_chat_target(self, chat_id)
         self._validate_chat_id(chat_id)
         numeric_text = chat_id[1:] if type(chat_id) is str and chat_id[:1] in ("-", "+") else chat_id
         if chat_id == 0 or (
@@ -1496,6 +1543,7 @@ class Bot:
 
     async def revoke_chat_invite_link(self, chat_id: int | str, invite_link: str) -> Any:
         """Invalidate the supplied link and return Bale's raw replacement result."""
+        _check_native_telegram_chat_target(self, chat_id)
         self._validate_chat_id(chat_id)
         if not isinstance(invite_link, str):
             raise TypeError("invite_link must be a string.")
@@ -1506,6 +1554,7 @@ class Bot:
 
     async def export_chat_invite_link(self, chat_id: int | str) -> Any:
         """Generate a new invite link, invalidating the previous one if present."""
+        _check_native_telegram_chat_target(self, chat_id)
         self._validate_chat_id(chat_id)
         return await self._private_request("exportChatInviteLink", {"chat_id": chat_id})
 
@@ -1536,6 +1585,7 @@ class Bot:
         return result
 
     async def get_chat_member(self, chat_id: int | str, user_id: int) -> ChatMember:
+        _check_native_telegram_chat_target(self, chat_id)
         self._validate_chat_id(chat_id)
         if type(user_id) is not int:
             raise TypeError("user_id must be an integer.")
@@ -1680,9 +1730,12 @@ class Bot:
         return await self._member_admin_action("promoteChatMember", chat_id, user_id, **explicit)
 
     async def _member_admin_action(self, method: str, chat_id: int | str, user_id: int, **flags: bool) -> bool:
+        _check_native_telegram_chat_target(self, chat_id)
         self._validate_chat_id(chat_id)
         if type(user_id) is not int:
             raise TypeError("user_id must be an integer.")
+        if _webhook_platform(self) == "telegram" and not 0 < user_id < 2**52:
+            raise ValueError("user_id must be a positive Telegram identifier.")
         if any(type(value) is not bool for value in flags.values()):
             raise TypeError("Member administration flags must be booleans.")
         result = await self.call(method, chat_id=chat_id, user_id=user_id, **flags)
@@ -1691,6 +1744,7 @@ class Bot:
         return result
 
     async def get_chat_members_count(self, chat_id: int | str) -> int:
+        _check_native_telegram_chat_target(self, chat_id)
         self._validate_chat_id(chat_id)
         method = "getChatMemberCount" if _webhook_platform(self) == "telegram" else "getChatMembersCount"
         result = await self._private_request(method, {"chat_id": chat_id})
@@ -1699,6 +1753,7 @@ class Bot:
         return result
 
     async def get_chat_administrators(self, chat_id: int | str) -> list[ChatMember]:
+        _check_native_telegram_chat_target(self, chat_id)
         self._validate_chat_id(chat_id)
         result = await self._private_request("getChatAdministrators", {"chat_id": chat_id})
         if not isinstance(result, list):
@@ -1919,6 +1974,7 @@ class Bot:
 
     async def unpin_latest_chat_message(self, chat_id: int | str) -> bool:
         """Remove one pin: Bale selects the newest pinned message by its original send time."""
+        _check_native_telegram_chat_target(self, chat_id)
         self._validate_chat_id(chat_id)
         result = await self._private_request("unpinChatMessage", {"chat_id": chat_id})
         if not isinstance(result, bool):
@@ -1931,6 +1987,7 @@ class Bot:
             raise ValueError("Telegram message_id must be positive.")
 
     async def _message_action(self, method: str, chat_id: int | str, message_id: int) -> bool:
+        _check_native_telegram_chat_target(self, chat_id)
         _check_chat_target(chat_id)
         self._check_typed_message_id(message_id)
         result = await self._private_request(method, {"chat_id": chat_id, "message_id": message_id})
@@ -1952,6 +2009,7 @@ class Bot:
 
     async def unpin_all_chat_messages(self, chat_id: int | str) -> bool:
         """Remove all pins in a chat without deleting any messages."""
+        _check_native_telegram_chat_target(self, chat_id)
         self._validate_chat_id(chat_id)
         result = await self._private_request("unpinAllChatMessages", {"chat_id": chat_id})
         if not isinstance(result, bool):
@@ -1963,6 +2021,7 @@ class Bot:
         return await self._chat_admin_action("deleteChatPhoto", chat_id)
 
     async def _chat_admin_action(self, method: str, chat_id: int | str, **params: str) -> Any:
+        _check_native_telegram_chat_target(self, chat_id)
         _check_chat_target(chat_id)
         for field, value in params.items():
             _check_wire_unicode(value, field)
@@ -1974,7 +2033,9 @@ class Bot:
         message_thread_id: int | None = None,
     ) -> Message:
         """Forward a message; an explicit destination forum topic is Telegram-only."""
+        _check_native_telegram_chat_target(self, chat_id)
         _check_chat_target(chat_id)
+        _check_native_telegram_chat_target(self, from_chat_id, "from_chat_id")
         _check_chat_target(from_chat_id, "from_chat_id")
         self._check_typed_message_id(message_id)
         result = await self._private_request(
@@ -1984,7 +2045,7 @@ class Bot:
         forwarded = Message._from_optional_dict(self, result)
         if forwarded is None:
             raise ResponseError("forwardMessage did not return a message.")
-        if not _matches_media_destination(chat_id, forwarded.chat.id):
+        if not _matches_typed_destination(self, chat_id, forwarded.chat.id):
             raise ResponseError("forwardMessage did not return a message from the requested destination.")
         if not _ordinary_telegram_context(self, forwarded.raw):
             raise ResponseError("forwardMessage returned a message outside the ordinary chat context.")
@@ -1996,7 +2057,9 @@ class Bot:
         message_thread_id: int | None = None,
     ) -> int:
         """Copy to a destination, optionally a Telegram forum topic; report only the ID."""
+        _check_native_telegram_chat_target(self, chat_id)
         _check_chat_target(chat_id)
+        _check_native_telegram_chat_target(self, from_chat_id, "from_chat_id")
         _check_chat_target(from_chat_id, "from_chat_id")
         self._check_typed_message_id(message_id)
         result = await self._private_request(
@@ -2010,6 +2073,7 @@ class Bot:
 
     async def leave_chat(self, chat_id: int | str) -> bool:
         """Explicitly remove this bot from a group or channel."""
+        _check_native_telegram_chat_target(self, chat_id)
         self._validate_chat_id(chat_id)
         result = await self._private_request("leaveChat", {"chat_id": chat_id})
         if not isinstance(result, bool):
@@ -2020,6 +2084,7 @@ class Bot:
         self, chat_id: int | str, action: ChatAction, *, message_thread_id: int | None = None,
     ) -> bool:
         """Send one provider-supported status indicator; topics are Telegram-only."""
+        _check_native_telegram_chat_target(self, chat_id)
         self._validate_chat_id(chat_id)
         if not isinstance(action, str):
             raise TypeError("action must be a string.")
@@ -2055,6 +2120,7 @@ class Bot:
         Optional reply_to_message_id and message_thread_id must be integers or None.
         For an integer or ASCII numeric-string destination, the returned message must belong to that chat.
         """
+        _check_native_telegram_chat_target(self, chat_id)
         self._validate_chat_id(chat_id)
         if not isinstance(text, str):
             raise TypeError("text must be a string.")
@@ -2073,7 +2139,7 @@ class Bot:
         sent = Message._from_optional_dict(self, result)
         if sent is None:
             raise ResponseError("sendMessage did not return a message.")
-        if not _matches_media_destination(chat_id, sent.chat.id):
+        if not _matches_typed_destination(self, chat_id, sent.chat.id):
             raise ResponseError("sendMessage did not return a message from the requested destination.")
         if not _ordinary_telegram_context(self, sent.raw):
             raise ResponseError("sendMessage returned a message outside the ordinary chat context.")
@@ -2089,6 +2155,7 @@ class Bot:
             raise ValueError("Typed set_message_reaction is available only for Telegram.")
         if type(chat_id) not in (int, str):
             raise TypeError("chat_id must be an integer or string.")
+        _check_native_telegram_chat_target(self, chat_id)
         self._validate_chat_id(chat_id)
         numeric_text = chat_id[1:] if type(chat_id) is str and chat_id[:1] in ("-", "+") else chat_id
         if chat_id == 0 or (
@@ -2128,6 +2195,7 @@ class Bot:
             raise ValueError("Typed send_dice is available only for Telegram.")
         if type(chat_id) not in (int, str):
             raise TypeError("chat_id must be an integer or string.")
+        _check_native_telegram_chat_target(self, chat_id)
         self._validate_chat_id(chat_id)
         numeric_text = chat_id[1:] if type(chat_id) is str and chat_id[:1] in ("-", "+") else chat_id
         if chat_id == 0 or (
@@ -2146,7 +2214,7 @@ class Bot:
             params["reply_to_message_id"] = reply_to_message_id
         result = await self._private_request("sendDice", _telegram_reply_parameters(params))
         sent = Message._from_optional_dict(self, result)
-        if sent is None or not _matches_media_destination(chat_id, sent.chat.id):
+        if sent is None or not _matches_typed_destination(self, chat_id, sent.chat.id):
             raise ResponseError("sendDice did not return a message from the requested destination.")
         if not _ordinary_telegram_context(self, sent.raw):
             raise ResponseError("sendDice returned a message outside the ordinary Telegram context.")
@@ -2204,6 +2272,7 @@ class Bot:
             raise ValueError("Typed send_poll is available only for Telegram.")
         if type(chat_id) not in (int, str):
             raise TypeError("chat_id must be an integer or string.")
+        _check_native_telegram_chat_target(self, chat_id)
         self._validate_chat_id(chat_id)
         numeric_text = chat_id[1:] if type(chat_id) is str and chat_id[:1] in ("-", "+") else chat_id
         if chat_id == 0 or (
@@ -2241,7 +2310,7 @@ class Bot:
 
         result = await self._private_request("sendPoll", params)
         sent = Message._from_optional_dict(self, result)
-        if sent is None or not _matches_media_destination(chat_id, sent.chat.id):
+        if sent is None or not _matches_typed_destination(self, chat_id, sent.chat.id):
             raise ResponseError("sendPoll did not return a message from the requested destination.")
         if not _ordinary_telegram_context(self, sent.raw):
             raise ResponseError("sendPoll returned a message outside the ordinary Telegram context.")
@@ -2266,6 +2335,7 @@ class Bot:
             raise ValueError("Typed stop_poll is available only for Telegram.")
         if type(chat_id) not in (int, str):
             raise TypeError("chat_id must be an integer or string.")
+        _check_native_telegram_chat_target(self, chat_id)
         self._validate_chat_id(chat_id)
         numeric_text = chat_id[1:] if type(chat_id) is str and chat_id[:1] in ("-", "+") else chat_id
         if chat_id == 0 or (
@@ -2375,6 +2445,7 @@ class Bot:
         reply_markup: _ReplyMarkup | None,
     ) -> Message:
         chat_id = params["chat_id"]
+        _check_native_telegram_chat_target(self, chat_id)
         self._validate_chat_id(chat_id)
         _check_reply_ids({"reply_to_message_id": reply_to_message_id})
         if reply_to_message_id is not None:
@@ -2387,7 +2458,7 @@ class Bot:
         message = Message._from_optional_dict(self, result)
         if message is None:
             raise ResponseError(f"{method} did not return a message.")
-        if not _matches_media_destination(chat_id, message.chat.id):
+        if not _matches_typed_destination(self, chat_id, message.chat.id):
             raise ResponseError(f"{method} did not return a message from the requested destination.")
         if not _ordinary_telegram_context(self, message.raw):
             raise ResponseError(f"{method} returned a message outside the ordinary chat context.")
@@ -2405,6 +2476,7 @@ class Bot:
         reply_to_message_id: int | None = None, message_thread_id: int | None = None,
     ) -> list[Message]:
         """Send a photo/video album once; destination topics are Telegram-only."""
+        _check_native_telegram_chat_target(self, chat_id)
         self._validate_chat_id(chat_id)
         _check_reply_ids({"reply_to_message_id": reply_to_message_id})
         telegram = _webhook_platform(self) == "telegram"
@@ -2428,7 +2500,7 @@ class Bot:
             if message is None:
                 raise ResponseError("sendMediaGroup returned an invalid message.")
             # Even for a username, every receipt must describe the same chat.
-            wrong_chat = (not _matches_media_destination(chat_id, message.chat.id)
+            wrong_chat = (not _matches_typed_destination(self, chat_id, message.chat.id)
                           if response_chat_id is None else message.chat.id != response_chat_id)
             if wrong_chat:
                 raise ResponseError("sendMediaGroup did not return messages from the requested destination.")
@@ -2652,6 +2724,7 @@ class Bot:
         self, method: str, field: str, chat_id: int | str,
         media: Path | str, params: dict[str, Any],
     ) -> Message:
+        _check_native_telegram_chat_target(self, chat_id)
         self._validate_chat_id(chat_id)
         _check_reply_ids(params)
         if _webhook_platform(self) == "telegram":
@@ -2676,7 +2749,7 @@ class Bot:
         message = Message._from_optional_dict(self, result)
         if message is None:
             raise ResponseError(f"{method} did not return a message.")
-        if not _matches_media_destination(chat_id, message.chat.id):
+        if not _matches_typed_destination(self, chat_id, message.chat.id):
             raise ResponseError(f"{method} did not return a message from the requested destination.")
         if not _ordinary_telegram_context(self, message.raw):
             raise ResponseError(f"{method} returned a message outside the ordinary chat context.")
