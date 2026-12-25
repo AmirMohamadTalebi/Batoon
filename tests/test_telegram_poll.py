@@ -1,6 +1,8 @@
 """Deferred, mock-only checks of reported Telegram poll snapshots."""
 from dataclasses import FrozenInstanceError
+from itertools import islice
 import unittest
+from unittest.mock import patch
 
 import httpx
 import batoon as bt
@@ -76,6 +78,34 @@ class TelegramPollTests(unittest.IsolatedAsyncioTestCase):
                          (None, None))
         self.assertIsNone(self.message(self.bale, poll=poll_payload()).poll)
         self.assertFalse(bt.filters.poll.matches(self.message(self.bale, poll=poll_payload())))
+
+    async def test_bounded_snapshot_rechecks_growth_and_preserves_human_text(self):
+        raw = poll_payload(question="  Question / title\nline two  ", options=[
+            {"text": "  First /\nsecond  ", "voter_count": 0},
+        ] * 128, correct_option_ids=[0])
+        message = self.message(self.telegram, poll=raw)
+        self.assertEqual(len(message.poll.options), 128)
+        self.assertEqual(message.poll.question, raw["question"])
+        self.assertEqual(message.poll.options[0].text, raw["options"][0]["text"])
+
+        def grow_options(values, limit):
+            if values is raw["options"]:
+                values.append({"text": "Added", "voter_count": 0})
+            return islice(values, limit)
+
+        with patch("batoon.models.islice", side_effect=grow_options):
+            self.assertIsNone(message.poll)
+        raw["options"].pop()
+
+        def grow_indices(values, limit):
+            if values is raw["correct_option_ids"]:
+                values.extend(range(129))
+            return islice(values, limit)
+
+        with patch("batoon.models.islice", side_effect=grow_indices):
+            report = message.poll
+            self.assertIsNotNone(report)
+            self.assertIsNone(report.correct_option_ids)
 
     async def test_hostile_mapping_keys_do_not_trigger_lookup(self):
         class HostileKey:

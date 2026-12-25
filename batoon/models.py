@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable, Iterator, Sequence
 from dataclasses import dataclass, field
 from enum import Enum
+from itertools import islice
 import json
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, Self, TypeVar, get_args, overload, NoReturn
@@ -254,8 +255,13 @@ class Poll:
             or type(kind) is not str or kind not in ("regular", "quiz")
         ):
             return None
+        # A caller-visible raw list could change after len(). Validate only a
+        # detached bounded snapshot, including one extra element to detect growth.
+        option_snapshot = tuple(islice(options, 129))
+        if not 1 <= len(option_snapshot) <= 128:
+            return None
         parsed: list[PollOption] = []
-        for option in options:
+        for option in option_snapshot:
             if type(option) is not dict or any(type(key) is not str for key in option):
                 return None
             text, voters = option.get("text"), option.get("voter_count")
@@ -270,10 +276,12 @@ class Poll:
         # or malformed metadata in raw instead of deriving an answer from counts.
         indices = data.get("correct_option_ids")
         correct = None
-        if (kind == "quiz" and type(indices) is list and 1 <= len(indices) <= len(parsed)
-                and all(type(index) is int and 0 <= index < len(parsed) for index in indices)
-                and len(set(indices)) == len(indices)):
-            correct = tuple(indices)
+        if kind == "quiz" and type(indices) is list and 1 <= len(indices) <= len(parsed):
+            snapshot = tuple(islice(indices, 129))
+            if (1 <= len(snapshot) <= len(parsed)
+                    and all(type(index) is int and 0 <= index < len(parsed) for index in snapshot)
+                    and len(set(snapshot)) == len(snapshot)):
+                correct = snapshot
         return cls(identifier, question, tuple(parsed), count, closed, anonymous, kind,
                    correct_option_ids=correct)
 
