@@ -21,7 +21,7 @@ import httpx
 from ._upload import _open_upload_stream
 from .keyboard import InlineKeyboard, ReplyKeyboardMarkup, ReplyKeyboardRemove
 from .models import (
-    BotCommand, ChatFullInfo, ChatMember, File, ForumTopic, Message, Poll, Transaction, Update, User, WebhookInfo,
+    BotCommand, ChatFullInfo, ChatMember, File, ForumTopic, Message, Poll, ReactionType, Transaction, Update, User, WebhookInfo,
     _TELEGRAM_DICE_MAX, _TELEGRAM_REACTION_EMOJI, _check_bound_telegram_context_params,
     _is_http_file_url, _ordinary_telegram_context, _raw_update_problem,
 )
@@ -665,6 +665,21 @@ def _telegram_command_scope(bot: object, scope: dict[str, Any] | None) -> dict[s
         if type(user_id) is not int or not 0 < user_id < 2**52:
             raise ValueError("Command scope user_id must be a positive Telegram integer ID.")
     return {"scope": snapshot}
+
+
+def _telegram_available_reactions(values: object) -> tuple[ReactionType, ...] | None:
+    if type(values) is not list or len(values) > 128:
+        return None
+    snapshot = tuple(islice(values, 129))
+    if len(snapshot) > 128:
+        return None
+    parsed: list[ReactionType] = []
+    for value in snapshot:
+        item = ReactionType._from_optional_dict(value)
+        if item is None:
+            return None
+        parsed.append(item)
+    return tuple(parsed)
 
 
 def _telegram_live_location_options(
@@ -1352,7 +1367,18 @@ class Bot:
             or not isinstance(result.get("type"), str)
         ):
             raise ResponseError("getChat did not return a valid chat.")
-        if type(chat_id) is int and result["id"] != chat_id:
+        telegram = _webhook_platform(self) == "telegram"
+        if telegram and (
+            result["id"] == 0 or abs(result["id"]) >= 2**52
+            or type(result["type"]) is not str
+            or result["type"] not in ("private", "group", "supergroup", "channel")
+        ):
+            raise ResponseError("getChat did not return a valid Telegram chat.")
+        wrong_chat = (
+            not _matches_media_destination(chat_id, result["id"]) if telegram
+            else type(chat_id) is int and result["id"] != chat_id
+        )
+        if wrong_chat:
             raise ResponseError("getChat did not return the requested chat.")
         photo = result.get("photo")
         if isinstance(photo, dict):
@@ -1368,14 +1394,20 @@ class Bot:
                 ):
                     raise ResponseError("getChat returned invalid chat photo identifiers.")
         chat = ChatFullInfo.from_dict(result)
-        if getattr(self, "_platform", "bale") == "telegram":
+        if telegram:
             linked_id = result.get("linked_chat_id")
             # Telegram supplies a bounded integer, unlike Bale's string. Keep
             # the public model type and original raw response unchanged.
             linked_text = str(linked_id) if (
                 type(linked_id) is int and linked_id != 0 and abs(linked_id) < 2**52
             ) else None
-            chat = replace(chat, linked_chat_id=linked_text)
+            forum, direct = result.get("is_forum"), result.get("is_direct_messages")
+            chat = replace(
+                chat, linked_chat_id=linked_text,
+                available_reactions=_telegram_available_reactions(result.get("available_reactions")),
+                is_forum=forum if type(forum) is bool else None,
+                is_direct_messages=direct if type(direct) is bool else None,
+            )
         return chat
 
     async def create_chat_invite_link(self, chat_id: int | str) -> Any:

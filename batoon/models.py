@@ -1168,6 +1168,10 @@ class ChatFullInfo(Chat):
     invite_link: str | None = field(default=None, repr=False)
     linked_chat_id: str | None = field(default=None, repr=False)
     raw: dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
+    # Native Telegram getChat metadata: absent/malformed remains unknown.
+    available_reactions: tuple[ReactionType, ...] | None = field(default=None, kw_only=True, repr=False)
+    is_forum: bool | None = field(default=None, kw_only=True)
+    is_direct_messages: bool | None = field(default=None, kw_only=True)
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> Self:
