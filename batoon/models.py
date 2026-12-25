@@ -17,6 +17,11 @@ if TYPE_CHECKING:
     from .file_download_batch import FileDownloadBatch
 
 
+def _is_telegram_bot(bot: object) -> bool:
+    platform = getattr(bot, "_platform", "bale")
+    return type(platform) is str and platform == "telegram"
+
+
 _SendMarkup = InlineKeyboard | ReplyKeyboardMarkup | ReplyKeyboardRemove | dict[str, Any]
 _MediaKind = Literal["photo", "video", "document", "audio", "voice", "animation", "sticker"]
 _MediaDownloadTargetT = TypeVar("_MediaDownloadTargetT", bound=tuple[Path | str, int])
@@ -1847,6 +1852,8 @@ class Message:
         self._set_bound_topic_default(params)
         if "reply_to_message_id" not in params:
             params["reply_to_message_id"] = self._numeric_message_id()
+        elif _is_telegram_bot(self._bot):
+            self._numeric_message_id()
 
     def _numeric_chat_id(self) -> int:
         if type(self.chat.id) is not int:
@@ -1991,8 +1998,11 @@ class Message:
 
     def _prepare_media_params(self, params: dict[str, Any], *, reply: bool) -> dict[str, Any]:
         self._set_bound_topic_default(params)
-        if reply and "reply_to_message_id" not in params:
-            params["reply_to_message_id"] = self._numeric_message_id()
+        if reply:
+            if "reply_to_message_id" not in params:
+                params["reply_to_message_id"] = self._numeric_message_id()
+            elif _is_telegram_bot(self._bot):
+                self._numeric_message_id()
         self._validate_bound_destination_params(params)
         caption = params.get("caption")
         if caption is not None:
@@ -2174,6 +2184,8 @@ class Message:
     def _numeric_message_id(self) -> int:
         if type(self.message_id) is not int:
             raise TypeError("This message requires an integer message ID.")
+        if self.message_id <= 0 and _is_telegram_bot(self._bot):
+            raise ValueError("Telegram message actions require a positive message ID.")
         return self.message_id
 
     async def answer_contact(
@@ -2374,13 +2386,14 @@ class CallbackQuery:
         """Return a usable attached message, not Telegram's inaccessible placeholder."""
         attachment = self.raw.get("message")
         if issubclass(type(attachment), dict):
-            platform = getattr(self._bot, "_platform", "bale")
-            if type(platform) is str and platform == "telegram":
+            if _is_telegram_bot(self._bot):
                 # Telegram Message requires a positive integer timestamp;
                 # zero is the InaccessibleMessage sentinel. Missing or
                 # malformed timestamps cannot prove a usable attachment.
                 date = dict.get(attachment, "date")
-                if type(date) is not int or date <= 0:
+                message_id = dict.get(attachment, "message_id")
+                if (type(date) is not int or date <= 0
+                        or type(message_id) is not int or message_id <= 0):
                     return None
         return Message._from_optional_dict(self._bot, attachment)
 

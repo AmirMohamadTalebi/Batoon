@@ -103,6 +103,8 @@ def _receipt(result: object, *, index: int, bot: Bot, chat_id: int, topic: int |
     message_id = result.message_id
     if type(message_id) is not int or not -(2 ** 63) <= message_id < 2 ** 63:
         raise ResponseError("Text send batch returned an invalid message ID.")
+    if message_id <= 0 and bot.platform == "telegram":
+        raise ResponseError("Text send batch did not receive a usable Telegram message ID.")
     # Native send_text already checks the requested destination/topic. Check
     # minimal receipt consistency too before exposing saved address metadata.
     raw = result.raw
@@ -146,6 +148,8 @@ class TextSendBatch:
         chat = _address_id(chat_id)
         topic = None if thread_id is None else _address_id(thread_id)
         reply = None if reply_to_message_id is None else _address_id(reply_to_message_id)
+        if reply is not None and reply <= 0 and bot.platform == "telegram":
+            raise ValueError("Telegram text send batch reply_to_message_id must be positive.")
         parts = _parts_snapshot(texts)
         self._lock = Lock()
         self._bot = bot
@@ -175,6 +179,8 @@ class TextSendBatch:
         chat = _address_id(chat_id)
         topic = None if thread_id is None else _address_id(thread_id)
         reply = None if reply_to_message_id is None else _address_id(reply_to_message_id)
+        if reply is not None and reply <= 0 and bot.platform == "telegram":
+            raise ValueError("Telegram text send batch reply_to_message_id must be positive.")
         parts = split_text(text, max_chars=max_chars, max_utf8_bytes=max_utf8_bytes,
                            max_utf16_units=max_utf16_units)
         if reply is None:

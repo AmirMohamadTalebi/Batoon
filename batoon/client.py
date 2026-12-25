@@ -88,6 +88,9 @@ def _telegram_reply_parameters(params: dict[str, Any]) -> dict[str, Any]:
         if reply_id is None:
             raise ValueError("allow_sending_without_reply requires a reply_to_message_id.")
     if reply_id is not None:
+        _check_exact_id(reply_id, "reply_to_message_id")
+        if reply_id <= 0:
+            raise ValueError("Telegram reply_to_message_id must be positive.")
         reply_parameters: dict[str, Any] = {"message_id": reply_id}
         if allow is not None:
             reply_parameters["allow_sending_without_reply"] = allow

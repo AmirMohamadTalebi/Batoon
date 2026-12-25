@@ -7,7 +7,7 @@ import struct
 from dataclasses import dataclass
 from typing import Literal, NoReturn
 
-from .models import Chat, Message
+from .models import Chat, Message, _is_telegram_bot
 
 _ChangedField = Literal["text", "caption"]
 _RevisionStatus = Literal["unknown", "unchanged", "changed"]
@@ -135,6 +135,8 @@ class MessageRevisionTracker:
             raise TypeError("Native message and destination metadata are required.")
         chat_id = _identifier(message.chat_id)
         message_id = _identifier(message.message_id)
+        if message_id <= 0 and _is_telegram_bot(message._bot):
+            raise ValueError("Telegram message history requires a positive message ID.")
         raw = message.raw
         if "message_id" in raw and _identifier(raw["message_id"]) != message_id:
             raise ValueError("Contradictory reported message identifier.")
