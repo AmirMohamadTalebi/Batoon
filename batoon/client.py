@@ -366,7 +366,8 @@ class FileTooLargeError(BatoonError):
         super().__init__(f"File download exceeded the {max_size}-byte limit.")
 
 
-def _is_webhook_endpoint(url: str) -> bool:
+def _is_webhook_endpoint(url: str, *, platform: Literal["bale", "telegram"] = "bale") -> bool:
+    _validate_bot_platform(platform)
     # urlsplit removes some controls before splitting and accepts fragments/userinfo.
     # Validate the original text so the exact outgoing value cannot differ from it.
     if (not url or "\\" in url or "#" in url
@@ -382,16 +383,18 @@ def _is_webhook_endpoint(url: str) -> bool:
             suffix = parsed.netloc.partition("]")[2]
             if suffix and not suffix.startswith(":"):
                 return False
-        return parsed.port in (None, 443, 88)
+        supported_ports = (None, 443, 80, 88, 8443) if platform == "telegram" else (None, 443, 88)
+        return parsed.port in supported_ports
     except ValueError:
         return False
 
 
-def _webhook_info(result: object) -> WebhookInfo:
+def _webhook_info(result: object, *, platform: Literal["bale", "telegram"] = "bale") -> WebhookInfo:
+    _validate_bot_platform(platform)
     url = result.get("url") if isinstance(result, dict) else None
-    if not isinstance(url, str) or (url != "" and not _is_webhook_endpoint(url)):
+    if not isinstance(url, str) or (url != "" and not _is_webhook_endpoint(url, platform=platform)):
         raise ResponseError("getWebhookInfo did not return a valid webhook URL string.")
-    return WebhookInfo(url=url)
+    return WebhookInfo(url=url, platform=platform)
 
 
 def _validated_update_batch(result: object) -> list[dict[str, Any]]:
@@ -488,6 +491,20 @@ def _validated_bot_token(token: str) -> str:
 def _validate_bot_platform(platform: Literal["bale", "telegram"]) -> None:
     if type(platform) is not str or platform not in ("bale", "telegram"):
         raise ValueError("Bot platform must be 'bale' or 'telegram'.")
+
+
+def _webhook_platform(bot: object) -> Literal["bale", "telegram"]:
+    # Native bots select a platform at construction. Read the stored value from
+    # Bot's instance dictionary without invoking a subclass property/override.
+    # Structural adapters and legacy subclasses that omit it remain Bale-only.
+    if not issubclass(type(bot), Bot):
+        return "bale"
+    storage = Bot.__dict__["__dict__"].__get__(bot, Bot)
+    for key, value in dict.items(storage):
+        if type(key) is str and key == "_platform":
+            _validate_bot_platform(value)
+            return "telegram" if value == "telegram" else "bale"
+    return "bale"
 
 
 class Bot:
@@ -779,11 +796,14 @@ class Bot:
         """
         if not isinstance(url, str):
             raise TypeError("Webhook URL must be a string.")
-        if url != "" and not _is_webhook_endpoint(url):
+        platform = _webhook_platform(self)
+        if url != "" and not _is_webhook_endpoint(url, platform=platform):
+            if platform == "telegram":
+                raise ValueError("Webhook URL must use HTTPS on port 443, 80, 88 or 8443, without credentials or fragments.")
             raise ValueError("Webhook URL must use HTTPS on port 443 or 88, without credentials or fragments.")
         params = {"url": url}
         if secret_token is not None:
-            if self._platform != "telegram":
+            if platform != "telegram":
                 raise ValueError("Webhook secret_token is available only for Telegram.")
             if url == "":
                 raise ValueError("Webhook secret_token requires a nonempty endpoint.")
@@ -799,7 +819,8 @@ class Bot:
 
     async def get_webhook_info(self) -> WebhookInfo:
         """Return the webhook status without changing delivery mode."""
-        return _webhook_info(await self._private_request("getWebhookInfo", {}))
+        platform = _webhook_platform(self)
+        return _webhook_info(await self._private_request("getWebhookInfo", {}), platform=platform)
 
     async def delete_webhook(self) -> bool:
         """Remove the webhook explicitly; do not start polling."""

@@ -103,8 +103,13 @@ class WebhookDeliveryReport:
 
 @dataclass(frozen=True, slots=True)
 class WebhookInfo:
-    """Status returned by the Bale getWebhookInfo method."""
+    """Status returned by getWebhookInfo on the selected bot platform."""
     url: str = field(repr=False)
+    platform: Literal["bale", "telegram"] = field(default="bale", kw_only=True, repr=False)
+
+    def __post_init__(self) -> None:
+        from .client import _validate_bot_platform
+        _validate_bot_platform(self.platform)
 
     @property
     def is_active(self) -> bool:
@@ -117,18 +122,19 @@ class WebhookInfo:
         None means no configured webhook is expected. No network request,
         endpoint normalization, reachability check or delivery verification.
         """
-        from .client import _is_webhook_endpoint
+        from .client import _is_webhook_endpoint, _validate_bot_platform
 
+        _validate_bot_platform(self.platform)
         if expected_url is not None:
             if type(expected_url) is not str:
                 raise TypeError("Expected webhook URL must be a plain string or None.")
-            if len(expected_url) > _MAX_WEBHOOK_CHECK_CHARS or not _is_webhook_endpoint(expected_url):
+            if len(expected_url) > _MAX_WEBHOOK_CHECK_CHARS or not _is_webhook_endpoint(expected_url, platform=self.platform):
                 raise ValueError("Expected webhook URL must be a valid bounded HTTPS endpoint.")
         reported = getattr(self, "url", None)
         status: _WebhookDeliveryStatus
         if (
             type(reported) is not str or len(reported) > _MAX_WEBHOOK_CHECK_CHARS
-            or (reported != "" and not _is_webhook_endpoint(reported))
+            or (reported != "" and not _is_webhook_endpoint(reported, platform=self.platform))
         ):
             status = "reported_invalid"
         elif reported == "":

@@ -12,7 +12,7 @@ from typing import Any, Literal, Protocol, TypedDict, TypeVar, cast, overload
 from . import filters as _filters
 from .client import (APIError, Bot, NetworkError, ResponseError, _add_cleanup_note,
                      _NATIVE_BOT_CALL, _NATIVE_BOT_GET_ME, _NATIVE_BOT_REQUEST,
-                     _validated_update_batch, _webhook_info)
+                     _validated_update_batch, _webhook_info, _webhook_platform)
 from .filters import MessageFilter, _command_target_parts, _is_bare_username, _is_local_command_token
 from .keyboard import InlineButton, InlineKeyboard, InlineRow, _check_callback_data
 from .inline_keyboard_snapshot import _TextParser, _MAX_ROWS, _MAX_BUTTONS
@@ -1265,7 +1265,8 @@ async def _poll_loop(
     sqlite_writer = type(persist) is MethodType and (
         persist.__func__ is SQLiteOffsetStore.advance or persist.__func__ is SQLiteOffsetStore.save
     )
-    if _webhook_info(await _polling_request(bot, "getWebhookInfo")).is_active:
+    platform = _webhook_platform(bot)
+    if _webhook_info(await _polling_request(bot, "getWebhookInfo"), platform=platform).is_active:
         raise RuntimeError("Disable the active webhook before starting polling.")
 
     username = _polling_username(await _polling_request(bot, "getMe"))

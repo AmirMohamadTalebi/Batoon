@@ -237,3 +237,108 @@ class TelegramPreviewTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(requests[-1], ("api.telegram.org", "setWebhook", {
                 "url": endpoint, "secret_token": secret,
             }))
+
+    async def test_webhook_ports_follow_platform_for_registration_status_and_polling(self):
+        requests = []
+        current = {"url": ""}
+
+        def fake_api(request):
+            operation = request.url.path.rsplit("/", 1)[-1]
+            requests.append((request.url.host, operation, json.loads(request.content)))
+            if operation == "setWebhook":
+                return httpx.Response(200, json={"ok": True, "result": True})
+            if operation == "getWebhookInfo":
+                return httpx.Response(200, json={"ok": True, "result": {"url": current["url"]}})
+            self.fail("An active or malformed webhook must not reach getMe or getUpdates.")
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(fake_api), trust_env=False) as http:
+            bale = bt.Bot("BALE_SYNTHETIC", http_client=http)
+            telegram = bt.Bot("10:TG_SYNTHETIC", http_client=http, platform="telegram")
+            for endpoint in ("https://example.invalid/hooks", "https://example.invalid:443/hooks",
+                             "https://example.invalid:88/hooks", "https://example.invalid:80/hooks",
+                             "https://example.invalid:8443/hooks"):
+                current["url"] = endpoint
+                self.assertTrue(await telegram.set_webhook(endpoint))
+                info = await telegram.get_webhook_info()
+                self.assertEqual(info, bt.WebhookInfo(endpoint, platform="telegram"))
+                self.assertTrue(info.is_active)
+                self.assertTrue(info.check_delivery(endpoint).matches)
+                self.assertEqual(info.check_delivery().status, "unexpected_webhook")
+                self.assertNotIn(endpoint, repr(info))
+                with self.assertRaisesRegex(RuntimeError, "active webhook"):
+                    await bt.start_polling(telegram, bt.Router())
+                self.assertEqual(requests[-3:], [
+                    ("api.telegram.org", "setWebhook", {"url": endpoint}),
+                    ("api.telegram.org", "getWebhookInfo", {}),
+                    ("api.telegram.org", "getWebhookInfo", {}),
+                ])
+
+            for endpoint in ("https://example.invalid:80/hooks", "https://example.invalid:8443/hooks"):
+                before = len(requests)
+                with self.assertRaisesRegex(ValueError, "443 or 88"):
+                    await bale.set_webhook(endpoint)
+                self.assertEqual(len(requests), before)
+                self.assertEqual(bt.WebhookInfo(endpoint).check_delivery().status, "reported_invalid")
+                with self.assertRaises(ValueError):
+                    bt.WebhookInfo("").check_delivery(endpoint)
+                current["url"] = endpoint
+                with self.assertRaises(bt.ResponseError):
+                    await bale.get_webhook_info()
+                with self.assertRaises(bt.ResponseError):
+                    await bt.start_polling(bale, bt.Router())
+                self.assertEqual(requests[-2:], [
+                    ("tapi.bale.ai", "getWebhookInfo", {}),
+                    ("tapi.bale.ai", "getWebhookInfo", {}),
+                ])
+
+            for invalid in ("http://example.invalid:80/hooks", "https://example.invalid:81/hooks",
+                            "https://user:pw@example.invalid:8443/hooks",
+                            "https://example.invalid:8443/hooks#private"):
+                before = len(requests)
+                with self.assertRaises(ValueError):
+                    await telegram.set_webhook(invalid)
+                self.assertEqual(len(requests), before)
+                self.assertEqual(bt.WebhookInfo(invalid, platform="telegram").check_delivery().status, "reported_invalid")
+                current["url"] = invalid
+                with self.assertRaises(bt.ResponseError):
+                    await telegram.get_webhook_info()
+                with self.assertRaises(bt.ResponseError):
+                    await bt.start_polling(telegram, bt.Router())
+                self.assertEqual(requests[-2:], [
+                    ("api.telegram.org", "getWebhookInfo", {}),
+                    ("api.telegram.org", "getWebhookInfo", {}),
+                ])
+
+            current["url"] = ""
+            inactive = await telegram.get_webhook_info()
+            self.assertFalse(inactive.is_active)
+            self.assertTrue(inactive.check_delivery().matches)
+            before = len(requests)
+            telegram._platform = "unknown"
+            for action in (lambda: telegram.set_webhook(""), telegram.get_webhook_info,
+                           lambda: bt.start_polling(telegram, bt.Router())):
+                with self.assertRaisesRegex(ValueError, "platform"):
+                    await action()
+            self.assertEqual(len(requests), before)
+        for provider in ("unknown", "Telegram", None, True, 1):
+            with self.assertRaisesRegex(ValueError, "platform"):
+                bt.WebhookInfo("", platform=provider)
+
+    async def test_webhook_port_legacy_bot_adapter_does_not_read_platform_descriptor(self):
+        class LegacyBot(bt.Bot):
+            def __init__(self):
+                pass
+
+            @property
+            def _platform(self):
+                raise AssertionError("must not access a custom platform descriptor")
+
+            async def _private_request(self, method, params):
+                return {"url": "https://example.invalid:88/hooks"}
+
+        legacy = LegacyBot()
+        info = await legacy.get_webhook_info()
+        self.assertEqual(info, bt.WebhookInfo("https://example.invalid:88/hooks"))
+        self.assertTrue(info.check_delivery(info.url).matches)
+        with self.assertRaisesRegex(ValueError, "443 or 88"):
+            await legacy.set_webhook("https://example.invalid:8443/hooks")
