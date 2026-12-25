@@ -23,6 +23,8 @@ Batoon کتابخانه‌ای ناهمگام برای ساخت بازو (ربا
 
 **ساده برای شروع، قدرتمند برای توسعه.**
 
+این نسخه گزینهٔ آزمایشی تلگرام را هم در اختیار توسعه‌دهنده می‌گذارد: می‌توانید با همان ساختار App و Router پروژه‌ای برای Telegram بسازید. برای انتخاب بستر، تفاوت‌ها و مواردی که هنوز پشتیبانی نمی‌شوند، [راهنمای تلگرام](https://mintra.ir/telegram/) را بخوانید؛ این قابلیت به معنای پوشش کامل یا تأیید سرویس واقعی تلگرام نیست.
+
 | قابلیت | چه کاری انجام می‌دهد؟ |
 | --- | --- |
 | [فرمان‌ها و Router](https://mintra.ir/routing/) | پاسخ به فرمان‌ها، دسته‌بندی پیام‌ها و جداسازی بخش‌های پروژه |
@@ -123,7 +125,7 @@ Batoon تحت [Batoon License 1.0](LICENSE) منتشر می‌شود؛ مجوز 
 
 ## English
 
-Batoon is an async Python SDK for building bots on **Bale**. It supports command and callback routing, message and media helpers, keyboards, polling/webhooks, and optional SQLite state. Requires **Python 3.11+**.
+Batoon is an async Python SDK for building bots on **Bale**. It supports command and callback routing, message and media helpers, keyboards, polling/webhooks, and optional SQLite state. Requires **Python 3.11+**. This beta also offers opt-in, experimental Telegram support through the common App and Router APIs; see the [Telegram guide](https://mintra.ir/telegram/) for platform differences and limitations. Full live Telegram compatibility is not claimed.
 
 - **Get started:** choose an installation method for the version you need, or use the matching source checkout with the commands above. Follow the [offline start exercise](https://mintra.ir/quickstart/#cli-init-with-test), which uses synthetic events without a real token or Bale connection.
 - **Package status:** check the [releases page](https://mintra.ir/releases/) for the current publication status and exact package version. PyPI, wheel and offline ZIP installation guides apply when the corresponding version or artifact is available. Check your installed version with `python -m batoon --version`.
