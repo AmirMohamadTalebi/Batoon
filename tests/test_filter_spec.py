@@ -80,6 +80,19 @@ class SpecTests(unittest.TestCase):
                          .matches(SimpleNamespace(text="e\u0301!")))
         self.assertFalse(bt.FilterSpec.text_ends_with("👋").compile().matches(SimpleNamespace(text="👋🏽")))
 
+    def test_exact_supergroup_and_group_specs_remain_distinct(self):
+        for kind in ("group", "supergroup"):
+            spec = bt.FilterSpec.from_dict(doc(typ(kind)))
+            restored = bt.FilterSpec.from_json(spec.to_json())
+            self.assertEqual(restored, spec)
+            for actual in (None, "private", "group", "channel", "supergroup", "Supergroup"):
+                message = SimpleNamespace(chat=SimpleNamespace(type=actual))
+                self.assertEqual(restored.compile().matches(message), actual == kind)
+        union = bt.FilterSpec.from_dict(doc({"op": "or", "children": [typ("group"), typ("supergroup")]}))
+        for actual in ("group", "supergroup", "channel"):
+            self.assertEqual(union.compile().matches(SimpleNamespace(chat=SimpleNamespace(type=actual))),
+                             actual in ("group", "supergroup"))
+
     def test_short_circuit_in_declared_order_and_no_evaluation_during_compile(self):
         class NoChat:
             text = "x"
@@ -101,7 +114,7 @@ class SpecTests(unittest.TestCase):
         bad = [None, {}, doc({}), doc({"op":"all"}), doc({"op":"python","value":"private-value"}),
                doc(exact("")), doc(contains("")), doc(exact("x"*513)), doc(exact("\ud800")),
                doc(exact("ok",ignore_case=1)), doc({**contains("x"),"handler":boom}),
-               doc(typ("supergroup")), doc(typ("")), doc({"op":"not","children":[]}),
+               doc(typ("future-type")), doc(typ("Supergroup")), doc(typ("")), doc({"op":"not","children":[]}),
                doc({"op":"and","children":[]}), doc({"op":"or","children":(exact("x"),)}),
                {"schema_version": True, "filter":exact("a")}, {"schema_version": 2,"filter":exact("a")},
                {**doc(exact("a")), "token":"private-value"}, doc(boom),

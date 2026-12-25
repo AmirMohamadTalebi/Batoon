@@ -132,7 +132,7 @@ class WorkflowCapabilitiesTests(unittest.TestCase):
         preview = plan([row]).preview
         limit = p["fixture"]["text"]["max_codepoints"]
         self.assertEqual(p["fixture"]["chat_type"]["choices"], f["chat_type"]["value"]["choices"])
-        self.assertEqual(set(f["chat_type"]["value"]["choices"]), {"group", "channel", "private"})
+        self.assertEqual(set(f["chat_type"]["value"]["choices"]), {"group", "channel", "private", "supergroup"})
         for text in (None, "", "س" * limit):
             for kind in p["fixture"]["chat_type"]["choices"]:
                 preview({"text": text, "chat_type": kind})

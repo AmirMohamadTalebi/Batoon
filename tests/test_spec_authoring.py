@@ -75,9 +75,12 @@ class SpecAuthoringTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "boolean"):
                     make("x", ignore_case=bad)
             self.assertEqual(len(make("🦊" * 512).to_dict()["filter"]["value"]), 512)
-        for bad in ("", " ", "Group", "supergroup", True, None, StringSubclass("group")):
+        for bad in ("", " ", "Group", "Supergroup", "future-type", True, None, StringSubclass("group")):
             with self.assertRaises(ValueError):
                 bt.FilterSpec.chat_type(bad)
+        supergroup = bt.FilterSpec.chat_type("supergroup")
+        self.assertEqual(supergroup.to_dict()["filter"], {"op": "chat_type", "value": "supergroup"})
+        self.assertEqual(bt.FilterSpec.from_json(supergroup.to_json()), supergroup)
         with self.assertRaises(ValueError):
             bt.ActionSpec.reply_text("   ")
 

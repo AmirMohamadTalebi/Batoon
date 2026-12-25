@@ -488,6 +488,9 @@ def _has_attachment(message: Message) -> bool:
 private = chat_type("private")
 group = chat_type("group")
 channel = chat_type("channel")
+supergroup = chat_type("supergroup")
+# Keep the existing group alias exact; this new alias explicitly accepts both.
+group_or_supergroup = group | supergroup
 is_command = MessageFilter(_looks_like_command)
 has_reply = MessageFilter(lambda message: message.reply_to_message is not None)
 has_thread = MessageFilter(lambda message: message.message_thread_id is not None)

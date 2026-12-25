@@ -41,6 +41,20 @@ class WorkflowSpecTests(unittest.TestCase):
         for text in (None, "", "بی‌ربط"):
             self.assertEqual(spec.preview(sample(text)), {"matched_rule":None,"action":None})
 
+    def test_local_workflow_distinguishes_group_and_supergroup(self):
+        spec = bt.WorkflowSpec.from_rules(
+            (bt.FilterSpec.chat_type("group"), bt.ActionSpec.reply_text("group")),
+            (bt.FilterSpec.chat_type("supergroup"), bt.ActionSpec.reply_text("supergroup")),
+        )
+        restored = bt.WorkflowSpec.from_json(spec.to_json())
+        self.assertEqual(restored.preview(sample("x", "group"))["matched_rule"], 1)
+        self.assertEqual(restored.preview(sample("x", "supergroup"))["matched_rule"], 2)
+        self.assertEqual(restored.preview(sample("x", "supergroup"))["action"]["text"], "supergroup")
+        self.assertEqual(restored.matching_rules(sample("x", "supergroup")), (2,))
+        self.assertIsNone(restored.preview(sample("x", "channel"))["matched_rule"])
+        with self.assertRaises(ValueError):
+            restored.preview(sample("x", "Supergroup"))
+
     def test_casefold_and_first_match_short_circuit(self):
         rules = workflow(rule({"op":"text_exact","value":"STRASSE","ignore_case":True}, "first"),
                          rule({"op":"chat_type","value":"group"}, "second"))
@@ -113,7 +127,7 @@ class WorkflowSpecTests(unittest.TestCase):
             __eq__ = __repr__ = __bool__ = __str__ = unexpected
         spec = bt.WorkflowSpec(workflow(rule({"op":"chat_type","value":"group"},"x")))
         invalid = (None, {}, {"text":"x"}, {"text":False,"chat_type":"private"},
-                   sample("x","supergroup"), sample(UnsupportedText()), sample("x"*4097),
+                   sample("x","future-type"), sample("x","Supergroup"), sample(UnsupportedText()), sample("x"*4097),
                    sample("\udfff"), {**sample("a"), "chat_id":3},
                    UntrustedDict(sample("a")), object.__new__(bt.Message),
                    {"update_id":2,"message":{"message_id":7}})

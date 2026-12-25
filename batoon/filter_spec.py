@@ -15,7 +15,7 @@ _MAX_NODES = 64
 _MAX_TEXT = 512
 _TEXT_OPS = ("text_exact", "text_contains", "text_starts_with", "text_ends_with", "web_app_data_exact")
 _GROUP_OPS = ("and", "or")
-_CHAT_TYPES = ("private", "group", "channel")
+_CHAT_TYPES = ("private", "group", "channel", "supergroup")
 _MEDIA_KINDS = get_args(_MediaKind)
 
 
@@ -238,7 +238,7 @@ class FilterSpec:
 
     @classmethod
     def chat_type(cls, value: str) -> Self:
-        """Describe a chat type match (private, group or channel)."""
+        """Describe an exact private, group, channel, or supergroup match."""
         return cls({"schema_version": 1, "filter": {"op": "chat_type", "value": value}})
 
     @classmethod

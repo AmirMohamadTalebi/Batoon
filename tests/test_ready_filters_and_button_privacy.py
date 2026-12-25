@@ -26,7 +26,8 @@ class ReadyFilterTests(unittest.TestCase):
 
     def test_chat_aliases_match_only_their_own_chat_type(self):
         filters = bt.filters
-        ready = {"private": filters.private, "group": filters.group, "channel": filters.channel}
+        ready = {"private": filters.private, "group": filters.group, "channel": filters.channel,
+                 "supergroup": filters.supergroup}
         for actual in (None, "private", "group", "channel", "supergroup", "Group"):
             for kind, filter_ in ready.items():
                 with self.subTest(actual=actual, kind=kind):
@@ -34,6 +35,9 @@ class ReadyFilterTests(unittest.TestCase):
                     self.assertIsInstance(filter_, filters.MessageFilter)
                     self.assertEqual(filter_.matches(message), actual == kind)
                     self.assertEqual(filter_.matches(message), filters.chat_type(kind).matches(message))
+            self.assertIsInstance(filters.group_or_supergroup, filters.MessageFilter)
+            self.assertEqual(filters.group_or_supergroup.matches(self.message(chat_type=actual)),
+                             actual in ("group", "supergroup"))
 
     def test_chat_type_missing_configuration_does_not_match_missing_chat_type(self):
         filters = bt.filters
