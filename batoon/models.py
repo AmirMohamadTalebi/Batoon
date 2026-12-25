@@ -6,7 +6,7 @@ from enum import Enum
 from itertools import islice
 import json
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal, Self, TypeVar, get_args, overload, NoReturn
+from typing import TYPE_CHECKING, Any, Literal, Self, TypeVar, cast, get_args, overload, NoReturn
 
 from .album import AlbumPhoto, AlbumVideo
 from .command_tokens import CommandTokens, _text_problem, _tokenize
@@ -673,6 +673,61 @@ class Chat:
             first_name=_wire_string(data.get("first_name")),
             last_name=_wire_string(data.get("last_name")),
         )
+
+
+_TelegramMemberStatus = Literal["creator", "administrator", "member", "restricted", "left", "kicked"]
+
+
+@dataclass(frozen=True, slots=True)
+class ChatMemberChange:
+    """Reported Telegram membership transition; not a current authorization decision."""
+    chat_id: int = field(repr=False)
+    actor: User = field(repr=False)
+    target_user_id: int = field(repr=False)
+    old_status: _TelegramMemberStatus = field(repr=False)
+    new_status: _TelegramMemberStatus = field(repr=False)
+    date: int = field(repr=False)
+    old_is_member: bool | None = field(default=None, kw_only=True, repr=False)
+    new_is_member: bool | None = field(default=None, kw_only=True, repr=False)
+
+    @classmethod
+    def _from_optional_dict(cls, data: object) -> Self | None:
+        if type(data) is not dict or any(type(key) is not str for key in data):
+            return None
+        chat = data.get("chat")
+        actor = data.get("from")
+        date = data.get("date")
+        if (type(chat) is not dict or any(type(key) is not str for key in chat)
+                or type(actor) is not dict or any(type(key) is not str for key in actor)
+                or type(date) is not int or not 0 < date < 2**63):
+            return None
+        chat_id, chat_type = chat.get("id"), chat.get("type")
+        actor_id, first, is_bot = actor.get("id"), actor.get("first_name"), actor.get("is_bot")
+        if (type(chat_id) is not int or chat_id == 0 or abs(chat_id) >= 2**52
+                or type(chat_type) is not str or chat_type not in ("private", "group", "supergroup", "channel")
+                or type(actor_id) is not int or not 0 < actor_id < 2**52
+                or type(first) is not str or not _valid_wire_identifier(first) or type(is_bot) is not bool):
+            return None
+
+        def member(value: object) -> tuple[int, _TelegramMemberStatus, bool | None] | None:
+            if type(value) is not dict or any(type(key) is not str for key in value):
+                return None
+            status = value.get("status")
+            user = value.get("user")
+            if (type(status) is not str or status not in get_args(_TelegramMemberStatus)
+                    or type(user) is not dict or any(type(key) is not str for key in user)):
+                return None
+            target_id = user.get("id")
+            if type(target_id) is not int or not 0 < target_id < 2**52:
+                return None
+            return target_id, cast(_TelegramMemberStatus, status), _wire_bool(value.get("is_member"))
+
+        old = member(data.get("old_chat_member"))
+        new = member(data.get("new_chat_member"))
+        if old is None or new is None or old[0] != new[0]:
+            return None
+        return cls(chat_id, User(id=actor_id, first_name=first, is_bot=is_bot), old[0],
+                   old[1], new[1], date, old_is_member=old[2], new_is_member=new[2])
 
 
 @dataclass(frozen=True, slots=True)
@@ -3168,7 +3223,7 @@ class Update:
             return None
         return message
 
-    def _telegram_poll_event_body(self, lane: Literal["poll", "poll_answer"]) -> object:
+    def _telegram_unknown_event_body(self, lane: Literal["poll", "poll_answer", "chat_member", "my_chat_member"]) -> object:
         from .client import Bot
 
         if (type(self) is not Update or type(self.raw) is not dict
@@ -3186,11 +3241,18 @@ class Update:
 
     def telegram_poll_answer(self) -> PollAnswer | None:
         """Read an explicitly bound unknown Telegram poll-answer event, without routing or I/O."""
-        return PollAnswer._from_optional_dict(Update._telegram_poll_event_body(self, "poll_answer"))
+        return PollAnswer._from_optional_dict(Update._telegram_unknown_event_body(self, "poll_answer"))
 
     def telegram_poll(self) -> Poll | None:
         """Read a separately reported Telegram poll status, without an attached Message or I/O."""
-        return Poll._from_optional_dict(Update._telegram_poll_event_body(self, "poll"))
+        return Poll._from_optional_dict(Update._telegram_unknown_event_body(self, "poll"))
+
+    def telegram_chat_member_change(self, *, own_bot: bool = False) -> ChatMemberChange | None:
+        """Read an explicitly reported membership transition; own_bot selects the reported lane only."""
+        if type(own_bot) is not bool:
+            raise TypeError("own_bot must be a boolean.")
+        lane: Literal["my_chat_member", "chat_member"] = "my_chat_member" if own_bot else "chat_member"
+        return ChatMemberChange._from_optional_dict(Update._telegram_unknown_event_body(self, lane))
 
     @property
     def pre_checkout_query(self) -> PreCheckoutQuery | None:
@@ -3217,7 +3279,7 @@ class Update:
             return cls(update_id, message, data, callback, edited_message=edited_message, _pre_checkout_bot=bot)
         if edited_message is None:
             if cls is Update and type(data) is dict:
-                for lane in ("channel_post", "edited_channel_post", "poll_answer", "poll"):
+                for lane in ("channel_post", "edited_channel_post", "poll_answer", "poll", "chat_member", "my_chat_member"):
                     if _single_telegram_channel_lane(data, lane):
                         from .client import Bot
                         if type(bot) is Bot and bot.platform == "telegram":

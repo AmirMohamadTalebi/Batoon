@@ -25,7 +25,7 @@ from .keyboard import (
     ReplyKeyboardMarkup, ReplyKeyboardRemove,
 )
 from .models import (
-    BotCommand, BotSetupField, BotSetupReport, CallbackQuery, Chat, ChatFullInfo, ChatMember, ChatPermissionName, ChatPermissionReport, ChatPhoto, Document, File,
+    BotCommand, BotSetupField, BotSetupReport, CallbackQuery, Chat, ChatFullInfo, ChatMember, ChatMemberChange, ChatPermissionName, ChatPermissionReport, ChatPhoto, Document, File,
     Animation, Audio, Sticker, Voice,
     ForwardOrigin, MessageEntity,
     Invoice, PreCheckoutQuery, SuccessfulPayment, Transaction,
@@ -82,7 +82,7 @@ __all__ = [
     "BotProfileSnapshot", "CommandMenuDiff", "CommandTokens", "CommandOptions", "CommandOptionsResult",
     "AlbumPhoto", "AlbumVideo",
     "APIError", "App", "BatoonError", "Bot", "BotCommand", "BotSetupField", "BotSetupReport", "ButtonStyle", "CallbackQuery", "Chat", "ChatAction",
-    "ChatFullInfo", "ChatMember", "ChatPermissionName", "ChatPermissionReport", "ChatPhoto", "Document", "InlineButton",
+    "ChatFullInfo", "ChatMember", "ChatMemberChange", "ChatPermissionName", "ChatPermissionReport", "ChatPhoto", "Document", "InlineButton",
     "File", "FileTooLargeError", "FileUnavailableError", "ForumTopic", "ForumTopicCreated", "MediaAttachmentInfo", "InlineKeyboard",
     "InlineRow", "KeyboardButton", "Message", "MessageRoute", "NetworkError", "AdvancingOffsetStore", "OffsetCheckpoint", "OffsetStore",
     "Animation", "Audio", "Sticker", "Voice",
