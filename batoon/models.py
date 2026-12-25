@@ -34,15 +34,18 @@ _TELEGRAM_SPECIAL_CONTEXT_FIELDS = frozenset((
 
 def _ordinary_telegram_context(bot: object, raw: object) -> bool:
     """Whether a chat/message address may be used in the ordinary bot namespace."""
-    if not _is_telegram_bot(bot):
-        return True
+    return not _is_telegram_bot(bot) or _ordinary_telegram_raw(raw)
+
+
+def _ordinary_telegram_raw(raw: object) -> bool:
+    """Provider-free validation of native ordinary address metadata."""
     # Business/guest chats may have overlapping IDs; channel direct messages
     # require a distinct topic address that ordinary bound helpers do not retain.
     # Ephemeral messages are private inside a chat; an ordinary answer would
     # risk sending publicly. Even malformed presence cannot prove an ordinary
     # chat destination.
-    if (type(raw) is not dict or any(type(key) is not str for key in raw)
-            or _TELEGRAM_SPECIAL_CONTEXT_FIELDS & raw.keys()):
+    if (type(raw) is not dict
+            or any(type(key) is not str or key in _TELEGRAM_SPECIAL_CONTEXT_FIELDS for key in raw)):
         return False
     if "chat" not in raw:
         return True  # Preserve intentionally partial ordinary receipts.
@@ -2651,26 +2654,11 @@ class Message:
 
     def _telegram_bound_topic(self) -> tuple[bool, int | None]:
         """Validate Telegram's reported bound destination before any send."""
-        Message._require_ordinary_context(self)
-        bot = Message.__dict__["_bot"].__get__(self, Message)
-        if not _is_telegram_bot(bot):
-            return False, None
-        raw = Message.__dict__["raw"].__get__(self, Message)
-        if type(raw) is not dict or any(type(key) is not str for key in raw):
-            raise ValueError("This message has invalid topic metadata.")
-        marker = raw.get("is_topic_message")
-        if "is_topic_message" in raw and marker is not True:
-            raise ValueError("This message has an invalid topic marker.")
-        thread_id = raw.get("message_thread_id")
-        if thread_id is None:
-            if marker is True:
-                raise ValueError("This topic message requires a reported topic ID.")
-            return True, None
-        if type(thread_id) is not int:
-            raise TypeError("This message requires an integer topic ID.")
-        if not 0 < thread_id < 2**63:
-            raise ValueError("This message requires a positive topic ID within range.")
-        return True, thread_id
+        if not issubclass(type(self), Message):
+            # Preserve the native descriptor requirement of this topic helper.
+            Message.__dict__["_bot"].__get__(self, Message)
+        raw = _bound_telegram_raw(self)
+        return (False, None) if raw is None else (True, _checked_telegram_topic(raw))
 
     def _set_bound_topic_default(self, params: dict[str, Any]) -> None:
         # The public accessor maps malformed data to None for inspection. Outbound
@@ -2692,25 +2680,9 @@ class Message:
             self._numeric_message_id()
 
     def _numeric_chat_id(self) -> int:
-        Message._require_ordinary_context(self)
-        telegram, raw = _telegram_identity_raw(self, Message)
-        if telegram:
-            chat = Message.__dict__["chat"].__get__(self, Message)
-            if raw is None or not issubclass(type(chat), Chat):
-                raise ValueError("This message contains invalid Telegram chat metadata.")
-            chat_id = Chat.__dict__["id"].__get__(chat, Chat)
-            if type(chat_id) is not int:
-                raise TypeError("This message requires an integer chat ID.")
-            if chat_id == 0 or abs(chat_id) >= 2**52:
-                raise ValueError("Telegram bound actions require a nonzero bounded chat ID.")
-            if "chat" in raw:
-                reported = _telegram_entity_chat(raw["chat"])
-                chat_type = Chat.__dict__["type"].__get__(chat, Chat)
-                if (reported is None or reported.id != chat_id
-                        or (chat_type is not None
-                            and (type(chat_type) is not str or chat_type != reported.type))):
-                    raise ValueError("This message contains inconsistent Telegram identifiers.")
-            return chat_id
+        raw = _bound_telegram_raw(self)
+        if raw is not None:
+            return _checked_telegram_chat_id(self, raw)
         if type(self.chat.id) is not int:
             raise TypeError("This message requires an integer chat ID.")
         return self.chat.id
@@ -3088,18 +3060,9 @@ class Message:
         return self._numeric_chat_id()
 
     def _numeric_message_id(self) -> int:
-        Message._require_ordinary_context(self)
-        telegram, raw = _telegram_identity_raw(self, Message)
-        if telegram:
-            message_id = Message.__dict__["message_id"].__get__(self, Message)
-            if type(message_id) is not int:
-                raise TypeError("This message requires an integer message ID.")
-            if not 0 < message_id < 2**63:
-                raise ValueError("Telegram message actions require a positive message ID within range.")
-            if raw is None or ("message_id" in raw and
-                               (type(raw["message_id"]) is not int or raw["message_id"] != message_id)):
-                raise ValueError("This message contains inconsistent Telegram identifiers.")
-            return message_id
+        raw = _bound_telegram_raw(self)
+        if raw is not None:
+            return _checked_telegram_message_id(self, raw)
         if type(self.message_id) is not int:
             raise TypeError("This message requires an integer message ID.")
         if self.message_id <= 0 and _is_telegram_bot(self._bot):
@@ -3715,21 +3678,87 @@ class UpdateContext:
         raise TypeError("Update contexts cannot be restored.")
 
 
+def _bound_telegram_raw(message: Message) -> dict[str, Any] | None:
+    """Validate native ordinary metadata once; None selects the legacy path."""
+    if not issubclass(type(message), Message):
+        return None
+    bot = Message.__dict__["_bot"].__get__(message, Message)
+    raw = Message.__dict__["raw"].__get__(message, Message)
+    if not _is_telegram_bot(bot):
+        return None
+    if not _ordinary_telegram_raw(raw):
+        raise ValueError("Bound helpers require an ordinary Telegram chat, not a business or guest context, direct-message topic or ephemeral message.")
+    return raw
+
+
+def _checked_telegram_chat_id(message: Message, raw: dict[str, Any]) -> int:
+    """Read coordinates from already checked native ordinary metadata."""
+    chat = Message.__dict__["chat"].__get__(message, Message)
+    if not issubclass(type(chat), Chat):
+        raise ValueError("This message contains invalid Telegram chat metadata.")
+    chat_id = Chat.__dict__["id"].__get__(chat, Chat)
+    if type(chat_id) is not int:
+        raise TypeError("This message requires an integer chat ID.")
+    if chat_id == 0 or abs(chat_id) >= 2**52:
+        raise ValueError("Telegram bound actions require a nonzero bounded chat ID.")
+    if "chat" in raw:
+        # Ordinary metadata has already established exact, plain nested keys.
+        # Comparing only coordinates avoids constructing another Chat and
+        # allocating UTF-8 bytes for optional labels that are never used here.
+        reported = raw["chat"]
+        reported_id, reported_type = reported.get("id"), reported.get("type")
+        chat_type = Chat.__dict__["type"].__get__(chat, Chat)
+        if (type(reported_id) is not int or reported_id != chat_id
+                or type(reported_type) is not str
+                or reported_type not in ("private", "group", "supergroup", "channel")
+                or (chat_type is not None
+                    and (type(chat_type) is not str or chat_type != reported_type))):
+            raise ValueError("This message contains inconsistent Telegram identifiers.")
+    return chat_id
+
+
+def _checked_telegram_message_id(message: Message, raw: dict[str, Any]) -> int:
+    message_id = Message.__dict__["message_id"].__get__(message, Message)
+    if type(message_id) is not int:
+        raise TypeError("This message requires an integer message ID.")
+    if not 0 < message_id < 2**63:
+        raise ValueError("Telegram message actions require a positive message ID within range.")
+    if "message_id" in raw and (type(raw["message_id"]) is not int or raw["message_id"] != message_id):
+        raise ValueError("This message contains inconsistent Telegram identifiers.")
+    return message_id
+
+
+def _checked_telegram_topic(raw: dict[str, Any]) -> int | None:
+    marker = raw.get("is_topic_message")
+    if "is_topic_message" in raw and marker is not True:
+        raise ValueError("This message has an invalid topic marker.")
+    thread_id = raw.get("message_thread_id")
+    if thread_id is None:
+        if marker is True:
+            raise ValueError("This topic message requires a reported topic ID.")
+        return None
+    if type(thread_id) is not int:
+        raise TypeError("This message requires an integer topic ID.")
+    if not 0 < thread_id < 2**63:
+        raise ValueError("This message requires a positive topic ID within range.")
+    return thread_id
+
+
 def _context_message_coordinates(message: object) -> tuple[int, int, int | None] | None:
     if (
         type(message) is not Message or type(message.raw) is not dict
         or type(message.chat) is not Chat or not _valid_typed_message(message)
-        or not Message._ordinary_context(message)
     ):
         return None
     if _is_telegram_bot(message._bot):
+        raw = message.raw
+        if not _ordinary_telegram_raw(raw):
+            return None
         try:
-            chat_id = Message._numeric_chat_id(message)
-            message_id = Message._numeric_message_id(message)
-            _, thread_id = Message._telegram_bound_topic(message)
+            return (_checked_telegram_chat_id(message, raw),
+                    _checked_telegram_message_id(message, raw), _checked_telegram_topic(raw))
         except (TypeError, ValueError):
             return None
-        return chat_id, message_id, thread_id
     chat_id, message_id = message.chat.id, message.message_id
     raw_id = message.raw.get("message_id", message_id)
     if type(raw_id) is not int or raw_id != message_id:
