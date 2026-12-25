@@ -1742,29 +1742,51 @@ class Bot:
         return await self._send_media("sendSticker", "sticker", chat_id, sticker, {})
 
     async def upload_sticker_file(self, user_id: int, sticker: Path) -> Any:
-        """Upload a local sticker for a pack; return Bale's raw result."""
+        """Upload a local sticker for a pack; return the provider's raw result."""
         self._check_sticker_owner(user_id)
         if not isinstance(sticker, Path):
             raise TypeError("sticker must be a pathlib.Path.")
-        if sticker.suffix.casefold() not in {".webp", ".png", ".tgs", ".webm"}:
+        suffix = sticker.suffix.casefold()
+        if suffix not in {".webp", ".png", ".tgs", ".webm"}:
             raise ValueError("sticker must have a .webp, .png, .tgs, or .webm extension.")
+        params: dict[str, Any] = {"user_id": user_id}
+        if getattr(self, "_platform", "bale") == "telegram":
+            # Use Telegram's declared format from the already required suffix.
+            # The server still validates actual image/animation/video content.
+            params["sticker_format"] = {
+                ".webp": "static", ".png": "static", ".tgs": "animated", ".webm": "video",
+            }[suffix]
         with _open_upload_file(sticker, "sticker") as stream:
             return await self._private_request(
-                "uploadStickerFile", {"user_id": user_id},
+                "uploadStickerFile", params,
                 files={"sticker": (sticker.name, stream)},
             )
 
     async def create_new_sticker_set(
         self, user_id: int, name: str, title: str, stickers: Sequence[Mapping[str, Any]],
     ) -> bool:
-        """Create a pack from 1–50 raw caller-provided Bale InputSticker objects."""
+        """Create a pack from 1–50 raw caller-provided provider InputSticker objects."""
         self._check_sticker_owner(user_id)
         self._check_sticker_set_name(name)
         _check_admin_text(title, "title", 64, empty=False, nonblank=True)
         if not isinstance(stickers, Sequence) or isinstance(stickers, (str, bytes, bytearray, memoryview)):
             raise TypeError("stickers must be a sequence of raw InputSticker objects.")
-        if not 1 <= len(stickers) <= 50:
+        count = len(stickers)
+        if not 1 <= count <= 50:
             raise ValueError("stickers must contain 1–50 raw InputSticker objects.")
+        if getattr(self, "_platform", "bale") == "telegram":
+            # A caller provides the name including the correct bot username.
+            # Check only its local shape, never guess identity or perform getMe.
+            prefix, marker, username = name.lower().rpartition("_by_")
+            if "__" in name or not prefix or not marker or not username:
+                raise ValueError("Telegram sticker set name must end with _by_<bot_username> without consecutive underscores.")
+            items = tuple(islice(stickers, 51))
+            if len(items) != count:
+                raise ValueError("Telegram sticker sequence size changed or does not match the sequence.")
+            return await self._sticker_pack_action(
+                "createNewStickerSet", user_id=user_id, name=name, title=title,
+                stickers=[self._telegram_input_sticker(sticker) for sticker in items],
+            )
         return await self._sticker_pack_action(
             "createNewStickerSet", user_id=user_id, name=name, title=title,
             sticker=[self._raw_input_sticker(sticker) for sticker in stickers],
@@ -1773,12 +1795,13 @@ class Bot:
     async def add_sticker_to_set(
         self, user_id: int, name: str, sticker: Mapping[str, Any],
     ) -> bool:
-        """Add one raw caller-provided Bale InputSticker object to a pack."""
+        """Add one raw caller-provided provider InputSticker object to a pack."""
         self._check_sticker_owner(user_id)
         self._check_sticker_set_name(name)
+        value = (self._telegram_input_sticker(sticker) if getattr(self, "_platform", "bale") == "telegram"
+                 else self._raw_input_sticker(sticker))
         return await self._sticker_pack_action(
-            "addStickerToSet", user_id=user_id, name=name,
-            sticker=self._raw_input_sticker(sticker),
+            "addStickerToSet", user_id=user_id, name=name, sticker=value,
         )
 
     @staticmethod
@@ -1796,6 +1819,19 @@ class Bot:
             and all(char.isalnum() or char == "_" for char in name)
         ):
             raise ValueError("name must be 1–64 ASCII letters, digits or underscores, starting with a letter.")
+
+    def _telegram_input_sticker(self, sticker: Mapping[str, Any]) -> dict[str, Any]:
+        value = self._raw_input_sticker(sticker)
+        reference, sticker_format, emoji_list = value.get("sticker"), value.get("format"), value.get("emoji_list")
+        if type(sticker_format) is not str or sticker_format not in ("static", "animated", "video"):
+            raise ValueError("Telegram InputSticker requires format: static, animated, or video.")
+        _check_file_reference(reference, "InputSticker sticker")
+        if sticker_format != "static" and isinstance(reference, str) and _is_http_file_url(reference):
+            raise ValueError("Telegram animated and video InputSticker require a file ID, not a URL.")
+        if (type(emoji_list) is not list or not 1 <= len(emoji_list) <= 20
+                or any(type(emoji) is not str or not emoji.strip() for emoji in emoji_list)):
+            raise ValueError("Telegram InputSticker requires an emoji_list of 1–20 nonblank strings.")
+        return value
 
     @staticmethod
     def _raw_input_sticker(sticker: Mapping[str, Any]) -> dict[str, Any]:
