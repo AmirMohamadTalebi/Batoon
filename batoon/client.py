@@ -528,7 +528,8 @@ def _telegram_allowed_updates(
         raise TypeError("allowed_updates must be a plain list or tuple of event names, or None.")
     if len(value) > 64:
         raise ValueError("allowed_updates supports at most 64 event names.")
-    snapshot = tuple(value)
+    # Bound the snapshot even if a native mutable list grows after len().
+    snapshot = tuple(islice(value, 65))
     if len(snapshot) > 64:
         raise ValueError("allowed_updates supports at most 64 event names.")
     seen: set[str] = set()

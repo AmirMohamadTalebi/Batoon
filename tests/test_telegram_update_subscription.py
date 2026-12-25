@@ -88,6 +88,26 @@ class TelegramSubscriptionTests(unittest.IsolatedAsyncioTestCase):
                     await invoke()
             self.assertFalse(http.is_closed)
 
+    async def test_snapshot_is_bounded_even_if_list_grows_after_length_check(self):
+        from itertools import islice
+        source = ["message"]
+
+        def grow_before_snapshot(value, stop):
+            # Deterministically simulate growth after the initial len() check;
+            # verify the production snapshot caps iteration at limit plus one.
+            self.assertIs(value, source)
+            self.assertEqual(stop, 65)
+            source.extend(f"future_{n}" for n in range(100))
+            return islice(value, stop)
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(lambda request: self.fail("unexpected request")),
+                                     trust_env=False) as http:
+            bot = bt.Bot("10:TG_SYNTHETIC", http_client=http, platform="telegram")
+            with patch("batoon.client.islice", side_effect=grow_before_snapshot) as limited:
+                with self.assertRaisesRegex(ValueError, "at most 64"):
+                    await bot.get_updates(allowed_updates=source)
+            limited.assert_called_once_with(source, 65)
+
     async def test_managed_polling_snapshots_subscription_and_does_not_local_filter_queued_event(self):
         source = ["callback_query"]
         requests = []
