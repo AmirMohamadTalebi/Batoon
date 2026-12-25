@@ -41,7 +41,12 @@ _DEFAULT_TOKEN_ENV: str = _DefaultTokenEnv(_BALE_TOKEN_ENV)
 ChatAction = Literal[
     "typing", "upload_photo", "record_video", "upload_video",
     "record_voice", "upload_voice", "choose_sticker",
+    "upload_document", "find_location", "record_video_note", "upload_video_note",
 ]
+_BALE_CHAT_ACTIONS = (
+    "typing", "upload_photo", "record_video", "upload_video",
+    "record_voice", "upload_voice", "choose_sticker",
+)
 _CHAT_ACTIONS = get_args(ChatAction)
 _PERCENT_ESCAPE = re.compile(r"%[0-9A-Fa-f]{2}")
 
@@ -1472,13 +1477,27 @@ class Bot:
             raise ResponseError("leaveChat did not return a boolean result.")
         return result
 
-    async def send_chat_action(self, chat_id: int | str, action: ChatAction) -> bool:
+    async def send_chat_action(
+        self, chat_id: int | str, action: ChatAction, *, message_thread_id: int | None = None,
+    ) -> bool:
+        """Send one provider-supported status indicator; topics are Telegram-only."""
         self._validate_chat_id(chat_id)
         if not isinstance(action, str):
             raise TypeError("action must be a string.")
-        if action not in _CHAT_ACTIONS:
+        telegram = getattr(self, "_platform", "bale") == "telegram"
+        if action not in (_CHAT_ACTIONS if telegram else _BALE_CHAT_ACTIONS):
+            if telegram:
+                raise ValueError("action must be a documented Telegram ChatAction.")
             raise ValueError("action must be a documented Bale ChatAction.")
-        result = await self._private_request("sendChatAction", {"chat_id": chat_id, "action": action})
+        params: dict[str, Any] = {"chat_id": chat_id, "action": action}
+        if message_thread_id is not None:
+            if not telegram:
+                raise ValueError("Bale chat actions cannot target a topic.")
+            _check_exact_id(message_thread_id, "message_thread_id")
+            if message_thread_id <= 0:
+                raise ValueError("message_thread_id must be positive.")
+            params["message_thread_id"] = message_thread_id
+        result = await self._private_request("sendChatAction", params)
         if not isinstance(result, bool):
             raise ResponseError("sendChatAction did not return a boolean result.")
         return result

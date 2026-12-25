@@ -1836,13 +1836,25 @@ class Message:
         return await self._bot.get_chat_member(self._numeric_chat_id(), sender.id)
 
     async def send_chat_action(self, action: ChatAction) -> bool:
-        """Send one explicit status indicator to this chat; topics are not supported."""
-        from .client import ChatAction
+        """Send one status indicator to this chat or its supported Telegram topic."""
+        from .client import _BALE_CHAT_ACTIONS, _CHAT_ACTIONS
 
         if not isinstance(action, str):
             raise TypeError("action must be a string.")
-        if action not in get_args(ChatAction):
+        telegram = getattr(self._bot, "_platform", "bale") == "telegram"
+        if action not in (_CHAT_ACTIONS if telegram else _BALE_CHAT_ACTIONS):
             raise ValueError("Unsupported chat action.")
+        if telegram:
+            thread_id = self.raw.get("message_thread_id")
+            if thread_id is not None:
+                if type(thread_id) is not int:
+                    raise TypeError("This message requires an integer topic ID.")
+                if thread_id <= 0:
+                    raise ValueError("This message requires a positive topic ID.")
+                return await self._bot.send_chat_action(
+                    self._numeric_chat_id(), action, message_thread_id=thread_id,
+                )
+        # Preserve the old non-topic positional call signature for adapters.
         return await self._bot.send_chat_action(self._chat_id_without_topic(), action)
 
     async def typing(self) -> bool:
