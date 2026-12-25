@@ -37,6 +37,7 @@ from .message_handle import MessageHandle
 from .locale import LocaleCatalog, LocaleCoverage
 from .media_group_buffer import MediaGroupBuffer, MediaGroupItem
 from .webhook_body import parse_webhook_body
+from .telegram_webhook import verify_telegram_webhook_secret
 from .update_payload import UpdatePayloadInfo, inspect_update_payload
 from .message_revision_tracker import MessageRevisionObservation, MessageRevisionTracker
 from .reply_choice_menu import ReplyChoiceMenu
@@ -72,7 +73,7 @@ __all__ = [
     "LabeledPrice", "MessageHandle",
     "LocaleCatalog", "LocaleCoverage",
     "MediaGroupBuffer", "MediaGroupItem",
-    "parse_webhook_body", "UpdatePayloadInfo", "inspect_update_payload",
+    "parse_webhook_body", "verify_telegram_webhook_secret", "UpdatePayloadInfo", "inspect_update_payload",
     "MessageRevisionObservation", "MessageRevisionTracker",
     "ReplyChoiceMenu",
     "MessageRateDecision", "MessageRateGate",

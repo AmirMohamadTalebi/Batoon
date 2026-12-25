@@ -25,6 +25,7 @@ from .models import (
 )
 from .album import AlbumPhoto, AlbumVideo, _prepare_album
 from .invoices import LabeledPrice, _invoice_fields, _text
+from .telegram_webhook import _validate_telegram_webhook_secret
 
 API_BASE_URL = "https://tapi.bale.ai"
 _TELEGRAM_API_BASE_URL = "https://api.telegram.org"
@@ -863,10 +864,7 @@ class Bot:
                 raise ValueError("Webhook secret_token is available only for Telegram.")
             if url == "":
                 raise ValueError("Webhook secret_token requires a nonempty endpoint.")
-            if type(secret_token) is not str:
-                raise TypeError("Webhook secret_token must be a plain string or None.")
-            if not 1 <= len(secret_token) <= 256 or re.fullmatch(r"[A-Za-z0-9_-]+", secret_token) is None:
-                raise ValueError("Webhook secret_token must contain 1 to 256 ASCII letters, digits, underscores or hyphens.")
+            _validate_telegram_webhook_secret(secret_token)
             params["secret_token"] = secret_token
         result = await self._private_request("setWebhook", params)
         if not isinstance(result, bool):
