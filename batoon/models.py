@@ -392,6 +392,8 @@ ChatPermissionName = Literal[
     "can_invite_users", "can_post_stories", "can_post_messages", "can_edit_messages",
     "can_send_messages", "can_send_audios", "can_send_documents", "can_send_photos",
     "can_send_videos",
+    "can_manage_chat", "can_edit_stories", "can_delete_stories", "can_manage_topics",
+    "can_manage_direct_messages", "can_manage_tags", "can_send_welcome_messages",
 ]
 _CHAT_PERMISSION_NAMES = get_args(ChatPermissionName)
 
@@ -458,12 +460,20 @@ class ChatMember:
     can_send_photos: bool | None = None
     can_send_videos: bool | None = None
     raw: dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
+    can_manage_chat: bool | None = field(default=None, kw_only=True)
+    can_edit_stories: bool | None = field(default=None, kw_only=True)
+    can_delete_stories: bool | None = field(default=None, kw_only=True)
+    can_manage_topics: bool | None = field(default=None, kw_only=True)
+    can_manage_direct_messages: bool | None = field(default=None, kw_only=True)
+    can_manage_tags: bool | None = field(default=None, kw_only=True)
+    can_send_welcome_messages: bool | None = field(default=None, kw_only=True)
+    is_anonymous: bool | None = field(default=None, kw_only=True)
 
     def check_permissions(self, *names: ChatPermissionName) -> ChatPermissionReport:
         """Classify explicitly reported permission flags, without inferring roles.
 
-        Require one to fifteen distinct known names. Unknown means missing or
-        not a boolean. Neither status nor is_member implies a permission.
+        Require one to twenty-two distinct known names. Unknown means missing or
+        not a boolean. Neither status, is_member nor is_anonymous implies a permission.
         This is a local snapshot, not a live check or authorization decision.
         """
         if (
@@ -511,6 +521,14 @@ class ChatMember:
             can_send_photos=flag("can_send_photos"),
             can_send_videos=flag("can_send_videos"),
             raw=data,
+            can_manage_chat=flag("can_manage_chat"),
+            can_edit_stories=flag("can_edit_stories"),
+            can_delete_stories=flag("can_delete_stories"),
+            can_manage_topics=flag("can_manage_topics"),
+            can_manage_direct_messages=flag("can_manage_direct_messages"),
+            can_manage_tags=flag("can_manage_tags"),
+            can_send_welcome_messages=flag("can_send_welcome_messages"),
+            is_anonymous=flag("is_anonymous"),
         )
 
 

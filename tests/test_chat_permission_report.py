@@ -31,8 +31,8 @@ class ChatPermissionReportTests(unittest.TestCase):
 
     def test_all_known_fields_and_no_role_or_raw_inference(self):
         names = get_args(bt.ChatPermissionName)
-        self.assertEqual(len(names), 15)
-        self.assertEqual(len(set(names)), 15)
+        self.assertEqual(len(names), 22)
+        self.assertEqual(len(set(names)), 22)
         all_true = member(**dict.fromkeys(names, True)).check_permissions(*names)
         self.assertEqual(all_true.granted, names)
         self.assertTrue(all_true.all_granted)
@@ -47,6 +47,39 @@ class ChatPermissionReportTests(unittest.TestCase):
             ("can_delete_messages",)
         )
 
+    def test_extra_reported_permissions_are_explicit_and_anonymity_not_a_permission(self):
+        names = get_args(bt.ChatPermissionName)
+        self.assertEqual(names[:15], (
+            "can_pin_messages", "can_delete_messages", "can_manage_video_chats",
+            "can_restrict_members", "can_promote_members", "can_change_info",
+            "can_invite_users", "can_post_stories", "can_post_messages", "can_edit_messages",
+            "can_send_messages", "can_send_audios", "can_send_documents", "can_send_photos",
+            "can_send_videos",
+        ))
+        extra = names[15:]
+        self.assertEqual(extra, (
+            "can_manage_chat", "can_edit_stories", "can_delete_stories", "can_manage_topics",
+            "can_manage_direct_messages", "can_manage_tags", "can_send_welcome_messages",
+        ))
+        for name in extra:
+            for value in (True, False, None, 1, 0, "true", [], {}):
+                item = member(**{name: value}, is_anonymous=True)
+                report = item.check_permissions(name)
+                self.assertEqual(report.granted, (name,) if value is True else ())
+                self.assertEqual(report.denied, (name,) if value is False else ())
+                self.assertEqual(report.unknown, () if type(value) is bool else (name,))
+                self.assertIs(item.is_anonymous, True)
+        for value in (True, False, None, 1, "yes"):
+            item = member(is_anonymous=value, can_delete_messages=True)
+            self.assertIs(item.is_anonymous, value if type(value) is bool else None)
+            self.assertEqual(item.check_permissions(*extra).unknown, extra)
+        self.assertIsNone(member(status="creator").is_anonymous)
+        # Old positional raw parameter is still in the same position.
+        raw = {"synthetic": True}
+        direct = bt.ChatMember("member", bt.User(id=71), *([None] * 16), raw)
+        self.assertIs(direct.raw, raw)
+        self.assertEqual(direct.check_permissions(*extra).unknown, extra)
+
     def test_invalid_names_preflight_and_neutral(self):
         class StrChild(str):
             pass
@@ -58,8 +91,8 @@ class ChatPermissionReportTests(unittest.TestCase):
         with patch.object(bt.ChatMember, "can_delete_messages", property(unexpected)):
             for names in (
                 (), ("can_delete_messages", "can_delete_messages"),
-                ("can_delete_messages", "private-unknown"), ("status",), ("is_member",),
-                (StrChild("can_delete_messages"),), (True,), ([],), ("can_delete_messages",)*16
+                ("can_delete_messages", "private-unknown"), ("status",), ("is_member",), ("is_anonymous",),
+                (StrChild("can_delete_messages"),), (True,), ([],), ("can_delete_messages",)*23
             ):
                 with self.assertRaises(ValueError) as ctx:
                     item.check_permissions(*names)
