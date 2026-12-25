@@ -82,6 +82,30 @@ class TelegramPrivateTypedTextTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(caught.exception.__context__)
         self.assertEqual(len(self.posts), before)
 
+    async def test_ambiguous_nested_edit_markup_is_not_sent_or_cached(self):
+        ordinary = self.message(self.telegram)
+        previous = {"inline_keyboard": [[{"text": "Old", "callback_data": "old"}]]}
+        ordinary.raw["reply_markup"] = previous
+        markup = {"inline_keyboard": [[{"text": "New", "callback_data": "new",
+                                        1: PRIVATE, "1": "collision"}]]}
+        handle = bt.MessageHandle.from_message(ordinary)
+        callback = bt.CallbackQuery.from_dict(self.telegram, {"id": "test", "data": "select",
+                                                               "message": ordinary.raw})
+        for method in (ordinary.edit_text, handle.edit_text, callback.edit_text, self.inline().edit_inline_text):
+            with self.assertRaisesRegex(ValueError, "valid UTF-8 JSON") as caught:
+                await method(PRIVATE, reply_markup=markup)
+            self.assertNotIn(PRIVATE, str(caught.exception))
+            self.assertIsNone(caught.exception.__cause__)
+            self.assertIsNone(caught.exception.__context__)
+            self.assertIs(ordinary.raw["reply_markup"], previous)
+        self.assertEqual(self.posts, [])
+
+        # Preserve the old normalization on Bale (last JSON key wins).
+        bale = self.message(self.bale)
+        await bale.edit_text("legacy", reply_markup=markup)
+        self.assertEqual(bale.raw["reply_markup"]["inline_keyboard"][0][0]["1"], "collision")
+        self.assertEqual(len(self.posts), 1)
+
     async def test_adapter_override_and_raw_and_bale_seams_preserved(self):
         native = self.message(self.telegram)
         with patch.object(self.telegram, "send_message", return_value={"message_id": 25, "chat": {"id": 42}}) as send:

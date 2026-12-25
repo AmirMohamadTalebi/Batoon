@@ -3331,18 +3331,23 @@ def _prepare_edit_markup(params: dict[str, Any], *, private: bool = False) -> No
         # Detach the JSON value sent in this request, not the caller's objects.
         # Check before HTTPX encodes the whole request, which may contain private text.
         if private:
+            from .client import _unique_json_object
+
             failure: type[TypeError] | type[ValueError] | None = None
             try:
                 encoded_markup = json.dumps(markup, ensure_ascii=False, allow_nan=False)
+                _validate_wire_text(encoded_markup, "reply_markup")
+                # Python can serialize distinct keys such as 1 and "1" to
+                # the same JSON field. Never cache or send an ambiguous edit.
+                normalized_markup = json.loads(encoded_markup, object_pairs_hook=_unique_json_object)
             except TypeError:
                 failure = TypeError
             except (ValueError, RecursionError, OverflowError):
                 failure = ValueError
             else:
-                _validate_wire_text(encoded_markup, "reply_markup")
-                params["reply_markup"] = json.loads(encoded_markup)
+                params["reply_markup"] = normalized_markup
                 return
-            # Encoder errors can retain private objects or caller diagnostics.
+            # Encoder or decoder errors can retain private objects or diagnostics.
             if failure is not None:
                 raise failure("Typed edit markup must be valid UTF-8 JSON.")
         else:
