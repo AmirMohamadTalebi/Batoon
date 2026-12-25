@@ -2138,7 +2138,11 @@ class Bot:
         _check_reply_ids(params)
         if _webhook_platform(self) == "telegram":
             _check_bound_telegram_context_params(self, params)
-            params = _telegram_link_preview_options(_telegram_reply_parameters(params))
+            # **params is owned by this call. No legacy keys means the reply
+            # translator would only copy it without changing the wire shape.
+            if "reply_to_message_id" in params or "allow_sending_without_reply" in params:
+                params = _telegram_reply_parameters(params)
+            params = _telegram_link_preview_options(params)
         if _native_telegram_private_path(self, send_message=True):
             result = await self._private_request("sendMessage", {"chat_id": chat_id, "text": text, **params})
         else:
@@ -2220,7 +2224,8 @@ class Bot:
         }
         if reply_to_message_id is not None:
             params["reply_to_message_id"] = reply_to_message_id
-        result = await self._private_request("sendDice", _telegram_reply_parameters(params))
+            params = _telegram_reply_parameters(params)
+        result = await self._private_request("sendDice", params)
         sent = Message._from_optional_dict(self, result)
         if sent is None or not _matches_typed_destination(self, chat_id, sent.chat.id):
             raise ResponseError("sendDice did not return a message from the requested destination.")
@@ -2491,8 +2496,8 @@ class Bot:
         reply_options: dict[str, Any] = {}
         if reply_to_message_id is not None:
             reply_options["reply_to_message_id"] = reply_to_message_id
-        if telegram:
-            reply_options = _telegram_reply_parameters(reply_options)
+            if telegram:
+                reply_options = _telegram_reply_parameters(reply_options)
         with _prepare_album(items) as (entries, files):
             params: dict[str, Any] = {"chat_id": chat_id, "media": entries, **topic_params, **reply_options}
             result = await self._private_request("sendMediaGroup", params, files=files or None)
@@ -2770,18 +2775,20 @@ _NATIVE_BOT_REQUEST = Bot._request
 _NATIVE_BOT_GET_ME = Bot.get_me
 _NATIVE_BOT_SEND_MESSAGE = Bot.send_message
 _NATIVE_BOT_PRIVATE_REQUEST = Bot._private_request
+_NATIVE_PRIVATE_METHODS: tuple[tuple[str, object], ...] = (
+    ("call", _NATIVE_BOT_CALL), ("_request", _NATIVE_BOT_REQUEST),
+    ("_private_request", _NATIVE_BOT_PRIVATE_REQUEST),
+)
+_NATIVE_PRIVATE_SEND_METHODS = _NATIVE_PRIVATE_METHODS + (("send_message", _NATIVE_BOT_SEND_MESSAGE),)
 
 
 def _native_telegram_private_path(bot: Bot, *, send_message: bool = False) -> bool:
     """Only opt into private request options on the unmodified native path."""
     if _webhook_platform(bot) != "telegram":
         return False
-    originals: list[tuple[str, object]] = [
-        ("call", _NATIVE_BOT_CALL), ("_request", _NATIVE_BOT_REQUEST),
-        ("_private_request", _NATIVE_BOT_PRIVATE_REQUEST),
-    ]
-    if send_message:
-        originals.append(("send_message", _NATIVE_BOT_SEND_MESSAGE))
+    # Original identities are immutable; resolve the live bound methods on
+    # every call so instance/class overrides still take the legacy seam.
+    originals = _NATIVE_PRIVATE_SEND_METHODS if send_message else _NATIVE_PRIVATE_METHODS
     for name, original in originals:
         method = getattr(bot, name, None)
         if (type(method) is not MethodType or method.__self__ is not bot
