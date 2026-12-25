@@ -73,6 +73,29 @@ class TelegramRestrictMemberTests(unittest.IsolatedAsyncioTestCase):
                                                          use_independent_chat_permissions=option)
         self.assertEqual(self.posts, [])
 
+    async def test_permission_snapshot_rejects_hostile_keys_before_hash_or_equality(self):
+        class HostileKey:
+            armed = False
+
+            def __hash__(self):
+                if self.armed:
+                    raise AssertionError("custom key must not be hashed")
+                return hash("can_edit_tag")
+
+            def __eq__(self, other):
+                if self.armed:
+                    raise AssertionError("custom key must not be compared")
+                return False
+
+        key = HostileKey()
+        full = dict.fromkeys(FIELDS, True)
+        full.pop("can_edit_tag")
+        full[key] = False
+        key.armed = True
+        with self.assertRaisesRegex(ValueError, "all 16 supported permission flags"):
+            await self.telegram.restrict_chat_member(-10042, 7, full)
+        self.assertEqual(self.posts, [])
+
     async def test_target_and_finite_expiry_preflight_prevents_accidental_permanent_restriction(self):
         full = dict.fromkeys(FIELDS, False)
         for chat in (0, True, "", "0", "03", "https://example.invalid", " example ", 2**52):

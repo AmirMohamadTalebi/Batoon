@@ -360,14 +360,19 @@ def _snapshot_telegram_chat_permissions(permissions: object) -> dict[str, bool]:
         raise TypeError("Telegram permissions must be a plain dictionary.")
     if len(permissions) != len(_TELEGRAM_CHAT_PERMISSION_FIELDS):
         raise ValueError("Telegram restrictions require all 16 supported permission flags.")
-    snapshot = permissions.copy()
-    if (len(snapshot) != len(_TELEGRAM_CHAT_PERMISSION_FIELDS)
-            or any(type(key) is not str for key in snapshot)
-            or snapshot.keys() != _TELEGRAM_CHAT_PERMISSION_FIELDS):
+    try:
+        # Bound actual materialization even if another thread changes the
+        # caller's dict after len(). Never hash a custom key into a new mapping.
+        rows = tuple(islice(dict.items(permissions), len(_TELEGRAM_CHAT_PERMISSION_FIELDS) + 1))
+    except RuntimeError:
+        raise ValueError("Telegram permissions changed during inspection.") from None
+    if (len(rows) != len(_TELEGRAM_CHAT_PERMISSION_FIELDS)
+            or any(type(key) is not str for key, _ in rows)
+            or {key for key, _ in rows} != _TELEGRAM_CHAT_PERMISSION_FIELDS):
         raise ValueError("Telegram restrictions require all 16 supported permission flags.")
-    if any(type(value) is not bool for value in snapshot.values()):
+    if any(type(value) is not bool for _, value in rows):
         raise TypeError("Telegram permission flags must be booleans.")
-    return snapshot
+    return dict(rows)
 
 
 def _check_chat_target(value: object, field: str = "chat_id") -> None:
