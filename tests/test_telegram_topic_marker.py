@@ -54,8 +54,8 @@ class TelegramTopicMarkerTests(unittest.IsolatedAsyncioTestCase):
                     await call()
         self.assertEqual(self.posts, [])
 
-    async def test_malformed_nonnull_topic_marker_fails_closed_even_with_thread_id(self):
-        for marker in (False, 0, 1, "", "true", [], {}):
+    async def test_malformed_present_topic_marker_fails_closed_even_with_thread_id(self):
+        for marker in (False, 0, 1, "", "true", [], {}, None):
             for extra in ({}, {"message_thread_id": 9}):
                 message = self.message(self.telegram, is_topic_message=marker, **extra)
                 self.assertIsNone(message.is_topic_message)
@@ -72,7 +72,7 @@ class TelegramTopicMarkerTests(unittest.IsolatedAsyncioTestCase):
         await topic.reply("Synthetic")
         await topic.typing()
         await self.message(self.telegram).answer("Synthetic")
-        await self.message(self.telegram, is_topic_message=None).typing()
+        await self.message(self.telegram).typing()
         bale = self.message(self.bale, is_topic_message=True)
         self.assertIsNone(bale.is_topic_message)
         self.assertFalse(bt.filters.topic_message.matches(bale))

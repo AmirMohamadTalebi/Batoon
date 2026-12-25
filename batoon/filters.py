@@ -497,8 +497,8 @@ has_thread = MessageFilter(lambda message: message.message_thread_id is not None
 
 
 def _topic_message_matches(message: Message) -> bool:
-    safe, marker = Message._telegram_reported_marker(message, "is_topic_message")
-    return safe and marker is True
+    safe, present, marker = Message._telegram_reported_marker(message, "is_topic_message")
+    return safe and present and marker is True
 
 
 # Explicit Telegram topic marker, independent of the reported thread ID.
@@ -514,8 +514,8 @@ contact = MessageFilter(lambda message: message.contact is not None)
 
 def _sender_contact_matches(message: Message) -> bool:
     """Compare reported user IDs and usable required text, not authentication."""
-    safe_marker, automatic = Message._telegram_automatic_forward_marker(message)
-    if not safe_marker or automatic is not None:
+    safe_marker, present, _ = Message._telegram_automatic_forward_marker(message)
+    if not safe_marker or present:
         return False
     if any(message.raw.get(key) is not None for key in (
         "forward_from", "forward_from_chat", "forward_from_message_id", "forward_date", "forward_origin",
@@ -566,8 +566,8 @@ forwarded = MessageFilter(lambda message: message.forward_origin is not None)
 
 
 def _automatic_forward_matches(message: Message) -> bool:
-    safe, marker = Message._telegram_automatic_forward_marker(message)
-    return safe and marker is True
+    safe, present, marker = Message._telegram_automatic_forward_marker(message)
+    return safe and present and marker is True
 
 
 # Telegram's reported automatic-channel-forward marker, not origin/identity proof.
@@ -575,8 +575,8 @@ automatic_forward = MessageFilter(_automatic_forward_matches)
 
 
 def _no_forward_metadata_matches(message: Message) -> bool:
-    safe_marker, automatic = Message._telegram_automatic_forward_marker(message)
-    if not safe_marker or automatic is not None:
+    safe_marker, present, _ = Message._telegram_automatic_forward_marker(message)
+    if not safe_marker or present:
         return False
     raw = message.raw
     return type(raw) is dict and all(raw.get(key) is None for key in (

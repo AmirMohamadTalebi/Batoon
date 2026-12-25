@@ -1250,30 +1250,30 @@ class Message:
         sender_chat = self.sender_chat
         return _wire_int(sender_chat.id) if sender_chat is not None else None
 
-    def _telegram_reported_marker(self, name: str) -> tuple[bool, object]:
-        """Return lookup safety and Telegram-only raw metadata marker."""
+    def _telegram_reported_marker(self, name: str) -> tuple[bool, bool, object]:
+        """Return lookup safety, field presence and Telegram-only raw marker."""
         from .client import _webhook_platform
 
         try:
             bot = Message.__dict__["_bot"].__get__(self, Message)
             platform = _webhook_platform(bot)
         except (AttributeError, TypeError, ValueError):
-            return False, None
+            return False, False, None
         if platform != "telegram":
-            return True, None
+            return True, False, None
         raw = Message.__dict__["raw"].__get__(self, Message)
         if type(raw) is not dict or any(type(key) is not str for key in raw):
-            return False, None
-        return True, raw.get(name)
+            return False, False, None
+        return True, name in raw, raw.get(name)
 
-    def _telegram_automatic_forward_marker(self) -> tuple[bool, object]:
+    def _telegram_automatic_forward_marker(self) -> tuple[bool, bool, object]:
         return Message._telegram_reported_marker(self, "is_automatic_forward")
 
     @property
     def is_topic_message(self) -> bool | None:
         """True only for Telegram's explicit topic marker, not an inferred topic."""
-        safe, marker = Message._telegram_reported_marker(self, "is_topic_message")
-        return True if safe and marker is True else None
+        safe, present, marker = Message._telegram_reported_marker(self, "is_topic_message")
+        return True if safe and present and marker is True else None
 
     @property
     def is_automatic_forward(self) -> bool | None:
@@ -1282,8 +1282,8 @@ class Message:
         Only the documented literal True is accepted. An absent, malformed or
         Bale marker cannot establish either forwarding origin or authenticity.
         """
-        safe, marker = Message._telegram_automatic_forward_marker(self)
-        return True if safe and marker is True else None
+        safe, present, marker = Message._telegram_automatic_forward_marker(self)
+        return True if safe and present and marker is True else None
 
     def _telegram_forward_record(self) -> tuple[bool, ForwardOrigin | None]:
         """Recognize the explicit structured origin only for a native Telegram bot."""
@@ -1857,7 +1857,7 @@ class Message:
         if type(raw) is not dict or any(type(key) is not str for key in raw):
             raise ValueError("This message has invalid topic metadata.")
         marker = raw.get("is_topic_message")
-        if marker is not None and marker is not True:
+        if "is_topic_message" in raw and marker is not True:
             raise ValueError("This message has an invalid topic marker.")
         thread_id = raw.get("message_thread_id")
         if thread_id is None:

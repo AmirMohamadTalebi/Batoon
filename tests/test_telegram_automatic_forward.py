@@ -21,8 +21,8 @@ class TelegramAutomaticForwardTests(unittest.IsolatedAsyncioTestCase):
             **extra,
         })
 
-    async def test_true_and_nonnull_malformed_markers_fail_closed_on_telegram(self):
-        for value in (True, False, 0, 1, "", "true", [], {}):
+    async def test_true_and_present_malformed_markers_fail_closed_on_telegram(self):
+        for value in (True, False, 0, 1, "", "true", [], {}, None):
             msg = self.message(self.telegram, is_automatic_forward=value)
             self.assertIs(msg.is_automatic_forward, True if value is True else None)
             self.assertIs(bt.filters.automatic_forward.matches(msg), value is True)
@@ -32,7 +32,7 @@ class TelegramAutomaticForwardTests(unittest.IsolatedAsyncioTestCase):
             self.assertIsNone(msg.forward_origin)
             self.assertEqual(msg.sender_id, 19)
             self.assertIs(msg.raw["is_automatic_forward"], value)
-        for extra in ({}, {"is_automatic_forward": None}):
+        for extra in ({},):
             msg = self.message(self.telegram, **extra)
             self.assertIsNone(msg.is_automatic_forward)
             self.assertFalse(bt.filters.automatic_forward.matches(msg))
