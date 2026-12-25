@@ -78,10 +78,34 @@ class TelegramInaccessibleCallbackTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(gate.admit_callback(accessible).status, "permitted")
         self.assertEqual(self.posts, [])
 
-    def test_normal_telegram_missing_date_legacy_bale_and_non_int_zero_preserved(self):
-        for bot, fields in ((self.telegram, {}), (self.telegram, {"date": 123}),
-                            (self.telegram, {"date": False}), (self.telegram, {"date": 0.0}),
-                            (self.telegram, {"date": "0"}), (self.bale, {"date": 0})):
+    async def test_unusable_telegram_dates_are_closed_without_losing_callback(self):
+        class IntSubtype(int):
+            pass
+
+        app = bt.App(self.telegram)
+        gate = bt.MessageRateGate(max_events=1, window_seconds=60)
+        for fields in ({}, {"date": None}, {"date": 0}, {"date": -1},
+                       {"date": False}, {"date": True}, {"date": 0.0},
+                       {"date": 1.0}, {"date": "0"}, {"date": "123"},
+                       {"date": []}, {"date": {}}, {"date": IntSubtype(1)}):
+            with self.subTest(fields=fields):
+                query = bt.CallbackQuery.from_dict(self.telegram, self.raw_callback(**fields))
+                self.assertIsNone(query.message)
+                self.assertFalse(query.is_for_message(25, chat_id=42))
+                self.assertEqual(query.sender_id, 7)
+                with self.assertRaisesRegex(ValueError, "no valid attached message"):
+                    await query.delete_attached_message()
+                with self.assertRaisesRegex(ValueError, "valid attached Message"):
+                    app.state_for(query)
+                self.assertEqual(gate.admit_callback(query).status, "no_current_actor")
+        accessible = bt.CallbackQuery.from_dict(self.telegram, self.raw_callback(date=1))
+        self.assertEqual(gate.admit_callback(accessible).status, "permitted")
+        self.assertEqual(self.posts, [])
+
+    def test_normal_telegram_positive_date_and_bale_legacy_dates_preserved(self):
+        for bot, fields in ((self.telegram, {"date": 123}), (self.bale, {}),
+                            (self.bale, {"date": 0}), (self.bale, {"date": False}),
+                            (self.bale, {"date": "0"})):
             with self.subTest(fields=fields, platform=bot.platform):
                 query = bt.CallbackQuery.from_dict(bot, self.raw_callback(**fields))
                 self.assertIsInstance(query.message, bt.Message)
