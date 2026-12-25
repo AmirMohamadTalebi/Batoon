@@ -1419,10 +1419,39 @@ class Bot:
             )
         return chat
 
-    async def create_chat_invite_link(self, chat_id: int | str) -> Any:
-        """Create an invite link; Bale does not specify the result's JSON shape."""
+    async def create_chat_invite_link(
+        self, chat_id: int | str, *, name: str | None = None,
+        expire_date: int | None = None, member_limit: int | None = None,
+        creates_join_request: bool | None = None,
+    ) -> Any:
+        """Create an additional invite link; optional settings are Telegram-only."""
         self._validate_chat_id(chat_id)
-        return await self._private_request("createChatInviteLink", {"chat_id": chat_id})
+        params: dict[str, Any] = {"chat_id": chat_id}
+        if any(value is not None for value in (name, expire_date, member_limit, creates_join_request)):
+            if _webhook_platform(self) != "telegram":
+                raise ValueError("Additional invite link options are available only for Telegram.")
+            if name is not None:
+                if type(name) is not str:
+                    raise TypeError("name must be a plain string or None.")
+                _check_admin_text(name, "name", 32, empty=True, nonblank=False)
+                params["name"] = name
+            if expire_date is not None:
+                _check_exact_id(expire_date, "expire_date")
+                if not time() < expire_date < 2**63:
+                    raise ValueError("expire_date must be a future Unix timestamp in seconds.")
+                params["expire_date"] = expire_date
+            if member_limit is not None:
+                _check_exact_id(member_limit, "member_limit")
+                if not 1 <= member_limit <= 99999:
+                    raise ValueError("member_limit must be between 1 and 99999.")
+                params["member_limit"] = member_limit
+            if creates_join_request is not None:
+                if type(creates_join_request) is not bool:
+                    raise TypeError("creates_join_request must be a boolean or None.")
+                if creates_join_request and member_limit is not None:
+                    raise ValueError("A join-request invite link cannot have member_limit.")
+                params["creates_join_request"] = creates_join_request
+        return await self._private_request("createChatInviteLink", params)
 
     async def revoke_chat_invite_link(self, chat_id: int | str, invite_link: str) -> Any:
         """Invalidate the supplied link and return Bale's raw replacement result."""
