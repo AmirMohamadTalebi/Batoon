@@ -542,12 +542,63 @@ class Chat:
 
 @dataclass(frozen=True, slots=True)
 class ForwardOrigin:
-    """Original-message details reported by Bale, not proof of sender identity."""
+    """Reported original-message details, not proof of the sender's identity."""
 
     user: User | None = field(default=None, repr=False)
     chat: Chat | None = field(default=None, repr=False)
     message_id: int | None = field(default=None, repr=False)
     date: int | None = field(default=None, repr=False)
+    kind: Literal["user", "hidden_user", "chat", "channel"] | None = field(default=None, kw_only=True)
+
+
+def _parse_telegram_forward_origin(data: object) -> ForwardOrigin | None:
+    """Map the four documented Telegram origin variants without inferring identity."""
+    if type(data) is not dict or any(type(key) is not str for key in data):
+        return None
+    kind = data.get("type")
+    date = _wire_int(data.get("date"))
+    if type(kind) is not str or date is None or date <= 0:
+        return None
+    # Retain unknown optional fields on the original raw payload, but reject
+    # contradictory known identity coordinates within the discriminated union.
+    origin_fields = {"sender_user", "sender_user_name", "sender_chat", "chat", "message_id"}
+    expected = {
+        "user": {"sender_user"}, "hidden_user": {"sender_user_name"},
+        "chat": {"sender_chat"}, "channel": {"chat", "message_id"},
+    }.get(kind)
+    if expected is None or data.keys() & origin_fields != expected:
+        return None
+    if kind == "hidden_user":
+        name = data.get("sender_user_name")
+        if type(name) is not str or not _valid_wire_identifier(name):
+            return None
+        # The reported display name is not an identity and is intentionally
+        # not copied into the typed origin.
+        return ForwardOrigin(date=date, kind="hidden_user")
+    if kind == "user":
+        user = data.get("sender_user")
+        if type(user) is not dict or any(type(key) is not str for key in user):
+            return None
+        user_id = _wire_int(user.get("id"))
+        first_name = user.get("first_name")
+        if (user_id is None or user_id <= 0 or type(user.get("is_bot")) is not bool
+                or type(first_name) is not str or not _valid_wire_identifier(first_name)):
+            return None
+        return ForwardOrigin(user=User.from_dict(user), date=date, kind="user")
+    chat = data.get("sender_chat" if kind == "chat" else "chat")
+    if type(chat) is not dict or any(type(key) is not str for key in chat):
+        return None
+    chat_id = _wire_int(chat.get("id"))
+    chat_type = chat.get("type")
+    if (chat_id is None or chat_id == 0 or type(chat_type) is not str
+            or chat_type not in ("private", "group", "supergroup", "channel")):
+        return None
+    if kind == "chat":
+        return ForwardOrigin(chat=Chat.from_dict(chat), date=date, kind="chat")
+    message_id = _wire_int(data.get("message_id"))
+    if chat_type != "channel" or message_id is None or message_id <= 0:
+        return None
+    return ForwardOrigin(chat=Chat.from_dict(chat), message_id=message_id, date=date, kind="channel")
 
 
 @dataclass(frozen=True, slots=True)
@@ -1175,27 +1226,63 @@ class Message:
         sender_chat = self.sender_chat
         return _wire_int(sender_chat.id) if sender_chat is not None else None
 
+    def _telegram_forward_record(self) -> tuple[bool, ForwardOrigin | None]:
+        """Recognize the explicit structured origin only for a native Telegram bot."""
+        raw = self.raw
+        if not issubclass(type(raw), dict) or not dict.__contains__(raw, "forward_origin"):
+            return False, None
+        from .client import _webhook_platform
+        try:
+            platform = _webhook_platform(self._bot)
+        except ValueError:
+            # Unknown stored platform cannot authorize a legacy fallback.
+            return True, None
+        if platform != "telegram":
+            return False, None
+        if type(raw) is not dict:
+            return True, None
+        return True, _parse_telegram_forward_origin(raw["forward_origin"])
+
     @property
     def forward_from(self) -> User | None:
+        structured, origin = self._telegram_forward_record()
+        if structured:
+            return origin.user if origin is not None else None
         data = _entity_data(self.raw.get("forward_from"))
         return User.from_dict(data) if data is not None else None
 
     @property
     def forward_from_chat(self) -> Chat | None:
+        structured, origin = self._telegram_forward_record()
+        if structured:
+            return origin.chat if origin is not None else None
         data = _entity_data(self.raw.get("forward_from_chat"))
         return Chat.from_dict(data) if data is not None else None
 
     @property
     def forward_from_message_id(self) -> int | None:
+        structured, origin = self._telegram_forward_record()
+        if structured:
+            return origin.message_id if origin is not None else None
         return _wire_int(self.raw.get("forward_from_message_id"))
 
     @property
     def forward_date(self) -> int | None:
+        structured, origin = self._telegram_forward_record()
+        if structured:
+            return origin.date if origin is not None else None
         return _wire_int(self.raw.get("forward_date"))
 
     @property
     def forward_origin(self) -> ForwardOrigin | None:
-        """Read available legacy origin fields without filling gaps from the current sender."""
+        """Read a reported origin, never filling gaps from the current sender.
+
+        Telegram structured forwarding metadata takes precedence over legacy
+        fields. An explicitly present malformed origin does not fall back.
+        """
+        structured, origin = self._telegram_forward_record()
+        if structured:
+            return origin
         user = self.forward_from
         chat = self.forward_from_chat
         message_id = self.forward_from_message_id
