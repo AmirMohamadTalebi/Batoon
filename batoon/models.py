@@ -1108,7 +1108,7 @@ def _parse_telegram_forward_origin(data: object) -> ForwardOrigin | None:
         return None
     kind = data.get("type")
     date = _wire_int(data.get("date"))
-    if type(kind) is not str or date is None or date <= 0:
+    if type(kind) is not str or date is None or not 0 < date < 2**63:
         return None
     # Retain unknown optional fields on the original raw payload, but reject
     # contradictory known identity coordinates within the discriminated union.
@@ -1132,7 +1132,7 @@ def _parse_telegram_forward_origin(data: object) -> ForwardOrigin | None:
             return None
         user_id = _wire_int(user.get("id"))
         first_name = user.get("first_name")
-        if (user_id is None or user_id <= 0 or type(user.get("is_bot")) is not bool
+        if (user_id is None or not 0 < user_id < 2**52 or type(user.get("is_bot")) is not bool
                 or type(first_name) is not str or not _valid_wire_identifier(first_name)):
             return None
         return ForwardOrigin(user=User.from_dict(user), date=date, kind="user")
@@ -1141,13 +1141,13 @@ def _parse_telegram_forward_origin(data: object) -> ForwardOrigin | None:
         return None
     chat_id = _wire_int(chat.get("id"))
     chat_type = chat.get("type")
-    if (chat_id is None or chat_id == 0 or type(chat_type) is not str
+    if (chat_id is None or chat_id == 0 or abs(chat_id) >= 2**52 or type(chat_type) is not str
             or chat_type not in ("private", "group", "supergroup", "channel")):
         return None
     if kind == "chat":
         return ForwardOrigin(chat=Chat.from_dict(chat), date=date, kind="chat")
     message_id = _wire_int(data.get("message_id"))
-    if chat_type != "channel" or message_id is None or message_id <= 0:
+    if chat_type != "channel" or message_id is None or not 0 < message_id < 2**63:
         return None
     return ForwardOrigin(chat=Chat.from_dict(chat), message_id=message_id, date=date, kind="channel")
 
