@@ -1428,8 +1428,12 @@ class Bot:
         self._validate_chat_id(chat_id)
         if type(user_id) is not int:
             raise TypeError("user_id must be an integer.")
+        telegram = _webhook_platform(self) == "telegram"
+        if telegram and not 0 < user_id < 2**52:
+            raise ValueError("user_id must be a positive Telegram identifier.")
         result = await self._private_request("getChatMember", {"chat_id": chat_id, "user_id": user_id})
-        member = self._parse_chat_member(result, "getChatMember")
+        member = (self._parse_chat_member(result, "getChatMember", telegram=True)
+                  if telegram else self._parse_chat_member(result, "getChatMember"))
         if member.user.id != user_id:
             raise ResponseError("getChatMember did not return the requested user.")
         return member
@@ -1548,16 +1552,20 @@ class Bot:
         result = await self._private_request("getChatAdministrators", {"chat_id": chat_id})
         if not isinstance(result, list):
             raise ResponseError("getChatAdministrators did not return a list of members.")
+        if _webhook_platform(self) == "telegram":
+            return [self._parse_chat_member(item, "getChatAdministrators", telegram=True) for item in result]
         return [self._parse_chat_member(item, "getChatAdministrators") for item in result]
 
     @staticmethod
-    def _parse_chat_member(result: object, method: str) -> ChatMember:
+    def _parse_chat_member(result: object, method: str, *, telegram: bool = False) -> ChatMember:
         if not isinstance(result, dict) or not isinstance(result.get("status"), str):
             raise ResponseError(f"{method} did not return a member status.")
         user = result.get("user")
         if not isinstance(user, dict) or type(user.get("id")) is not int:
             raise ResponseError(f"{method} did not return a valid member user.")
-        return ChatMember.from_dict(result)
+        if telegram and not 0 < user["id"] < 2**52:
+            raise ResponseError(f"{method} did not return a valid Telegram member user ID.")
+        return ChatMember.from_dict(result, telegram=True) if telegram else ChatMember.from_dict(result)
 
     async def get_file(self, file_id: str) -> File:
         _check_download_file_id(file_id)

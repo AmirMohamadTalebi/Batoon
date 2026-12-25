@@ -609,6 +609,8 @@ class ChatMember:
     can_manage_tags: bool | None = field(default=None, kw_only=True)
     can_send_welcome_messages: bool | None = field(default=None, kw_only=True)
     is_anonymous: bool | None = field(default=None, kw_only=True)
+    can_be_edited: bool | None = field(default=None, kw_only=True, repr=False)
+    until_date: int | None = field(default=None, kw_only=True, repr=False)
 
     def check_permissions(self, *names: ChatPermissionName) -> ChatPermissionReport:
         """Classify explicitly reported permission flags, without inferring roles.
@@ -637,11 +639,22 @@ class ChatMember:
         return ChatPermissionReport._create(tuple(granted), tuple(denied), tuple(unknown))
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> Self:
+    def from_dict(cls, data: dict[str, Any], *, telegram: bool = False) -> Self:
         def flag(name: str) -> bool | None:
             value = data.get(name)
             return value if isinstance(value, bool) else None
 
+        editable = None
+        expires = None
+        if telegram and type(data) is dict and all(type(key) is str for key in data):
+            status = data.get("status")
+            if type(status) is str:
+                if status == "administrator":
+                    editable = _wire_bool(data.get("can_be_edited"))
+                reported = data.get("until_date")
+                if type(reported) is int and 0 <= reported < 2**63:
+                    if status in ("restricted", "kicked") or (status == "member" and reported > 0):
+                        expires = reported
         return cls(
             status=data["status"],
             user=User.from_dict(data["user"]),
@@ -670,6 +683,8 @@ class ChatMember:
             can_manage_tags=flag("can_manage_tags"),
             can_send_welcome_messages=flag("can_send_welcome_messages"),
             is_anonymous=flag("is_anonymous"),
+            can_be_edited=editable,
+            until_date=expires,
         )
 
 
