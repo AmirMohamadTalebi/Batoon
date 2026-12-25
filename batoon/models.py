@@ -3162,22 +3162,29 @@ class Update:
             return None
         return message
 
-    def telegram_poll_answer(self) -> PollAnswer | None:
-        """Read an explicitly bound unknown Telegram poll-answer event, without routing or I/O."""
+    def _telegram_poll_event_body(self, lane: Literal["poll", "poll_answer"]) -> object:
         from .client import Bot
 
         if (type(self) is not Update or type(self.raw) is not dict
                 or any(type(key) is not str for key in self.raw)):
             return None
         bot = self._telegram_channel_bot
-        if type(bot) is not Bot or bot.platform != "telegram" or self._telegram_unknown_lane != "poll_answer":
+        if type(bot) is not Bot or bot.platform != "telegram" or self._telegram_unknown_lane != lane:
             return None
         raw_id = self.raw.get("update_id")
         if not _valid_update_id(raw_id) or not _valid_update_id(self.update_id) or raw_id != self.update_id:
             return None
-        if not _single_telegram_channel_lane(self.raw, "poll_answer") or self.kind != "unknown":
+        if not _single_telegram_channel_lane(self.raw, lane) or self.kind != "unknown":
             return None
-        return PollAnswer._from_optional_dict(self.raw.get("poll_answer"))
+        return self.raw.get(lane)
+
+    def telegram_poll_answer(self) -> PollAnswer | None:
+        """Read an explicitly bound unknown Telegram poll-answer event, without routing or I/O."""
+        return PollAnswer._from_optional_dict(Update._telegram_poll_event_body(self, "poll_answer"))
+
+    def telegram_poll(self) -> Poll | None:
+        """Read a separately reported Telegram poll status, without an attached Message or I/O."""
+        return Poll._from_optional_dict(Update._telegram_poll_event_body(self, "poll"))
 
     @property
     def pre_checkout_query(self) -> PreCheckoutQuery | None:
@@ -3204,7 +3211,7 @@ class Update:
             return cls(update_id, message, data, callback, edited_message=edited_message, _pre_checkout_bot=bot)
         if edited_message is None:
             if cls is Update and type(data) is dict:
-                for lane in ("channel_post", "edited_channel_post", "poll_answer"):
+                for lane in ("channel_post", "edited_channel_post", "poll_answer", "poll"):
                     if _single_telegram_channel_lane(data, lane):
                         from .client import Bot
                         if type(bot) is Bot and bot.platform == "telegram":
