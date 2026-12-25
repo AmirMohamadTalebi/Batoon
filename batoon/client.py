@@ -99,6 +99,21 @@ def _telegram_reply_parameters(params: dict[str, Any]) -> dict[str, Any]:
     return translated
 
 
+def _telegram_link_preview_options(params: dict[str, Any]) -> dict[str, Any]:
+    """Translate Telegram's legacy preview flag only for typed text helpers."""
+    if "disable_web_page_preview" not in params:
+        return params
+    if "link_preview_options" in params:
+        raise TypeError("Do not combine link_preview_options with disable_web_page_preview.")
+    disabled = params["disable_web_page_preview"]
+    if type(disabled) is not bool:
+        raise TypeError("disable_web_page_preview must be a boolean.")
+    translated = params.copy()
+    del translated["disable_web_page_preview"]
+    translated["link_preview_options"] = {"is_disabled": disabled}
+    return translated
+
+
 def _check_exact_id(value: object, field: str) -> None:
     if type(value) is not int:
         raise TypeError(f"{field} must be an integer.")
@@ -1641,8 +1656,8 @@ class Bot:
             raise ValueError("text must not be empty or whitespace only.")
         _check_wire_unicode(text, "text")
         _check_reply_ids(params)
-        if getattr(self, "_platform", "bale") == "telegram":
-            params = _telegram_reply_parameters(params)
+        if _webhook_platform(self) == "telegram":
+            params = _telegram_link_preview_options(_telegram_reply_parameters(params))
         result = await self.send_message(chat_id, text, **params)
         sent = Message._from_optional_dict(self, result)
         if sent is None:

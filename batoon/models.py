@@ -2561,6 +2561,10 @@ async def _call_bound_edit(
     bot: Bot, method: str, chat_id: int, message_id: int, expected_topic: int | None,
     params: dict[str, Any],
 ) -> dict[str, Any] | bool:
+    if method == "editMessageText" and _is_telegram_bot(bot):
+        from .client import _telegram_link_preview_options
+
+        params = _telegram_link_preview_options(params)
     result = await bot.call(method, chat_id=chat_id, message_id=message_id, **params)
     if not isinstance(result, (dict, bool)):
         from .client import ResponseError
