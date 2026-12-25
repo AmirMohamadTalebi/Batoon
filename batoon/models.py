@@ -2753,9 +2753,28 @@ class Message:
         self._validate_bound_album_receipt(sent, chat_id, params.get("message_thread_id"))
         return sent
 
-    async def answer_sticker(self, sticker: Path | str) -> Message:
-        """Send a sticker to this non-topic chat without quoting the message."""
-        return await self._send_bound_media(self._bot.send_sticker, self._chat_id_without_topic(), sticker)
+    async def answer_sticker(
+        self, sticker: Path | str, *, reply_markup: _SendMarkup | None = None,
+    ) -> Message:
+        """Send a sticker to this chat or supported Telegram topic without quoting."""
+        params: dict[str, Any] = Message._telegram_only_bound_topic_params(self)
+        if reply_markup is not None:
+            if not _is_telegram_bot(self._bot):
+                raise TypeError("reply_markup for sending a sticker is available only on Telegram.")
+            params["reply_markup"] = reply_markup
+        return await self._send_bound_media(self._bot.send_sticker, self._numeric_chat_id(), sticker, **params)
+
+    async def reply_sticker(
+        self, sticker: Path | str, *, reply_markup: _SendMarkup | None = None,
+    ) -> Message:
+        """Reply to this message with a sticker in its Telegram chat/topic."""
+        if not _is_telegram_bot(self._bot):
+            raise ValueError("Sticker reply is available only on Telegram.")
+        params: dict[str, Any] = Message._telegram_only_bound_topic_params(self)
+        params["reply_to_message_id"] = self._numeric_message_id()
+        if reply_markup is not None:
+            params["reply_markup"] = reply_markup
+        return await self._send_bound_media(self._bot.send_sticker, self._numeric_chat_id(), sticker, **params)
 
     async def edit_text(
         self, text: str, *,

@@ -2060,9 +2060,25 @@ class Bot:
             message_thread_id=message_thread_id,
         )
 
-    async def send_sticker(self, chat_id: int | str, sticker: Path | str) -> Message:
-        """Send a static or animated sticker from a local file or a Bale file ID."""
-        return await self._send_media("sendSticker", "sticker", chat_id, sticker, {})
+    async def send_sticker(
+        self, chat_id: int | str, sticker: Path | str, *,
+        message_thread_id: int | None = None, reply_to_message_id: int | None = None,
+        reply_markup: _ReplyMarkup | None = None,
+    ) -> Message:
+        """Send a sticker; topics, replies and markup are Telegram-only."""
+        params: dict[str, Any] = _transfer_topic_params(
+            self, message_thread_id, operation="sending a sticker",
+        )
+        for name, value in (("reply_to_message_id", reply_to_message_id), ("reply_markup", reply_markup)):
+            if value is not None:
+                if _webhook_platform(self) != "telegram":
+                    raise TypeError(f"{name} for sending a sticker is available only on Telegram.")
+                params[name] = value
+        if reply_markup is not None and not isinstance(
+            reply_markup, (InlineKeyboard, ReplyKeyboardMarkup, ReplyKeyboardRemove, dict),
+        ):
+            raise TypeError("reply_markup must be a supported keyboard or dictionary.")
+        return await self._send_media("sendSticker", "sticker", chat_id, sticker, params)
 
     async def upload_sticker_file(self, user_id: int, sticker: Path) -> Any:
         """Upload a local sticker for a pack; return the provider's raw result."""
@@ -2214,8 +2230,9 @@ class Bot:
     ) -> Message:
         self._validate_chat_id(chat_id)
         _check_reply_ids(params)
-        if (getattr(self, "_platform", "bale") == "telegram"
-                and method in ("sendPhoto", "sendVideo", "sendDocument", "sendAudio", "sendVoice", "sendAnimation")):
+        if (_webhook_platform(self) == "telegram"
+                and method in ("sendPhoto", "sendVideo", "sendDocument", "sendAudio",
+                               "sendVoice", "sendAnimation", "sendSticker")):
             params = _telegram_reply_parameters(params)
         caption = params.get("caption")
         if caption is not None:
@@ -2236,6 +2253,8 @@ class Bot:
             raise ResponseError(f"{method} did not return a message.")
         if not _matches_media_destination(chat_id, message.chat.id):
             raise ResponseError(f"{method} did not return a message from the requested destination.")
+        if method == "sendSticker" and not _ordinary_telegram_context(self, message.raw):
+            raise ResponseError("sendSticker returned a message outside the ordinary chat context.")
         _check_sent_topic(method, message.raw, params.get("message_thread_id"))
         return message
 
