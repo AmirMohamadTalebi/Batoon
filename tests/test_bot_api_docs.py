@@ -39,6 +39,7 @@ HELPERS = {
     "approve_chat_join_request": "bot.approve_chat_join_request",
     "decline_chat_join_request": "bot.decline_chat_join_request",
     "restrict_chat_member": "bot.restrict_chat_member",
+    "edit_chat_invite_link": "bot.edit_chat_invite_link",
     "download_file": "bot.download_file",
     "unpin_latest_chat_message": "bot.unpin_latest_chat_message",
 }

@@ -676,6 +676,35 @@ def _telegram_command_scope(bot: object, scope: dict[str, Any] | None) -> dict[s
     return {"scope": snapshot}
 
 
+def _telegram_invite_options(
+    *, name: str | None, expire_date: int | None,
+    member_limit: int | None, creates_join_request: bool | None,
+) -> dict[str, Any]:
+    params: dict[str, Any] = {}
+    if name is not None:
+        if type(name) is not str:
+            raise TypeError("name must be a plain string or None.")
+        _check_admin_text(name, "name", 32, empty=True, nonblank=False)
+        params["name"] = name
+    if expire_date is not None:
+        _check_exact_id(expire_date, "expire_date")
+        if not time() < expire_date < 2**63:
+            raise ValueError("expire_date must be a future Unix timestamp in seconds.")
+        params["expire_date"] = expire_date
+    if member_limit is not None:
+        _check_exact_id(member_limit, "member_limit")
+        if not 1 <= member_limit <= 99999:
+            raise ValueError("member_limit must be between 1 and 99999.")
+        params["member_limit"] = member_limit
+    if creates_join_request is not None:
+        if type(creates_join_request) is not bool:
+            raise TypeError("creates_join_request must be a boolean or None.")
+        if creates_join_request and member_limit is not None:
+            raise ValueError("A join-request invite link cannot have member_limit.")
+        params["creates_join_request"] = creates_join_request
+    return params
+
+
 def _telegram_available_reactions(values: object) -> tuple[ReactionType, ...] | None:
     if type(values) is not list or len(values) > 128:
         return None
@@ -1430,28 +1459,40 @@ class Bot:
         if any(value is not None for value in (name, expire_date, member_limit, creates_join_request)):
             if _webhook_platform(self) != "telegram":
                 raise ValueError("Additional invite link options are available only for Telegram.")
-            if name is not None:
-                if type(name) is not str:
-                    raise TypeError("name must be a plain string or None.")
-                _check_admin_text(name, "name", 32, empty=True, nonblank=False)
-                params["name"] = name
-            if expire_date is not None:
-                _check_exact_id(expire_date, "expire_date")
-                if not time() < expire_date < 2**63:
-                    raise ValueError("expire_date must be a future Unix timestamp in seconds.")
-                params["expire_date"] = expire_date
-            if member_limit is not None:
-                _check_exact_id(member_limit, "member_limit")
-                if not 1 <= member_limit <= 99999:
-                    raise ValueError("member_limit must be between 1 and 99999.")
-                params["member_limit"] = member_limit
-            if creates_join_request is not None:
-                if type(creates_join_request) is not bool:
-                    raise TypeError("creates_join_request must be a boolean or None.")
-                if creates_join_request and member_limit is not None:
-                    raise ValueError("A join-request invite link cannot have member_limit.")
-                params["creates_join_request"] = creates_join_request
+            params.update(_telegram_invite_options(
+                name=name, expire_date=expire_date, member_limit=member_limit,
+                creates_join_request=creates_join_request,
+            ))
         return await self._private_request("createChatInviteLink", params)
+
+    async def edit_chat_invite_link(
+        self, chat_id: int | str, invite_link: str, *, name: str | None = None,
+        expire_date: int | None = None, member_limit: int | None = None,
+        creates_join_request: bool | None = None,
+    ) -> Any:
+        """Explicitly edit a bot-created non-primary Telegram invite link."""
+        if _webhook_platform(self) != "telegram":
+            raise ValueError("Typed edit_chat_invite_link is available only for Telegram.")
+        if type(chat_id) not in (int, str):
+            raise TypeError("chat_id must be an integer or string.")
+        self._validate_chat_id(chat_id)
+        numeric_text = chat_id[1:] if type(chat_id) is str and chat_id[:1] in ("-", "+") else chat_id
+        if chat_id == 0 or (
+            type(numeric_text) is str and numeric_text and all(char == "0" for char in numeric_text)
+        ):
+            raise ValueError("chat_id must not be zero.")
+        if type(invite_link) is not str:
+            raise TypeError("invite_link must be a plain string.")
+        _check_admin_text(invite_link, "invite_link", 4096, empty=False, nonblank=True)
+        options = _telegram_invite_options(
+            name=name, expire_date=expire_date, member_limit=member_limit,
+            creates_join_request=creates_join_request,
+        )
+        if not options:
+            raise ValueError("Select at least one invite link setting explicitly.")
+        return await self._private_request("editChatInviteLink", {
+            "chat_id": chat_id, "invite_link": invite_link, **options,
+        })
 
     async def revoke_chat_invite_link(self, chat_id: int | str, invite_link: str) -> Any:
         """Invalidate the supplied link and return Bale's raw replacement result."""
