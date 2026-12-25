@@ -211,3 +211,75 @@ class CommandRouteExplanationTests(unittest.IsolatedAsyncioTestCase):
         guard.assert_not_called()
         self.assertEqual(self.bot.mock_calls, [])
         self.assertEqual(other_bot.mock_calls, [])
+
+    def test_handler_name_is_opt_in_candidate_only_for_direct_and_alias(self):
+        guard = Mock(side_effect=AssertionError("diagnosis ran command predicate"))
+
+        async def PrivateCandidate(message):
+            raise AssertionError("diagnosis executed handler")
+
+        class Handler:
+            async def NamedMethod(self, message):
+                raise AssertionError("diagnosis executed bound method")
+
+        self.app.command("help", aliases="guide", filter=bt.filters.MessageFilter(guard))(PrivateCandidate)
+        self.app.command("direct")(Handler().NamedMethod)
+        for text, candidate, filtered in (
+            ("/help confidential-argument", "PrivateCandidate", True),
+            ("/guide@PreviewBot confidential-argument", "PrivateCandidate", True),
+            ("/direct", "NamedMethod", False),
+        ):
+            with self.subTest(candidate=candidate, filtered=filtered):
+                msg = self.msg(text)
+                self.assertIsNone(self.app.explain_command_route(msg, username="PreviewBot").handler_name)
+                report = self.app.explain_command_route(msg, username="PreviewBot", include_handler_name=True)
+                self.assertEqual(report.handler_name, candidate)
+                self.assertEqual(report.reason, "registered")
+                self.assertEqual(report.command.has_filter, filtered)
+                self.assertNotIn(candidate, repr(report))
+                self.assertNotIn("confidential-argument", repr(report))
+                with self.assertRaises(FrozenInstanceError):
+                    report.handler_name = "changed"
+        guard.assert_not_called()
+        self.assertEqual(self.bot.mock_calls, [])
+
+    def test_opt_in_handler_name_ignores_fallback_and_opaque_or_unusable_candidates(self):
+        class Hostile:
+            @property
+            def __name__(self):
+                raise AssertionError("read arbitrary callable name")
+
+            async def __call__(self, message):
+                raise AssertionError("diagnosis executed callable")
+
+        async def bad_name(message):
+            raise AssertionError("diagnosis executed unusual named function")
+
+        async def named_fallback(message):
+            raise AssertionError("diagnosis executed fallback")
+
+        bad_name.__name__ = "not a simple name"
+        self.app.command("opaque")(Hostile())
+        self.app.command("bad")(bad_name)
+        self.app.on_message(named_fallback)
+        for text, edited in (("/opaque", False), ("/bad", False), ("/missing", False),
+                             ("/", False), ("/opaque", True), ("message", False)):
+            with self.subTest(text=text, edited=edited):
+                report = self.app.explain_command_route(self.msg(text), edited=edited, include_handler_name=True)
+                self.assertIsNone(report.handler_name)
+        for flag in (0, 1, None, "true"):
+            with self.assertRaises(TypeError):
+                self.app.explain_command_route(self.msg("/opaque"), include_handler_name=flag)
+        self.assertEqual(self.bot.mock_calls, [])
+
+    def test_custom_router_default_still_calls_legacy_override_without_new_keyword(self):
+        class LegacyRouter(bt.Router):
+            def explain_command_route(self, message, *, username=None, edited=False):
+                return bt.CommandRouteExplanation("not_command")
+
+        router = LegacyRouter()
+        custom = bt.App(self.bot, router=router)
+        msg = self.msg("/custom")
+        self.assertEqual(custom.explain_command_route(msg).reason, "not_command")
+        with self.assertRaisesRegex(TypeError, "native Router"):
+            custom.explain_command_route(msg, include_handler_name=True)

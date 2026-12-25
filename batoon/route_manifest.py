@@ -19,6 +19,8 @@ class CommandRouteExplanation:
     conditional command may fall through to ordinary filters and fallback.
     Lane counts describe configuration even when an unconditional command
     takes priority. No raw message text, arguments, or target are retained.
+    An opt-in handler_name identifies only the registered command candidate,
+    never a prediction of which handler wins a conditional dispatch.
     """
 
     reason: Literal[
@@ -28,6 +30,7 @@ class CommandRouteExplanation:
     command: CommandRoute | None = field(default=None, repr=False)
     message_filter_count: int = 0
     has_message_fallback: bool = False
+    handler_name: str | None = field(default=None, repr=False)
 
 
 @dataclass(frozen=True, slots=True, init=False)

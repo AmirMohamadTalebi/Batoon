@@ -101,7 +101,7 @@ def _require_message_handler(handler: object, decorator: str) -> None:
     _require_awaitable_signature(handler, f"{decorator} handler", ("message",))
 
 
-def _native_callback_handler_name(handler: object) -> str | None:
+def _native_handler_name(handler: object) -> str | None:
     # An arbitrary callable can expose descriptors or a hostile __getattribute__.
     # Only native methods and functions have predictable name access.
     if type(handler) is MethodType:
@@ -467,6 +467,7 @@ class Router:
 
     def explain_command_route(
         self, message: Message, *, username: str | None = None, edited: bool = False,
+        include_handler_name: bool = False,
     ) -> CommandRouteExplanation:
         """Explain command targeting and configured fallback without running predicates.
 
@@ -474,7 +475,16 @@ class Router:
         the message. An invalid or absent username is unknown for addressed
         commands; a different valid username is a mismatch. Neither prevents
         ordinary message filters from handling the text.
+
+        With include_handler_name=True, expose only a native function or
+        bound method name for a registered command candidate, not an eventual
+        handler after filter evaluation. Custom routers retain the old default
+        behavior, but native-only name inspection does not interpret overrides.
         """
+        if type(include_handler_name) is not bool:
+            raise TypeError("include_handler_name must be a boolean.")
+        if include_handler_name and type(self) is not Router:
+            raise TypeError("Command handler name inspection requires a native Router.")
         if not isinstance(message, Message):
             raise TypeError("explain_command_route expects a Message.")
         if type(edited) is not bool:
@@ -496,6 +506,7 @@ class Router:
             "unregistered", "registered",
         ]
         command = None
+        handler_name = None
         if parts is None:
             reason = ("malformed_command" if isinstance(message.text, str) and message.text.startswith("/")
                       else "not_command")
@@ -513,7 +524,9 @@ class Router:
                 else:
                     reason = "registered"
                     command = CommandRoute(key, self._command_alias_of.get(key), registration[1] is not None)
-        return CommandRouteExplanation(reason, command, count, has_fallback)
+                    if include_handler_name:
+                        handler_name = _native_handler_name(registration[0])
+        return CommandRouteExplanation(reason, command, count, has_fallback, handler_name)
 
     def message_route_for(
         self, message: Message, *, username: str | None = None, edited: bool = False,
@@ -864,7 +877,7 @@ class Router:
                 handler_name = None
                 if include_handler_name:
                     handler = self._callbacks_by_data.get(key) if exact else self._callback_groups.get(key)
-                    handler_name = _native_callback_handler_name(handler)
+                    handler_name = _native_handler_name(handler)
                 return CallbackRouteExplanation._create(matched, matched, has_fallback, handler_name)
             reason = "unregistered"
             if data:
@@ -872,7 +885,7 @@ class Router:
                     _check_callback_data(data)
                 except ValueError:
                     reason = "invalid_data"
-        fallback_name = _native_callback_handler_name(fallback_handler) if include_handler_name else None
+        fallback_name = _native_handler_name(fallback_handler) if include_handler_name else None
         return CallbackRouteExplanation._create(reason, fallback, has_fallback, fallback_name)
 
     def inspect_inline_keyboard(self, keyboard: InlineKeyboard) -> KeyboardRouteReport:

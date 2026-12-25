@@ -295,11 +295,15 @@ class App:
 
     def explain_command_route(
         self, message: Message, *, username: str | None = None, edited: bool = False,
+        include_handler_name: bool = False,
     ) -> CommandRouteExplanation:
-        """Explain configured command targeting and lane without evaluating predicates."""
+        """Explain configured targeting, optionally naming the command candidate without evaluating predicates."""
         if isinstance(message, Message) and message._bot is not self.bot:
             raise ValueError("This Message belongs to a different Bot instance.")
-        return self.router.explain_command_route(message, username=username, edited=edited)
+        if include_handler_name is False:
+            return self.router.explain_command_route(message, username=username, edited=edited)
+        return Router.explain_command_route(self.router, message, username=username, edited=edited,
+                                            include_handler_name=include_handler_name)
 
     def message_route_for(
         self, message: Message, *, username: str | None = None, edited: bool = False,
