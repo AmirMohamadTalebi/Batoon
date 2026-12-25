@@ -29,7 +29,7 @@ from .models import (
     Animation, Audio, Sticker, Voice,
     ForwardOrigin, MessageEntity,
     Invoice, PreCheckoutQuery, SuccessfulPayment, Transaction,
-    Contact, Location, Dice, Poll, PollOption, PollAnswer, WebAppData,
+    Contact, Location, Dice, Poll, PollOption, PollAnswer, InlineQuery, WebAppData,
     ForumTopic, ForumTopicCreated, MediaAttachmentInfo, Message, PhotoSize, Update, UpdateContext, User, Video, WebhookDeliveryReport, WebhookInfo,
 )
 from .invoices import LabeledPrice
@@ -89,7 +89,7 @@ __all__ = [
     "ForwardOrigin", "MessageEntity",
     "Invoice", "PreCheckoutQuery", "SuccessfulPayment", "Transaction",
     "BoundState", "ConversationState", "InspectingStateStore", "ConditionalClearStateStore", "MergingTransitionStateStore", "PruningTransitionStateStore", "RemovingStateStore", "UpdatingStateStore", "MemoryStateStore", "SQLiteStateStore", "StateStore", "TakenStateData", "TakingTransitionStateStore", "TransitionStateStore",
-    "Contact", "Location", "Dice", "Poll", "PollOption", "PollAnswer", "WebAppData",
+    "Contact", "Location", "Dice", "Poll", "PollOption", "PollAnswer", "InlineQuery", "WebAppData",
     "PhotoSize", "ReplyKeyboardMarkup", "ReplyKeyboardRemove", "ResponseError", "Router", "RouterIncludeConflict", "SQLiteOffsetStore", "Update", "UpdateContext", "User",
     "Video", "WebhookDeliveryReport", "WebhookInfo", "filters", "run_polling", "start_polling",
 ]

@@ -789,6 +789,45 @@ class ChatJoinRequest:
 
 
 @dataclass(frozen=True, slots=True)
+class InlineQuery:
+    """Reported Telegram inline search, not an attached chat, authorization or response."""
+    query_id: str = field(repr=False)
+    user: User = field(repr=False)
+    query: str = field(repr=False)
+    offset: str = field(repr=False)
+    chat_type: Literal["sender", "private", "group", "supergroup", "channel"] | None = field(
+        default=None, kw_only=True, repr=False,
+    )
+
+    @classmethod
+    def _from_optional_dict(cls, data: object) -> Self | None:
+        if type(data) is not dict or any(type(key) is not str for key in data):
+            return None
+        identifier, user = data.get("id"), data.get("from")
+        query, offset = data.get("query"), data.get("offset")
+        if (type(identifier) is not str or not _valid_wire_identifier(identifier)
+                or type(user) is not dict or any(type(key) is not str for key in user)
+                or type(query) is not str or len(query) > 256
+                or type(offset) is not str or len(offset) > 64):
+            return None
+        try:
+            query.encode("utf-8")
+            # Both are untrusted opaque text; empty query or offset is meaningful.
+            if len(offset.encode("utf-8")) > 64:
+                return None
+        except UnicodeError:
+            return None
+        user_id, first, is_bot = user.get("id"), user.get("first_name"), user.get("is_bot")
+        if (type(user_id) is not int or not 0 < user_id < 2**52
+                or type(first) is not str or not _valid_wire_identifier(first) or type(is_bot) is not bool):
+            return None
+        kind = data.get("chat_type")
+        chat_type = kind if type(kind) is str and kind in ("sender", "private", "group", "supergroup", "channel") else None
+        return cls(identifier, User(id=user_id, first_name=first, is_bot=is_bot), query, offset,
+                   chat_type=chat_type)
+
+
+@dataclass(frozen=True, slots=True)
 class PollAnswer:
     """Reported Telegram answer and actor; an empty selection reports withdrawal."""
     poll_id: str = field(repr=False)
@@ -3320,7 +3359,7 @@ class Update:
             return None
         return message
 
-    def _telegram_unknown_event_body(self, lane: Literal["poll", "poll_answer", "chat_member", "my_chat_member", "chat_join_request"]) -> object:
+    def _telegram_unknown_event_body(self, lane: Literal["poll", "poll_answer", "chat_member", "my_chat_member", "chat_join_request", "inline_query"]) -> object:
         from .client import Bot
 
         if (type(self) is not Update or type(self.raw) is not dict
@@ -3355,6 +3394,10 @@ class Update:
         """Read a reported join request for review, without approving, contacting or routing."""
         return ChatJoinRequest._from_optional_dict(Update._telegram_unknown_event_body(self, "chat_join_request"))
 
+    def telegram_inline_query(self) -> InlineQuery | None:
+        """Read an explicitly bound Telegram inline search; does not answer or infer a chat ID."""
+        return InlineQuery._from_optional_dict(Update._telegram_unknown_event_body(self, "inline_query"))
+
     @property
     def pre_checkout_query(self) -> PreCheckoutQuery | None:
         """Read a pre-checkout event; this neither approves nor rejects it."""
@@ -3381,7 +3424,7 @@ class Update:
         if edited_message is None:
             if cls is Update and type(data) is dict:
                 for lane in ("channel_post", "edited_channel_post", "poll_answer", "poll", "chat_member",
-                             "my_chat_member", "chat_join_request"):
+                             "my_chat_member", "chat_join_request", "inline_query"):
                     if _single_telegram_channel_lane(data, lane):
                         from .client import Bot
                         if type(bot) is Bot and bot.platform == "telegram":
