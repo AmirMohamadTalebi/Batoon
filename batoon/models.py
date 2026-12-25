@@ -3499,6 +3499,17 @@ class CallbackQuery:
             raise TypeError("Callback message and chat IDs must be integers.")
         if thread_id is not None and type(thread_id) is not int:
             raise TypeError("Callback thread ID must be an integer or None.")
+        telegram, raw = _telegram_identity_raw(self, CallbackQuery)
+        if telegram:
+            if raw is None:
+                return False
+            message = CallbackQuery.__dict__["message"].__get__(self, CallbackQuery)
+            coordinates = _context_message_coordinates(message)
+            if coordinates is None:
+                return False
+            attached_chat, attached_id, attached_thread = coordinates
+            return (attached_chat == chat_id and attached_id == message_id
+                    and (thread_id is None or attached_thread == thread_id))
         message = self.message
         if not isinstance(message, Message):
             return False

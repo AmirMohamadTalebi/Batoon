@@ -74,3 +74,27 @@ class TelegramCallbackActorContextTests(unittest.IsolatedAsyncioTestCase):
         query = bt.CallbackQuery.from_dict(self.telegram, callback(message={HostileKey(): {}, "date": 1, "message_id": 9}))
         self.assertIsNone(query.message)
         self.assertEqual(self.posts, [])
+
+    def test_native_callback_message_correlation_requires_valid_topic_metadata(self):
+        for fields in ({"is_topic_message": True}, {"is_topic_message": None},
+                       {"is_topic_message": False, "message_thread_id": 3},
+                       {"is_topic_message": "true", "message_thread_id": 3},
+                       {"message_thread_id": -1}, {"message_thread_id": 2**63},
+                       {"message_thread_id": True}):
+            attachment = {**callback()["message"], **fields}
+            query = bt.CallbackQuery.from_dict(self.telegram, callback(message=attachment))
+            self.assertFalse(query.is_for_message(9, chat_id=42))
+            self.assertFalse(query.is_for_message(9, chat_id=42, thread_id=3))
+            self.assertIs(query.raw["message"], attachment)
+        ordinary = bt.CallbackQuery.from_dict(self.telegram, callback())
+        self.assertTrue(ordinary.is_for_message(9, chat_id=42))
+        self.assertFalse(ordinary.is_for_message(9, chat_id=42, thread_id=3))
+        topic = bt.CallbackQuery.from_dict(self.telegram, callback(
+            message={**callback()["message"], "is_topic_message": True, "message_thread_id": 3}))
+        self.assertTrue(topic.is_for_message(9, chat_id=42))
+        self.assertTrue(topic.is_for_message(9, chat_id=42, thread_id=3))
+        self.assertFalse(topic.is_for_message(9, chat_id=42, thread_id=4))
+        legacy = bt.CallbackQuery.from_dict(self.bale, callback(
+            message={**callback()["message"], "is_topic_message": False, "message_thread_id": 3}))
+        self.assertTrue(legacy.is_for_message(9, chat_id=42, thread_id=3))
+        self.assertEqual(self.posts, [])
