@@ -731,6 +731,44 @@ class ChatMemberChange:
 
 
 @dataclass(frozen=True, slots=True)
+class ChatJoinRequest:
+    """Reported Telegram request for review; no approval or permission to contact the requester."""
+    chat_id: int = field(repr=False)
+    user: User = field(repr=False)
+    date: int = field(repr=False)
+    user_chat_id: int = field(repr=False)
+    bio: str | None = field(default=None, kw_only=True, repr=False)
+
+    @property
+    def user_id(self) -> int:
+        return self.user.id
+
+    @classmethod
+    def _from_optional_dict(cls, data: object) -> Self | None:
+        if type(data) is not dict or any(type(key) is not str for key in data):
+            return None
+        chat, user = data.get("chat"), data.get("from")
+        date, user_chat_id = data.get("date"), data.get("user_chat_id")
+        if (type(chat) is not dict or any(type(key) is not str for key in chat)
+                or type(user) is not dict or any(type(key) is not str for key in user)
+                or type(date) is not int or not 0 < date < 2**63
+                or type(user_chat_id) is not int or not 0 < user_chat_id < 2**52):
+            return None
+        chat_id, kind = chat.get("id"), chat.get("type")
+        user_id, first, is_bot = user.get("id"), user.get("first_name"), user.get("is_bot")
+        if (type(chat_id) is not int or chat_id == 0 or abs(chat_id) >= 2**52
+                or type(kind) is not str or kind not in ("private", "group", "supergroup", "channel")
+                or type(user_id) is not int or not 0 < user_id < 2**52
+                or type(first) is not str or not _valid_wire_identifier(first) or type(is_bot) is not bool):
+            return None
+        # No invite-link, contact, or query-related metadata is copied into the
+        # report. The temporary user_chat_id is reported only, not a send target.
+        bio = data.get("bio")
+        bio = bio if type(bio) is str and len(bio) <= 4096 and _valid_wire_identifier(bio) else None
+        return cls(chat_id, User(id=user_id, first_name=first, is_bot=is_bot), date, user_chat_id, bio=bio)
+
+
+@dataclass(frozen=True, slots=True)
 class PollAnswer:
     """Reported Telegram answer and actor; an empty selection reports withdrawal."""
     poll_id: str = field(repr=False)
@@ -3223,7 +3261,7 @@ class Update:
             return None
         return message
 
-    def _telegram_unknown_event_body(self, lane: Literal["poll", "poll_answer", "chat_member", "my_chat_member"]) -> object:
+    def _telegram_unknown_event_body(self, lane: Literal["poll", "poll_answer", "chat_member", "my_chat_member", "chat_join_request"]) -> object:
         from .client import Bot
 
         if (type(self) is not Update or type(self.raw) is not dict
@@ -3254,6 +3292,10 @@ class Update:
         lane: Literal["my_chat_member", "chat_member"] = "my_chat_member" if own_bot else "chat_member"
         return ChatMemberChange._from_optional_dict(Update._telegram_unknown_event_body(self, lane))
 
+    def telegram_chat_join_request(self) -> ChatJoinRequest | None:
+        """Read a reported join request for review, without approving, contacting or routing."""
+        return ChatJoinRequest._from_optional_dict(Update._telegram_unknown_event_body(self, "chat_join_request"))
+
     @property
     def pre_checkout_query(self) -> PreCheckoutQuery | None:
         """Read a pre-checkout event; this neither approves nor rejects it."""
@@ -3279,7 +3321,8 @@ class Update:
             return cls(update_id, message, data, callback, edited_message=edited_message, _pre_checkout_bot=bot)
         if edited_message is None:
             if cls is Update and type(data) is dict:
-                for lane in ("channel_post", "edited_channel_post", "poll_answer", "poll", "chat_member", "my_chat_member"):
+                for lane in ("channel_post", "edited_channel_post", "poll_answer", "poll", "chat_member",
+                             "my_chat_member", "chat_join_request"):
                     if _single_telegram_channel_lane(data, lane):
                         from .client import Bot
                         if type(bot) is Bot and bot.platform == "telegram":
