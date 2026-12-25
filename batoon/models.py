@@ -2219,7 +2219,18 @@ class CallbackQuery:
 
     @property
     def message(self) -> Message | None:
-        return Message._from_optional_dict(self._bot, self.raw.get("message"))
+        """Return a usable attached message, not Telegram's inaccessible placeholder."""
+        attachment = self.raw.get("message")
+        if issubclass(type(attachment), dict):
+            date = dict.get(attachment, "date")
+            # Telegram reserves exact integer date=0 for InaccessibleMessage.
+            # Keep raw callback data and acknowledgement available; do not bind
+            # message actions, state, or rate buckets to an inaccessible target.
+            if type(date) is int and date == 0:
+                platform = getattr(self._bot, "_platform", "bale")
+                if type(platform) is str and platform == "telegram":
+                    return None
+        return Message._from_optional_dict(self._bot, attachment)
 
     @property
     def chat_id(self) -> int | None:
