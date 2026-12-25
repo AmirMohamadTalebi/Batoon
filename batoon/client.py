@@ -2,6 +2,7 @@ import json
 from collections.abc import AsyncIterator, Callable, Iterator, Mapping, Sequence
 from contextlib import asynccontextmanager, contextmanager
 from errno import ENOTDIR
+from itertools import islice
 import os
 from pathlib import Path
 import re
@@ -1591,11 +1592,22 @@ class Bot:
         _check_reply_ids({"reply_to_message_id": reply_to_message_id})
         if not isinstance(media, Sequence) or isinstance(media, (str, bytes, bytearray, memoryview)):
             raise TypeError("media must be a sequence of AlbumPhoto or AlbumVideo items.")
-        items = tuple(media)
+        telegram = getattr(self, "_platform", "bale") == "telegram"
+        if telegram:
+            declared_count = len(media)
+            if not 2 <= declared_count <= 10:
+                raise ValueError("Telegram media groups require 2 to 10 items.")
+            # A custom or changing Sequence can disagree with len(). Snapshot
+            # no more than one extra item, before any upload file is opened.
+            items = tuple(islice(media, 11))
+            if len(items) != declared_count:
+                raise ValueError("Telegram media group size changed or does not match the sequence.")
+        else:
+            items = tuple(media)
         reply_options: dict[str, Any] = {}
         if reply_to_message_id is not None:
             reply_options["reply_to_message_id"] = reply_to_message_id
-        if getattr(self, "_platform", "bale") == "telegram":
+        if telegram:
             reply_options = _telegram_reply_parameters(reply_options)
         with _prepare_album(items) as (entries, files):
             params: dict[str, Any] = {"chat_id": chat_id, "media": entries, **reply_options}
