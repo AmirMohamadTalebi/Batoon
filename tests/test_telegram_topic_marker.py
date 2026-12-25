@@ -42,6 +42,18 @@ class TelegramTopicMarkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(bt.filters.topic_message.matches(self.message(self.telegram, message_thread_id=9)))
         self.assertEqual(self.posts, [])
 
+    async def test_unthreaded_never_matches_present_telegram_topic_marker(self):
+        for marker in (True, False, None, 1, 0, "true", [], {}):
+            for extra in ({}, {"message_thread_id": None}, {"message_thread_id": 0},
+                          {"message_thread_id": 9}, {"message_thread_id": True}):
+                self.assertFalse(bt.filters.unthreaded.matches(
+                    self.message(self.telegram, is_topic_message=marker, **extra)))
+        self.assertTrue(bt.filters.unthreaded.matches(self.message(self.telegram)))
+        self.assertTrue(bt.filters.unthreaded.matches(self.message(self.telegram, message_thread_id=None)))
+        self.assertFalse(bt.filters.unthreaded.matches(self.message(self.telegram, message_thread_id=9)))
+        self.assertTrue(bt.filters.unthreaded.matches(self.message(self.bale, is_topic_message=True)))
+        self.assertEqual(self.posts, [])
+
     async def test_present_topic_without_valid_id_fails_before_all_bound_sends(self):
         for extra in ({}, {"message_thread_id": None}, {"message_thread_id": 0},
                       {"message_thread_id": -1}, {"message_thread_id": True}, {"message_thread_id": "9"}):
@@ -99,6 +111,7 @@ class TelegramTopicMarkerTests(unittest.IsolatedAsyncioTestCase):
         message = bt.Message(7, bt.Chat(42), None, {HostileKey(): True}, self.telegram)
         self.assertIsNone(message.is_topic_message)
         self.assertFalse(bt.filters.topic_message.matches(message))
+        self.assertFalse(bt.filters.unthreaded.matches(message))
         with self.assertRaises(ValueError):
             await message.reply("Synthetic")
         with self.assertRaises(ValueError):

@@ -504,10 +504,17 @@ def _topic_message_matches(message: Message) -> bool:
 # Explicit Telegram topic marker, independent of the reported thread ID.
 topic_message = MessageFilter(_topic_message_matches)
 has_media_group = MessageFilter(_has_media_group)
-# Unlike ~has_thread, this does not treat malformed topic data as absent.
-unthreaded = MessageFilter(lambda message: (
-    isinstance(message.raw, dict) and dict.get(message.raw, "message_thread_id") is None
-))
+def _unthreaded_matches(message: Message) -> bool:
+    safe, present, _ = Message._telegram_reported_marker(message, "is_topic_message")
+    if not safe or present:
+        return False
+    raw = Message.__dict__["raw"].__get__(message, Message)
+    return isinstance(raw, dict) and dict.get(raw, "message_thread_id") is None
+
+
+# Unlike ~has_thread, this does not treat malformed topic data or an explicit
+# Telegram topic marker as absence of a topic.
+unthreaded = MessageFilter(_unthreaded_matches)
 
 contact = MessageFilter(lambda message: message.contact is not None)
 
