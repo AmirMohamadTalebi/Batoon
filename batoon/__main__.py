@@ -344,13 +344,17 @@ def _init_project(
         ).replace(
             '"reply_to_message_id": 11', '"reply_parameters": {"message_id": 11}',
         ).replace(
+            '"message_id": 11, "chat"', '"message_id": 11, "date": 123, "chat"',
+        ).replace(
+            '"message_id": 22, "chat"', '"message_id": 22, "date": 123, "chat"',
+        ).replace(
             'self.assertEqual(method, "sendMessage")',
             'self.assertEqual(request.url.host, "api.telegram.org")\n            self.assertEqual(method, "sendMessage")',
         )
         webhook_test = webhook_test.replace(
             'bt.Bot("synthetic-webhook-test", http_client=http)',
             'bt.Bot("synthetic-webhook-test", http_client=http, platform="telegram")',
-        ).replace('"chat":{"id":3}', '"chat":{"id":3,"type":"private"}')
+        ).replace('"chat":{"id":3}', '"date":123,"chat":{"id":3,"type":"private"}')
         if with_webhook_example:
             readme += ("\nبرای نمونهٔ وب‌هوک تلگرام App را صریحاً با "
                        f"`bt.App.from_env({', '.join(arguments)})` و هندلرهای ثبت‌شدهٔ خود بسازید. "
