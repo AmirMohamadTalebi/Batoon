@@ -31,6 +31,7 @@ HELPERS = {
     "call": "bot.call",
     "get_me_user": "bot.get_me_user",
     "send_text": "bot.send_text",
+    "send_poll": "bot.send_poll",
     "download_file": "bot.download_file",
     "unpin_latest_chat_message": "bot.unpin_latest_chat_message",
 }

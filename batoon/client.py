@@ -1792,6 +1792,66 @@ class Bot:
         _check_sent_topic("sendMessage", sent.raw, params.get("message_thread_id"))
         return sent
 
+    async def send_poll(
+        self, chat_id: int | str, question: str, options: Sequence[str], *,
+        is_anonymous: bool | None = None, allows_multiple_answers: bool | None = None,
+        message_thread_id: int | None = None,
+    ) -> Message:
+        """Send a regular Telegram text poll; no quiz or advanced poll modes."""
+        if _webhook_platform(self) != "telegram":
+            raise ValueError("Typed send_poll is available only for Telegram.")
+        if type(chat_id) not in (int, str):
+            raise TypeError("chat_id must be an integer or string.")
+        self._validate_chat_id(chat_id)
+        if type(chat_id) is int and chat_id == 0:
+            raise ValueError("chat_id must not be zero.")
+        if type(question) is not str:
+            raise TypeError("Poll question must be a plain string.")
+        _check_admin_text(question, "question", 300, empty=False, nonblank=True)
+        if not isinstance(options, Sequence) or isinstance(options, (str, bytes, bytearray, memoryview)):
+            raise TypeError("Poll options must be a sequence of strings.")
+        snapshot = tuple(islice(options, 13))
+        if not 1 <= len(snapshot) <= 12:
+            raise ValueError("A Telegram poll must contain 1–12 options.")
+        for option in snapshot:
+            if type(option) is not str:
+                raise TypeError("Each poll option must be a plain string.")
+            _check_admin_text(option, "poll option", 100, empty=False, nonblank=True)
+
+        params: dict[str, Any] = {
+            "chat_id": chat_id, "question": question, "type": "regular",
+            "options": [{"text": option} for option in snapshot],
+        }
+        for name, value in (("is_anonymous", is_anonymous),
+                            ("allows_multiple_answers", allows_multiple_answers)):
+            if value is not None:
+                if type(value) is not bool:
+                    raise TypeError(f"{name} must be a boolean or None.")
+                params[name] = value
+        if message_thread_id is not None:
+            _check_exact_id(message_thread_id, "message_thread_id")
+            if message_thread_id <= 0:
+                raise ValueError("message_thread_id must be positive.")
+            params["message_thread_id"] = message_thread_id
+
+        result = await self._private_request("sendPoll", params)
+        sent = Message._from_optional_dict(self, result)
+        if sent is None or not _matches_media_destination(chat_id, sent.chat.id):
+            raise ResponseError("sendPoll did not return a message from the requested destination.")
+        _check_sent_topic("sendPoll", sent.raw, message_thread_id)
+        poll = sent.raw.get("poll")
+        if (
+            not isinstance(poll, dict) or type(poll.get("id")) is not str
+            or not poll["id"].strip() or not _wire_unicode(poll["id"])
+            or poll.get("type") != "regular"
+            or poll.get("is_anonymous") is not (True if is_anonymous is None else is_anonymous)
+            or poll.get("allows_multiple_answers") is not (
+                False if allows_multiple_answers is None else allows_multiple_answers
+            )
+        ):
+            raise ResponseError("sendPoll did not return the requested regular poll settings.")
+        return sent
+
     async def ask_review(self, user_id: int, delay_seconds: int) -> bool:
         """Ask Bale to show its review form to a user after the requested delay."""
         if _webhook_platform(self) == "telegram":
