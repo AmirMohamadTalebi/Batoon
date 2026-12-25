@@ -92,6 +92,7 @@ class TelegramChannelPostTests(unittest.IsolatedAsyncioTestCase):
             {"update_id": 1, "channel_post": post(date=123.0)},
             {"update_id": 1, "channel_post": post(chat={"id": -10042, "type": "group"})},
             {"update_id": 1, "channel_post": post(chat={"id": True, "type": "channel"})},
+            {"update_id": 1, "channel_post": post(chat={"id": 0, "type": "channel"})},
             {"update_id": 1, "channel_post": post(text=42)},
             {"update_id": 1, "channel_post": post(), "edited_channel_post": post()},
             {"update_id": 1, "channel_post": post(), "message": post()},
@@ -111,3 +112,24 @@ class TelegramChannelPostTests(unittest.IsolatedAsyncioTestCase):
         raw["edited_channel_post"] = post()
         self.assertIsNone(update.telegram_channel_post())
         self.assertIsNone(update.telegram_channel_post(edited=True))
+
+    def test_mutated_raw_collision_is_rejected_before_key_equality(self):
+        class HostileKey:
+            armed = False
+
+            def __hash__(self):
+                return hash("update_id")
+
+            def __eq__(self, other):
+                if self.armed:
+                    raise AssertionError("executable key equality")
+                return False
+
+        raw = {"update_id": 1, "channel_post": post()}
+        owned = self.app.parse_update(raw)
+        key = HostileKey()
+        raw.pop("update_id")
+        raw[key] = 1
+        key.armed = True
+        self.assertIsNone(owned.telegram_channel_post())
+        self.assertIsNone(owned.telegram_channel_post(edited=True))

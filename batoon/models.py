@@ -2668,7 +2668,8 @@ class Update:
 
         if type(edited) is not bool:
             raise TypeError("edited must be a boolean.")
-        if type(self) is not Update or type(self.raw) is not dict:
+        if (type(self) is not Update or type(self.raw) is not dict
+                or any(type(key) is not str for key in self.raw)):
             return None
         bot = self._telegram_channel_bot
         if type(bot) is not Bot or bot.platform != "telegram":
@@ -2687,6 +2688,7 @@ class Update:
         if (type(message_id) is not int or message_id <= 0 or type(date) is not int or date <= 0
                 or type(chat) is not dict
                 or any(type(key) is not str for key in chat) or type(chat.get("id")) is not int
+                or chat["id"] == 0
                 or type(chat.get("type")) is not str or chat["type"] != "channel"
                 or (text is not None and type(text) is not str)):
             return None
