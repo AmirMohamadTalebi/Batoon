@@ -1124,7 +1124,8 @@ class Bot:
         return description
 
     async def set_my_short_description(self, short_description: str) -> bool:
-        _check_admin_text(short_description, "short_description", 255, empty=True, nonblank=False)
+        limit = 120 if _webhook_platform(self) == "telegram" else 255
+        _check_admin_text(short_description, "short_description", limit, empty=True, nonblank=False)
         result = await self._administrative_change("setMyShortDescription", short_description=short_description)
         if not isinstance(result, bool):
             raise ResponseError("setMyShortDescription did not return a boolean result.")
@@ -1512,7 +1513,7 @@ class Bot:
 
     async def get_chat_members_count(self, chat_id: int | str) -> int:
         self._validate_chat_id(chat_id)
-        method = "getChatMemberCount" if self._platform == "telegram" else "getChatMembersCount"
+        method = "getChatMemberCount" if _webhook_platform(self) == "telegram" else "getChatMembersCount"
         result = await self._private_request(method, {"chat_id": chat_id})
         if type(result) is not int or result < 0:
             raise ResponseError(f"{method} did not return a valid member count.")
@@ -2446,7 +2447,8 @@ class Bot:
         message_thread_id: int | None, caption: str | None = None,
     ) -> Message:
         if caption is not None:
-            _check_admin_text(caption, "caption", 4096, empty=True, nonblank=False)
+            limit = 1024 if _webhook_platform(self) == "telegram" else 4096
+            _check_admin_text(caption, "caption", limit, empty=True, nonblank=False)
         params = {
             "caption": caption, "reply_to_message_id": reply_to_message_id,
             "reply_markup": reply_markup, "message_thread_id": message_thread_id,
