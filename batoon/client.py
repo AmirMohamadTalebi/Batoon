@@ -613,11 +613,11 @@ def _webhook_platform(bot: object) -> Literal["bale", "telegram"]:
     return "bale"
 
 
-def _telegram_command_language(bot: object, language_code: str | None) -> dict[str, str]:
+def _telegram_language_options(bot: object, language_code: str | None) -> dict[str, str]:
     if language_code is None:
         return {}
     if _webhook_platform(bot) != "telegram":
-        raise ValueError("language_code for command menus is available only for Telegram.")
+        raise ValueError("language_code for bot profiles and command menus is available only for Telegram.")
     if type(language_code) is not str:
         raise TypeError("language_code must be a string or None.")
     if language_code and re.fullmatch(r"[a-z]{2}", language_code) is None:
@@ -1094,15 +1094,17 @@ class Bot:
             raise ResponseError("setMySettings did not return a boolean result.")
         return result
 
-    async def set_my_name(self, name: str) -> bool:
-        _check_admin_text(name, "name", 64, empty=False, nonblank=True)
-        result = await self._administrative_change("setMyName", name=name)
+    async def set_my_name(self, name: str, *, language_code: str | None = None) -> bool:
+        options = _telegram_language_options(self, language_code)
+        _check_admin_text(name, "name", 64, empty=_webhook_platform(self) == "telegram", nonblank=True)
+        result = await self._administrative_change("setMyName", name=name, **options)
         if not isinstance(result, bool):
             raise ResponseError("setMyName did not return a boolean result.")
         return result
 
-    async def get_my_name(self) -> str:
-        result = await self.call("getMyName")
+    async def get_my_name(self, *, language_code: str | None = None) -> str:
+        options = _telegram_language_options(self, language_code)
+        result = await self.call("getMyName", **options)
         name = result.get("name") if isinstance(result, dict) else None
         if not isinstance(name, str):
             raise ResponseError("getMyName did not return a name.")
@@ -1127,30 +1129,34 @@ class Bot:
             raise ResponseError("removeMyProfilePhoto did not return a boolean result.")
         return result
 
-    async def set_my_description(self, description: str) -> bool:
+    async def set_my_description(self, description: str, *, language_code: str | None = None) -> bool:
+        options = _telegram_language_options(self, language_code)
         _check_admin_text(description, "description", 512, empty=True, nonblank=False)
-        result = await self._administrative_change("setMyDescription", description=description)
+        result = await self._administrative_change("setMyDescription", description=description, **options)
         if not isinstance(result, bool):
             raise ResponseError("setMyDescription did not return a boolean result.")
         return result
 
-    async def get_my_description(self) -> str:
-        result = await self.call("getMyDescription")
+    async def get_my_description(self, *, language_code: str | None = None) -> str:
+        options = _telegram_language_options(self, language_code)
+        result = await self.call("getMyDescription", **options)
         description = result.get("description") if isinstance(result, dict) else None
         if not isinstance(description, str):
             raise ResponseError("getMyDescription did not return a description.")
         return description
 
-    async def set_my_short_description(self, short_description: str) -> bool:
+    async def set_my_short_description(self, short_description: str, *, language_code: str | None = None) -> bool:
+        options = _telegram_language_options(self, language_code)
         limit = 120 if _webhook_platform(self) == "telegram" else 255
         _check_admin_text(short_description, "short_description", limit, empty=True, nonblank=False)
-        result = await self._administrative_change("setMyShortDescription", short_description=short_description)
+        result = await self._administrative_change("setMyShortDescription", short_description=short_description, **options)
         if not isinstance(result, bool):
             raise ResponseError("setMyShortDescription did not return a boolean result.")
         return result
 
-    async def get_my_short_description(self) -> str:
-        result = await self.call("getMyShortDescription")
+    async def get_my_short_description(self, *, language_code: str | None = None) -> str:
+        options = _telegram_language_options(self, language_code)
+        result = await self.call("getMyShortDescription", **options)
         description = result.get("short_description") if isinstance(result, dict) else None
         if not isinstance(description, str):
             raise ResponseError("getMyShortDescription did not return a short description.")
@@ -1161,7 +1167,7 @@ class Bot:
         language_code: str | None = None, scope: dict[str, Any] | None = None,
     ) -> bool:
         """Replace the selected menu; an explicit empty sequence sends []."""
-        options: dict[str, Any] = {**_telegram_command_language(self, language_code),
+        options: dict[str, Any] = {**_telegram_language_options(self, language_code),
                                     **_telegram_command_scope(self, scope)}
         telegram = _webhook_platform(self) == "telegram"
         if not isinstance(commands, Sequence) or isinstance(commands, (str, bytes, bytearray, memoryview)):
@@ -1199,7 +1205,7 @@ class Bot:
     async def delete_my_commands(
         self, *, language_code: str | None = None, scope: dict[str, Any] | None = None,
     ) -> bool:
-        options: dict[str, Any] = {**_telegram_command_language(self, language_code),
+        options: dict[str, Any] = {**_telegram_language_options(self, language_code),
                                     **_telegram_command_scope(self, scope)}
         result = await self.call("deleteMyCommands", **options)
         if not isinstance(result, bool):
@@ -1209,7 +1215,7 @@ class Bot:
     async def get_my_commands(
         self, *, language_code: str | None = None, scope: dict[str, Any] | None = None,
     ) -> list[BotCommand]:
-        options: dict[str, Any] = {**_telegram_command_language(self, language_code),
+        options: dict[str, Any] = {**_telegram_language_options(self, language_code),
                                     **_telegram_command_scope(self, scope)}
         result = await self.call("getMyCommands", **options)
         if not isinstance(result, list):
