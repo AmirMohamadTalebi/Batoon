@@ -198,6 +198,16 @@ class Location:
 
 
 @dataclass(frozen=True, slots=True)
+class Dice:
+    """Reported Telegram dice animation and score, not a fairness guarantee."""
+    emoji: str = field(repr=False)
+    value: int = field(repr=False)
+
+
+_TELEGRAM_DICE_MAX = {"🎲": 6, "🎯": 6, "🎳": 6, "🏀": 5, "⚽": 5, "🎰": 64}
+
+
+@dataclass(frozen=True, slots=True)
 class WebAppData:
     """Untrusted Mini App text; not parsed automatically or executed by Batoon."""
     data: str = field(repr=False)
@@ -1566,6 +1576,30 @@ class Message:
             heading=integer("heading", 1, 360),
             proximity_alert_radius=integer("proximity_alert_radius", 1, 100000),
         )
+
+    @property
+    def dice(self) -> Dice | None:
+        """Read a supported Telegram dice result; unknown kinds remain in raw metadata."""
+        return Message._telegram_dice_record(self)
+
+    def _telegram_dice_record(self) -> Dice | None:
+        bot = Message.__dict__["_bot"].__get__(self, Message)
+        try:
+            if not _is_telegram_bot(bot):
+                return None
+        except ValueError:
+            return None
+        raw = Message.__dict__["raw"].__get__(self, Message)
+        if type(raw) is not dict or any(type(key) is not str for key in raw):
+            return None
+        item = raw.get("dice")
+        if type(item) is not dict or any(type(key) is not str for key in item):
+            return None
+        emoji, value = item.get("emoji"), item.get("value")
+        if type(emoji) is not str or type(value) is not int:
+            return None
+        maximum = _TELEGRAM_DICE_MAX.get(emoji)
+        return Dice(emoji, value) if maximum is not None and 1 <= value <= maximum else None
 
     @property
     def web_app_data(self) -> WebAppData | None:
