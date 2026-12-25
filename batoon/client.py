@@ -1435,6 +1435,26 @@ class Bot:
             raise ValueError("text must not be empty or whitespace only.")
         _check_wire_unicode(text, "text")
         _check_reply_ids(params)
+        if getattr(self, "_platform", "bale") == "telegram":
+            # Typed text replies use Telegram's current ReplyParameters shape.
+            # Do not silently combine caller-supplied native and legacy options.
+            has_legacy_reply = "reply_to_message_id" in params
+            has_legacy_allow = "allow_sending_without_reply" in params
+            if "reply_parameters" in params and (has_legacy_reply or has_legacy_allow):
+                raise TypeError("Do not combine reply_parameters with legacy reply options.")
+            reply_id = params.pop("reply_to_message_id", None)
+            allow: bool | None = None
+            if has_legacy_allow:
+                allow = params.pop("allow_sending_without_reply")
+                if type(allow) is not bool:
+                    raise TypeError("allow_sending_without_reply must be a boolean.")
+                if reply_id is None:
+                    raise ValueError("allow_sending_without_reply requires a reply_to_message_id.")
+            if reply_id is not None:
+                reply_parameters: dict[str, Any] = {"message_id": reply_id}
+                if allow is not None:
+                    reply_parameters["allow_sending_without_reply"] = allow
+                params["reply_parameters"] = reply_parameters
         result = await self.send_message(chat_id, text, **params)
         sent = Message._from_optional_dict(self, result)
         if sent is None:
