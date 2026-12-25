@@ -966,6 +966,9 @@ class Bot:
             raise ResponseError("getMe did not return a valid positive integer user ID.")
         if type(profile.get("is_bot")) is not bool or type(profile.get("first_name")) is not str:
             raise ResponseError("getMe did not return a boolean is_bot and a string first_name.")
+        telegram = _webhook_platform(self) == "telegram"
+        if telegram and (profile["is_bot"] is not True or identity >= 2**52):
+            raise ResponseError("getMe did not return a valid Telegram bot identity.")
         if not _wire_unicode(profile["first_name"]):
             raise ResponseError("getMe returned an invalid typed profile field.")
         fields = (
@@ -978,7 +981,16 @@ class Bot:
                 if value is not None and (type(value) is not expected
                                           or (isinstance(value, str) and not _wire_unicode(value))):
                     raise ResponseError("getMe returned an invalid typed profile field.")
-        return User.from_dict(profile)
+        user = User.from_dict(profile)
+        if not telegram:
+            return user
+        privacy = profile.get("can_read_all_group_messages")
+        inline = profile.get("supports_inline_queries")
+        return replace(
+            user,
+            can_read_all_group_messages=privacy if type(privacy) is bool else None,
+            supports_inline_queries=inline if type(inline) is bool else None,
+        )
 
     async def get_updates(
         self, *, offset: int | None = None, limit: int | None = None, timeout: int | None = None,

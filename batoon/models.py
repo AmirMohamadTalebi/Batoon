@@ -456,6 +456,9 @@ class User:
     allows_users_to_create_topics: bool | None = None
     can_join_groups: bool | None = None
     raw: dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
+    # Telegram-only reported getMe settings, not ordinary sender permissions.
+    can_read_all_group_messages: bool | None = field(default=None, kw_only=True)
+    supports_inline_queries: bool | None = field(default=None, kw_only=True)
 
     @property
     def full_name(self) -> str | None:
