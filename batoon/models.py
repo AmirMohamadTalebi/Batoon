@@ -969,6 +969,53 @@ class MessageReactionChange:
 
 
 @dataclass(frozen=True, slots=True)
+class ReactionCount:
+    """One reported aggregate count, not a payment or individual actor record."""
+    type: ReactionType = field(repr=False)
+    total_count: int = field(repr=False)
+
+
+@dataclass(frozen=True, slots=True)
+class MessageReactionCounts:
+    """Reported Telegram aggregate reaction snapshot; not a current/live total guarantee."""
+    chat_id: int = field(repr=False)
+    message_id: int = field(repr=False)
+    date: int = field(repr=False)
+    reactions: tuple[ReactionCount, ...] = field(repr=False)
+
+    @classmethod
+    def _from_optional_dict(cls, data: object) -> Self | None:
+        if type(data) is not dict or any(type(key) is not str for key in data):
+            return None
+        chat = data.get("chat")
+        message_id, date, reactions = data.get("message_id"), data.get("date"), data.get("reactions")
+        if (type(chat) is not dict or any(type(key) is not str for key in chat)
+                or type(message_id) is not int or not 0 < message_id < 2**63
+                or type(date) is not int or not 0 < date < 2**63
+                or type(reactions) is not list or len(reactions) > 128):
+            return None
+        chat_id, kind = chat.get("id"), chat.get("type")
+        if (type(chat_id) is not int or chat_id == 0 or abs(chat_id) >= 2**52
+                or type(kind) is not str or kind not in ("private", "group", "supergroup", "channel")):
+            return None
+        snapshot = tuple(islice(reactions, 129))
+        if len(snapshot) > 128:
+            return None
+        parsed: list[ReactionCount] = []
+        for item in snapshot:
+            if type(item) is not dict or any(type(key) is not str for key in item):
+                return None
+            reaction = ReactionType._from_optional_dict(item.get("type"))
+            total = item.get("total_count")
+            if reaction is None or type(total) is not int or not 0 <= total < 2**63:
+                return None
+            parsed.append(ReactionCount(reaction, total))
+        # Preserve provider's sequence and each reported count; never infer or
+        # deduplicate actors, derive payment amounts, or add totals together.
+        return cls(chat_id, message_id, date, tuple(parsed))
+
+
+@dataclass(frozen=True, slots=True)
 class PollAnswer:
     """Reported Telegram answer and actor; an empty selection reports withdrawal."""
     poll_id: str = field(repr=False)
@@ -3574,7 +3621,7 @@ class Update:
             return None
         return message
 
-    def _telegram_unknown_event_body(self, lane: Literal["poll", "poll_answer", "chat_member", "my_chat_member", "chat_join_request", "inline_query", "chosen_inline_result", "message_reaction"]) -> object:
+    def _telegram_unknown_event_body(self, lane: Literal["poll", "poll_answer", "chat_member", "my_chat_member", "chat_join_request", "inline_query", "chosen_inline_result", "message_reaction", "message_reaction_count"]) -> object:
         from .client import Bot
 
         if (type(self) is not Update or type(self.raw) is not dict
@@ -3621,6 +3668,10 @@ class Update:
         """Read an explicitly bound Telegram reaction change; no reply, reaction or analytics occurs."""
         return MessageReactionChange._from_optional_dict(Update._telegram_unknown_event_body(self, "message_reaction"))
 
+    def telegram_message_reaction_count(self) -> MessageReactionCounts | None:
+        """Read an explicitly bound Telegram aggregate reaction snapshot; no actors inferred."""
+        return MessageReactionCounts._from_optional_dict(Update._telegram_unknown_event_body(self, "message_reaction_count"))
+
     @property
     def pre_checkout_query(self) -> PreCheckoutQuery | None:
         """Read a pre-checkout event; this neither approves nor rejects it."""
@@ -3647,7 +3698,8 @@ class Update:
         if edited_message is None:
             if cls is Update and type(data) is dict:
                 for lane in ("channel_post", "edited_channel_post", "poll_answer", "poll", "chat_member",
-                             "my_chat_member", "chat_join_request", "inline_query", "chosen_inline_result", "message_reaction"):
+                             "my_chat_member", "chat_join_request", "inline_query", "chosen_inline_result", "message_reaction",
+                             "message_reaction_count"):
                     if _single_telegram_channel_lane(data, lane):
                         from .client import Bot
                         if type(bot) is Bot and bot.platform == "telegram":
