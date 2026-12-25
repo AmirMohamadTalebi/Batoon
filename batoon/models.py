@@ -23,22 +23,31 @@ def _is_telegram_bot(bot: object) -> bool:
     return _webhook_platform(bot) == "telegram"
 
 
-_TELEGRAM_SPECIAL_CONTEXT_FIELDS = frozenset(("business_connection_id", "guest_query_id"))
+_TELEGRAM_SPECIAL_CONTEXT_FIELDS = frozenset((
+    "business_connection_id", "guest_query_id", "direct_messages_topic", "direct_messages_topic_id",
+))
 
 
 def _ordinary_telegram_context(bot: object, raw: object) -> bool:
     """Whether a chat/message address may be used in the ordinary bot namespace."""
     if not _is_telegram_bot(bot):
         return True
-    # Both fields denote potentially independent chats with overlapping IDs.
+    # Business/guest chats may have overlapping IDs; channel direct messages
+    # require a distinct topic address that ordinary bound helpers do not retain.
     # Even malformed presence cannot establish an ordinary chat destination.
-    return (type(raw) is dict and all(type(key) is str for key in raw)
-            and not (_TELEGRAM_SPECIAL_CONTEXT_FIELDS & raw.keys()))
+    if (type(raw) is not dict or any(type(key) is not str for key in raw)
+            or _TELEGRAM_SPECIAL_CONTEXT_FIELDS & raw.keys()):
+        return False
+    if "chat" not in raw:
+        return True  # Preserve intentionally partial ordinary receipts.
+    chat = raw["chat"]
+    return (type(chat) is dict and all(type(key) is str for key in chat)
+            and "is_direct_messages" not in chat)
 
 
 def _check_bound_telegram_context_params(bot: object, params: dict[str, Any]) -> None:
     if _is_telegram_bot(bot) and _TELEGRAM_SPECIAL_CONTEXT_FIELDS & params.keys():
-        raise ValueError("Bound helpers do not support Telegram business or guest contexts.")
+        raise ValueError("Bound helpers do not support Telegram business or guest contexts, or direct-message topics.")
 
 
 _SendMarkup = InlineKeyboard | ReplyKeyboardMarkup | ReplyKeyboardRemove | dict[str, Any]
@@ -2002,7 +2011,7 @@ class Message:
 
     def _require_ordinary_context(self) -> None:
         if not Message._ordinary_context(self):
-            raise ValueError("Bound helpers require an ordinary Telegram chat, not a business or guest context.")
+            raise ValueError("Bound helpers require an ordinary Telegram chat, not a business or guest context or direct-message topic.")
 
     def _telegram_bound_topic(self) -> tuple[bool, int | None]:
         """Validate Telegram's reported bound destination before any send."""

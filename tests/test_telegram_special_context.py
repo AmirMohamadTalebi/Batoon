@@ -121,6 +121,44 @@ class TelegramSpecialContextTests(unittest.IsolatedAsyncioTestCase):
                                                     "business_connection_id": "explicit-raw"}),
         ])
 
+    async def test_direct_message_topics_are_not_ordinary_forum_topics(self):
+        app = bt.App(self.telegram)
+        gate = bt.MessageRateGate(max_events=1, window_seconds=60)
+        for raw in (
+            self.raw(direct_messages_topic={"topic_id": 8}),
+            self.raw(direct_messages_topic=None),
+            self.raw(direct_messages_topic_id=8),
+            self.raw(chat={"id": 42, "type": "supergroup", "is_direct_messages": True}),
+            self.raw(chat={"id": 42, "type": "supergroup", "is_direct_messages": False}),
+            self.raw(chat={"id": 42, "type": "supergroup", "is_direct_messages": None}),
+        ):
+            message = bt.Message.from_dict(self.telegram, raw)
+            with self.assertRaisesRegex(ValueError, "ordinary Telegram chat"):
+                await message.answer("not a forum topic")
+            with self.assertRaisesRegex(ValueError, "ordinary Telegram chat"):
+                await message.delete()
+            with self.assertRaisesRegex(ValueError, "ordinary Telegram chat"):
+                bt.MessageHandle.from_message(message)
+            with self.assertRaisesRegex(ValueError, "ordinary Telegram chat"):
+                app.state_for(message)
+            self.assertEqual(gate.admit(message).status, "no_current_actor")
+            callback_raw = {"id": "test", "data": "select", "from": {"id": 7}, "message": raw}
+            callback = bt.CallbackQuery.from_dict(self.telegram, callback_raw)
+            self.assertIsNone(callback.message)
+            self.assertIs(callback.raw["message"], raw)
+            self.assertTrue(await callback.answer())
+        ordinary = bt.Message.from_dict(self.telegram, self.raw())
+        self.assertEqual(gate.admit(ordinary).status, "permitted")
+        for method in (ordinary.answer, ordinary.edit_text, bt.MessageHandle.from_message(ordinary).edit_text):
+            with self.assertRaisesRegex(ValueError, "direct-message topics"):
+                await method("hello", direct_messages_topic_id=8)
+        bale = bt.Message.from_dict(self.bale, self.raw(direct_messages_topic={"topic_id": 8},
+                                                        chat={"id": 42, "is_direct_messages": True}))
+        self.assertEqual(bt.MessageHandle.from_message(bale).chat_id, 42)
+        self.assertEqual([method for _, method, _ in self.posts], ["answerCallbackQuery"] * 6)
+        await self.telegram.call("sendMessage", chat_id=42, text="explicit raw", direct_messages_topic_id=8)
+        self.assertEqual(self.posts[-1][2]["direct_messages_topic_id"], 8)
+
     def test_handle_topic_marker_and_positive_id_are_required_before_snapshot(self):
         for fields in ({"is_topic_message": True}, {"is_topic_message": False},
                        {"is_topic_message": None}, {"message_thread_id": 0}, {"message_thread_id": -1},
