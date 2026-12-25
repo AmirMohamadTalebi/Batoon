@@ -3154,6 +3154,52 @@ class CallbackQuery:
         self._check_bound_edit_params(params)
         return await message.edit_text(text, reply_markup=reply_markup, **params)
 
+    async def edit_inline_text(
+        self, text: str, *,
+        reply_markup: InlineKeyboard | dict[str, Any] | None | _MarkupDefault = _MarkupDefault.KEEP,
+        **params: Any,
+    ) -> bool:
+        """Explicitly edit a Telegram inline target; no attached-message fallback or acknowledgement.
+
+        The opaque reported identifier is not authorization. The caller must
+        independently authorize the edit. The service reports True on success.
+        """
+        from .client import ResponseError, _telegram_link_preview_options
+
+        bot = CallbackQuery.__dict__["_bot"].__get__(self, CallbackQuery)
+        if not _is_telegram_bot(bot):
+            raise ValueError("Inline text editing is available only for Telegram.")
+        raw = CallbackQuery.__dict__["raw"].__get__(self, CallbackQuery)
+        target = CallbackQuery._telegram_callback_identifier(self, "inline_message_id")
+        if (target is None or not _ordinary_telegram_context(bot, raw)
+                or {"message", "chat_id", "message_id", "message_thread_id"} & raw.keys()):
+            raise ValueError("This callback does not have an unambiguous ordinary Telegram inline target.")
+        callback_id = CallbackQuery.__dict__["id"].__get__(self, CallbackQuery)
+        reported_id = raw.get("id")
+        if (type(callback_id) is not str or type(reported_id) is not str
+                or not _valid_wire_identifier(callback_id) or reported_id != callback_id):
+            raise ValueError("This callback has inconsistent identifier metadata.")
+        if type(text) is not str:
+            raise TypeError("text must be a plain string.")
+        _validate_wire_text(text, "text")
+        if not text.strip():
+            raise ValueError("text must not be empty or whitespace only.")
+        _check_bound_telegram_context_params(bot, params)
+        if params.keys() - {"parse_mode", "entities", "link_preview_options", "disable_web_page_preview"}:
+            raise TypeError("Inline text edit options cannot override the callback target or add unsupported fields.")
+        if reply_markup is not _MarkupDefault.KEEP:
+            markup = Message._encode_edit_markup(reply_markup)
+            if (type(markup) is not dict or any(type(key) is not str for key in markup)
+                    or markup.keys() != {"inline_keyboard"} or type(markup["inline_keyboard"]) is not list):
+                raise TypeError("Inline text edits require inline keyboard markup.")
+            params["reply_markup"] = markup
+        _prepare_edit_markup(params)
+        params = _telegram_link_preview_options(params)
+        result = await bot.call("editMessageText", inline_message_id=target, text=text, **params)
+        if result is not True:
+            raise ResponseError("editMessageText did not return True for the inline target.")
+        return True
+
     async def edit_caption(
         self, caption: str, *,
         reply_markup: InlineKeyboard | dict[str, Any] | None | _MarkupDefault = _MarkupDefault.KEEP,
