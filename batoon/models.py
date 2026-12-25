@@ -1244,6 +1244,32 @@ class Message:
         sender_chat = self.sender_chat
         return _wire_int(sender_chat.id) if sender_chat is not None else None
 
+    def _telegram_automatic_forward_marker(self) -> tuple[bool, object]:
+        """Return lookup safety and raw marker; Bale has no such marker."""
+        from .client import _webhook_platform
+
+        try:
+            bot = Message.__dict__["_bot"].__get__(self, Message)
+            platform = _webhook_platform(bot)
+        except (AttributeError, TypeError, ValueError):
+            return False, None
+        if platform != "telegram":
+            return True, None
+        raw = Message.__dict__["raw"].__get__(self, Message)
+        if type(raw) is not dict or any(type(key) is not str for key in raw):
+            return False, None
+        return True, raw.get("is_automatic_forward")
+
+    @property
+    def is_automatic_forward(self) -> bool | None:
+        """True for Telegram's explicit automatic-forward marker, otherwise unknown.
+
+        Only the documented literal True is accepted. An absent, malformed or
+        Bale marker cannot establish either forwarding origin or authenticity.
+        """
+        safe, marker = Message._telegram_automatic_forward_marker(self)
+        return True if safe and marker is True else None
+
     def _telegram_forward_record(self) -> tuple[bool, ForwardOrigin | None]:
         """Recognize the explicit structured origin only for a native Telegram bot."""
         from .client import _webhook_platform
