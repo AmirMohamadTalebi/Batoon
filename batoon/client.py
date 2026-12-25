@@ -544,6 +544,18 @@ def _webhook_platform(bot: object) -> Literal["bale", "telegram"]:
     return "bale"
 
 
+def _telegram_command_language(bot: object, language_code: str | None) -> dict[str, str]:
+    if language_code is None:
+        return {}
+    if _webhook_platform(bot) != "telegram":
+        raise ValueError("language_code for command menus is available only for Telegram.")
+    if type(language_code) is not str:
+        raise TypeError("language_code must be a string or None.")
+    if language_code and re.fullmatch(r"[a-z]{2}", language_code) is None:
+        raise ValueError("language_code must be two lowercase ASCII letters or empty.")
+    return {"language_code": language_code}
+
+
 def _telegram_live_location_options(
     bot: object, *, live_period: int | None, heading: int | None,
     proximity_alert_radius: int | None,
@@ -1020,12 +1032,19 @@ class Bot:
             raise ResponseError("getMyShortDescription did not return a short description.")
         return description
 
-    async def set_my_commands(self, commands: Sequence[BotCommand | Mapping[str, str]]) -> bool:
-        """Replace the entire menu with validated entries; an explicit empty sequence sends []."""
+    async def set_my_commands(
+        self, commands: Sequence[BotCommand | Mapping[str, str]], *,
+        language_code: str | None = None,
+    ) -> bool:
+        """Replace the selected menu; an explicit empty sequence sends []."""
+        options = _telegram_command_language(self, language_code)
+        telegram = _webhook_platform(self) == "telegram"
         if not isinstance(commands, Sequence) or isinstance(commands, (str, bytes, bytearray, memoryview)):
             raise TypeError("commands must be a sequence of BotCommand or command mappings.")
         payload: list[dict[str, str]] = []
         for item in commands:
+            if telegram and len(payload) == 100:
+                raise ValueError("Telegram command menus accept at most 100 commands.")
             if isinstance(item, BotCommand):
                 name, description = item.command, item.description
             elif isinstance(item, Mapping):
@@ -1036,29 +1055,37 @@ class Bot:
                 raise TypeError("Each command must be a BotCommand or a mapping.")
             if not isinstance(name, str) or not isinstance(description, str):
                 raise TypeError("Command names and descriptions must be strings.")
-            if (not 2 <= len(name) <= 32 or not name.isascii()
-                    or not all(char.isalnum() or char == "_" for char in name)):
+            if telegram:
+                if re.fullmatch(r"[a-z0-9_]{1,32}", name) is None:
+                    raise ValueError("Telegram command names must contain 1–32 lowercase ASCII letters, digits, or underscores.")
+            elif (not 2 <= len(name) <= 32 or not name.isascii()
+                  or not all(char.isalnum() or char == "_" for char in name)):
                 raise ValueError("Command names must contain 2–32 ASCII letters, digits, or underscores.")
             if not 1 <= len(description) <= 256 or not description.strip():
                 raise ValueError("Command descriptions must contain 1–256 characters and not be blank.")
             if any(0xD800 <= ord(char) <= 0xDFFF for char in description):
                 raise ValueError("Command descriptions must contain valid Unicode.")
             payload.append({"command": name, "description": description})
-        result = await self.call("setMyCommands", commands=payload)
+        result = await self.call("setMyCommands", commands=payload, **options)
         if not isinstance(result, bool):
             raise ResponseError("setMyCommands did not return a boolean result.")
         return result
 
-    async def delete_my_commands(self) -> bool:
-        result = await self.call("deleteMyCommands")
+    async def delete_my_commands(self, *, language_code: str | None = None) -> bool:
+        options = _telegram_command_language(self, language_code)
+        result = await self.call("deleteMyCommands", **options)
         if not isinstance(result, bool):
             raise ResponseError("deleteMyCommands did not return a boolean result.")
         return result
 
-    async def get_my_commands(self) -> list[BotCommand]:
-        result = await self.call("getMyCommands")
+    async def get_my_commands(self, *, language_code: str | None = None) -> list[BotCommand]:
+        options = _telegram_command_language(self, language_code)
+        result = await self.call("getMyCommands", **options)
         if not isinstance(result, list):
             raise ResponseError("getMyCommands did not return a list of commands.")
+        telegram = _webhook_platform(self) == "telegram"
+        if telegram and len(result) > 100:
+            raise ResponseError("getMyCommands returned too many commands.")
         commands = []
         for item in result:
             if not isinstance(item, dict):
@@ -1066,6 +1093,10 @@ class Bot:
             name, description = item.get("command"), item.get("description")
             if not isinstance(name, str) or not isinstance(description, str):
                 raise ResponseError("getMyCommands returned an invalid command.")
+            if telegram and (re.fullmatch(r"[a-z0-9_]{1,32}", name) is None
+                             or not 1 <= len(description) <= 256
+                             or item.get("is_ephemeral", False) is not False):
+                raise ResponseError("getMyCommands returned an unsupported Telegram command.")
             commands.append(BotCommand(name, description))
         return commands
 
