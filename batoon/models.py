@@ -2488,6 +2488,29 @@ class CallbackQuery:
     _bot: Bot = field(repr=False, compare=False)
     update_id: int | None = field(default=None, kw_only=True, compare=False, repr=False)
 
+    def _telegram_callback_identifier(self, name: str) -> str | None:
+        bot = CallbackQuery.__dict__["_bot"].__get__(self, CallbackQuery)
+        try:
+            if not _is_telegram_bot(bot):
+                return None
+        except ValueError:
+            return None
+        raw = CallbackQuery.__dict__["raw"].__get__(self, CallbackQuery)
+        if type(raw) is not dict or any(type(key) is not str for key in raw):
+            return None
+        value = raw.get(name)
+        return value if type(value) is str and _valid_wire_identifier(value) else None
+
+    @property
+    def inline_message_id(self) -> str | None:
+        """Reported Telegram inline message identifier, not an attached message address."""
+        return CallbackQuery._telegram_callback_identifier(self, "inline_message_id")
+
+    @property
+    def chat_instance(self) -> str | None:
+        """Opaque Telegram conversation correlation key, never a numeric chat ID or authorization."""
+        return CallbackQuery._telegram_callback_identifier(self, "chat_instance")
+
     @property
     def sender(self) -> User | None:
         data = _entity_data(self.raw.get("from"))
