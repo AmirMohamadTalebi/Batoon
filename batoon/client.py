@@ -1134,7 +1134,9 @@ class Bot:
         return result
 
     async def inquire_transaction(self, transaction_id: str) -> Transaction:
-        """Read one transaction for reconciliation; never approve a payment or fulfill an order."""
+        """Read one Bale transaction for reconciliation; never approve a payment or fulfill an order."""
+        if _webhook_platform(self) == "telegram":
+            raise ValueError("inquire_transaction is available only for Bale.")
         _text(transaction_id, "transaction_id")
         result = await self._private_request("inquireTransaction", {"transaction_id": transaction_id})
         transaction = Transaction._from_optional_dict(result)
@@ -1652,6 +1654,8 @@ class Bot:
 
     async def ask_review(self, user_id: int, delay_seconds: int) -> bool:
         """Ask Bale to show its review form to a user after the requested delay."""
+        if _webhook_platform(self) == "telegram":
+            raise ValueError("ask_review is available only for Bale.")
         _check_exact_id(user_id, "user_id")
         if user_id <= 0:
             raise ValueError("user_id must be positive.")
