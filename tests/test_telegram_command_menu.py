@@ -1,5 +1,6 @@
 """Deferred provider-specific command-menu contract fixtures."""
 import json
+from types import MappingProxyType
 import unittest
 
 import httpx
@@ -81,3 +82,22 @@ class TelegramCommandMenuTests(unittest.IsolatedAsyncioTestCase):
         self.commands = [{"command": "A", "description": "hint"}]
         with self.assertRaises(bt.ResponseError):
             await self.telegram.get_my_commands()
+
+    async def test_explicit_ephemeral_mapping_fields_never_silently_removed(self):
+        for flag in (True, False, None, 0, "private-value"):
+            command = {"command": "ab", "description": "hint", "is_ephemeral": flag}
+            for item in (command, MappingProxyType(command)):
+                for bot in (self.telegram, self.bale):
+                    with self.assertRaisesRegex(ValueError, "exactly command and description") as caught:
+                        await bot.set_my_commands([item])
+                    self.assertNotIn("private-value", str(caught.exception))
+        self.assertEqual(self.calls, [])
+        # Read-only mapping with the supported exact ordinary fields still works.
+        await self.telegram.set_my_commands([MappingProxyType({"command": "ab", "description": "hint"})])
+        self.assertEqual(self.calls[0][1]["commands"], [{"command": "ab", "description": "hint"}])
+
+    async def test_malformed_ephemeral_response_flags_not_coerced(self):
+        for flag in (None, 0, 1, "false"):
+            self.commands = [{"command": "a", "description": "hint", "is_ephemeral": flag}]
+            with self.assertRaisesRegex(bt.ResponseError, "unsupported Telegram command"):
+                await self.telegram.get_my_commands()
