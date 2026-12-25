@@ -517,6 +517,34 @@ def _webhook_platform(bot: object) -> Literal["bale", "telegram"]:
     return "bale"
 
 
+def _telegram_live_location_options(
+    bot: object, *, live_period: int | None, heading: int | None,
+    proximity_alert_radius: int | None,
+) -> dict[str, int]:
+    """Validate explicit outgoing live-location fields without starting tracking."""
+    values = {"live_period": live_period, "heading": heading,
+              "proximity_alert_radius": proximity_alert_radius}
+    options: dict[str, int] = {}
+    if all(value is None for value in values.values()):
+        return options
+    if _webhook_platform(bot) != "telegram":
+        raise ValueError("Live-location options are available only for Telegram.")
+    for name, value in values.items():
+        if value is not None:
+            if type(value) is not int:
+                raise TypeError(f"{name} must be an integer.")
+            options[name] = value
+    if live_period is None:
+        raise ValueError("heading and proximity_alert_radius require an explicit live_period.")
+    if not (60 <= live_period <= 86400 or live_period == 0x7FFFFFFF):
+        raise ValueError("live_period must be 60 to 86400 seconds or 2147483647.")
+    if heading is not None and not 1 <= heading <= 360:
+        raise ValueError("heading must be between 1 and 360 degrees.")
+    if proximity_alert_radius is not None and not 1 <= proximity_alert_radius <= 100000:
+        raise ValueError("proximity_alert_radius must be between 1 and 100000 meters.")
+    return options
+
+
 def _telegram_allowed_updates(
     bot: object, value: list[str] | tuple[str, ...] | None,
 ) -> tuple[str, ...] | None:
@@ -1685,11 +1713,20 @@ class Bot:
         self, chat_id: int | str, latitude: float, longitude: float, *,
         horizontal_accuracy: float | None = None, reply_to_message_id: int | None = None,
         reply_markup: _ReplyMarkup | None = None,
+        live_period: int | None = None, heading: int | None = None,
+        proximity_alert_radius: int | None = None,
     ) -> Message:
-        """Send a static map point; horizontal_accuracy is an optional radius in meters."""
+        """Send a map point; optional Telegram live-location fields start a live point.
+
+        This sends only the supplied coordinates once, without tracking,
+        automatic updates, or extending/stopping a live location.
+        """
         _check_location_value("latitude", latitude, -90, 90)
         _check_location_value("longitude", longitude, -180, 180)
         params: dict[str, Any] = {"chat_id": chat_id, "latitude": latitude, "longitude": longitude}
+        params.update(_telegram_live_location_options(
+            self, live_period=live_period, heading=heading, proximity_alert_radius=proximity_alert_radius,
+        ))
         if horizontal_accuracy is not None:
             _check_location_value("horizontal_accuracy", horizontal_accuracy, 0, 1500)
             params["horizontal_accuracy"] = horizontal_accuracy

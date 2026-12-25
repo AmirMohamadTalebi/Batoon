@@ -2377,23 +2377,37 @@ class Message:
     async def answer_location(
         self, latitude: float, longitude: float, *, horizontal_accuracy: float | None = None,
         reply_markup: _SendMarkup | None = None,
+        live_period: int | None = None, heading: int | None = None,
+        proximity_alert_radius: int | None = None,
     ) -> Message:
         """Send a map point to this non-topic chat, not as a quoted reply."""
+        from .client import _telegram_live_location_options
+
         return await self._send_bound_media(
             self._bot.send_location,
             self._chat_id_without_topic(), latitude, longitude,
             horizontal_accuracy=horizontal_accuracy, reply_markup=reply_markup,
+            **_telegram_live_location_options(
+                self._bot, live_period=live_period, heading=heading, proximity_alert_radius=proximity_alert_radius,
+            ),
         )
 
     async def reply_location(
         self, latitude: float, longitude: float, *, horizontal_accuracy: float | None = None,
         reply_markup: _SendMarkup | None = None,
+        live_period: int | None = None, heading: int | None = None,
+        proximity_alert_radius: int | None = None,
     ) -> Message:
         """Send a map point in reply to this non-topic message."""
+        from .client import _telegram_live_location_options
+
         return await self._send_bound_media(
             self._bot.send_location,
             self._chat_id_without_topic(), latitude, longitude, horizontal_accuracy=horizontal_accuracy,
             reply_to_message_id=self._numeric_message_id(), reply_markup=reply_markup,
+            **_telegram_live_location_options(
+                self._bot, live_period=live_period, heading=heading, proximity_alert_radius=proximity_alert_radius,
+            ),
         )
 
     async def answer_media_group(self, media: Sequence[AlbumPhoto | AlbumVideo]) -> list[Message]:
