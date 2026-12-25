@@ -170,9 +170,13 @@ class Contact:
 
 @dataclass(frozen=True, slots=True)
 class Location:
-    """Point shared in a message, in degrees."""
+    """Reported shared point and optional Telegram metadata; no tracking or I/O."""
     latitude: float = field(repr=False)
     longitude: float = field(repr=False)
+    horizontal_accuracy: float | None = field(default=None, kw_only=True, repr=False)
+    live_period: int | None = field(default=None, kw_only=True, repr=False)
+    heading: int | None = field(default=None, kw_only=True, repr=False)
+    proximity_alert_radius: int | None = field(default=None, kw_only=True, repr=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -1503,15 +1507,47 @@ class Message:
 
     @property
     def location(self) -> Location | None:
-        item = self.raw.get("location")
-        if not isinstance(item, dict):
+        """Read a shared point; Telegram also supplies optional reported live-location metadata."""
+        bot = Message.__dict__["_bot"].__get__(self, Message)
+        try:
+            telegram = _is_telegram_bot(bot)
+        except ValueError:
             return None
+        if telegram:
+            raw = Message.__dict__["raw"].__get__(self, Message)
+            if type(raw) is not dict or any(type(key) is not str for key in raw):
+                return None
+            item = raw.get("location")
+            if type(item) is not dict or any(type(key) is not str for key in item):
+                return None
+        else:
+            item = self.raw.get("location")
+            if not isinstance(item, dict):
+                return None
         lat, lon = item.get("latitude"), item.get("longitude")
         if (type(lat) is not int and type(lat) is not float) or not -90 <= lat <= 90:
             return None
         if (type(lon) is not int and type(lon) is not float) or not -180 <= lon <= 180:
             return None
-        return Location(latitude=float(lat), longitude=float(lon))
+        if not telegram:
+            return Location(latitude=float(lat), longitude=float(lon))
+
+        def integer(name: str, lower: int, upper: int) -> int | None:
+            value = item.get(name)
+            return value if type(value) is int and lower <= value <= upper else None
+
+        accuracy = item.get("horizontal_accuracy")
+        # Bounds also reject NaN/infinity before conversion. Telegram live_period
+        # can exceed one day after an edit and 0x7FFFFFFF denotes indefinite updates.
+        horizontal = float(accuracy) if (
+            type(accuracy) in (int, float) and 0 <= accuracy <= 1500
+        ) else None
+        return Location(
+            latitude=float(lat), longitude=float(lon), horizontal_accuracy=horizontal,
+            live_period=integer("live_period", 1, 0x7FFFFFFF),
+            heading=integer("heading", 1, 360),
+            proximity_alert_radius=integer("proximity_alert_radius", 1, 100000),
+        )
 
     @property
     def web_app_data(self) -> WebAppData | None:
