@@ -1,6 +1,7 @@
 import json
 from collections.abc import AsyncIterator, Callable, Iterator, Mapping, Sequence
 from contextlib import asynccontextmanager, contextmanager
+from dataclasses import replace
 from errno import ENOTDIR
 from itertools import islice
 import os
@@ -1089,7 +1090,16 @@ class Bot:
                     _is_http_file_url(value) or str.lstrip(value).casefold().startswith("attach://")
                 ):
                     raise ResponseError("getChat returned invalid chat photo identifiers.")
-        return ChatFullInfo.from_dict(result)
+        chat = ChatFullInfo.from_dict(result)
+        if getattr(self, "_platform", "bale") == "telegram":
+            linked_id = result.get("linked_chat_id")
+            # Telegram supplies a bounded integer, unlike Bale's string. Keep
+            # the public model type and original raw response unchanged.
+            linked_text = str(linked_id) if (
+                type(linked_id) is int and linked_id != 0 and abs(linked_id) < 2**52
+            ) else None
+            chat = replace(chat, linked_chat_id=linked_text)
+        return chat
 
     async def create_chat_invite_link(self, chat_id: int | str) -> Any:
         """Create an invite link; Bale does not specify the result's JSON shape."""
