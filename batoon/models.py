@@ -3845,8 +3845,8 @@ class Update:
             return None
         lane = "edited_channel_post" if edited else "channel_post"
         bot = self._telegram_channel_bot
-        if (type(bot) is not Bot or bot.platform != "telegram" or self._telegram_unknown_lane != lane
-                or _single_telegram_unknown_lane(self.raw) != lane):
+        if (_single_telegram_unknown_lane(self.raw) != lane or type(bot) is not Bot
+                or bot.platform != "telegram" or self._telegram_unknown_lane != lane):
             return None
         raw_id = self.raw.get("update_id")
         if (not _valid_update_id(raw_id) or not _valid_update_id(self.update_id)
@@ -3875,8 +3875,8 @@ class Update:
         if type(self) is not Update:
             return None
         bot = self._telegram_channel_bot
-        if (type(bot) is not Bot or bot.platform != "telegram" or self._telegram_unknown_lane != lane
-                or _single_telegram_unknown_lane(self.raw) != lane):
+        if (_single_telegram_unknown_lane(self.raw) != lane or type(bot) is not Bot
+                or bot.platform != "telegram" or self._telegram_unknown_lane != lane):
             return None
         raw_id = self.raw.get("update_id")
         if (not _valid_update_id(raw_id) or not _valid_update_id(self.update_id)
@@ -3944,10 +3944,10 @@ class Update:
             return cls(update_id, message, data, callback, edited_message=edited_message, _pre_checkout_bot=bot)
         if edited_message is None:
             if cls is Update and type(data) is dict:
-                from .client import Bot
-                if type(bot) is Bot and bot.platform == "telegram":
-                    lane = _single_telegram_unknown_lane(data)
-                    if lane is not None:
+                lane = _single_telegram_unknown_lane(data)
+                if lane is not None:
+                    from .client import Bot
+                    if type(bot) is Bot and bot.platform == "telegram":
                         result = cls(update_id, message, data, callback)
                         # This existing owner slot is checked by the router for
                         # all explicitly bound unknown Telegram event lanes.
