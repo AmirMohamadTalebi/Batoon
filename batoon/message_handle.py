@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any, Literal, Self, NoReturn
 
 from .album import AlbumPhoto, AlbumVideo
-from .client import Bot, ResponseError, _check_file_reference, _check_sent_topic
+from .client import Bot, ResponseError, _check_file_reference, _check_sent_topic, _transfer_topic_params
 from .keyboard import InlineKeyboard, ReplyKeyboardMarkup, ReplyKeyboardRemove
 from .models import Chat, Message, _SendMarkup, _edit_bound_target, _ordinary_telegram_context, _reported_receipt_identity_conflicts, _validate_wire_text
 from .state import _JSONValue
@@ -208,13 +208,17 @@ class MessageHandle:
     async def unpin(self) -> bool:
         return await self._bot.unpin_chat_message(self.chat_id, self.message_id)
 
-    async def forward_to(self, chat_id: int | str) -> Message:
-        """Explicitly forward the saved source message to the supplied destination."""
-        return await self._bot.forward_message(chat_id, self.chat_id, self.message_id)
+    async def forward_to(self, chat_id: int | str, *, message_thread_id: int | None = None) -> Message:
+        """Forward the saved source, optionally to an explicit Telegram destination topic."""
+        return await self._bot.forward_message(
+            chat_id, self.chat_id, self.message_id, **_transfer_topic_params(self._bot, message_thread_id),
+        )
 
-    async def copy_to(self, chat_id: int | str) -> int:
-        """Explicitly copy the saved source message, returning the reported message ID."""
-        return await self._bot.copy_message(chat_id, self.chat_id, self.message_id)
+    async def copy_to(self, chat_id: int | str, *, message_thread_id: int | None = None) -> int:
+        """Copy the saved source and return the reported message ID."""
+        return await self._bot.copy_message(
+            chat_id, self.chat_id, self.message_id, **_transfer_topic_params(self._bot, message_thread_id),
+        )
 
     async def reply_text(self, text: str, *, reply_markup: _SendMarkup | None = None) -> Message:
         """Explicitly send text using the saved chat, topic and reply message ID."""

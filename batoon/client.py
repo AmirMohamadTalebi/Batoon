@@ -21,7 +21,7 @@ from ._upload import _open_upload_stream
 from .keyboard import InlineKeyboard, ReplyKeyboardMarkup, ReplyKeyboardRemove
 from .models import (
     BotCommand, ChatFullInfo, ChatMember, File, ForumTopic, Message, Transaction, Update, User, WebhookInfo,
-    _is_http_file_url, _raw_update_problem,
+    _is_http_file_url, _ordinary_telegram_context, _raw_update_problem,
 )
 from .album import AlbumPhoto, AlbumVideo, _prepare_album
 from .invoices import LabeledPrice, _invoice_fields, _text
@@ -97,6 +97,18 @@ def _telegram_reply_parameters(params: dict[str, Any]) -> dict[str, Any]:
             reply_parameters["allow_sending_without_reply"] = allow
         translated["reply_parameters"] = reply_parameters
     return translated
+
+
+def _transfer_topic_params(bot: object, topic: int | None) -> dict[str, int]:
+    """Validate an explicit Telegram transfer destination topic, never a source topic."""
+    if topic is None:
+        return {}
+    if _webhook_platform(bot) != "telegram":
+        raise TypeError("message_thread_id for forwarding or copying is available only on Telegram.")
+    _check_exact_id(topic, "message_thread_id")
+    if topic <= 0:
+        raise ValueError("message_thread_id must be positive.")
+    return {"message_thread_id": topic}
 
 
 def _telegram_link_preview_options(params: dict[str, Any]) -> dict[str, Any]:
@@ -1577,29 +1589,38 @@ class Bot:
         return await self.call(method, chat_id=chat_id, **params)
 
     async def forward_message(
-        self, chat_id: int | str, from_chat_id: int | str, message_id: int,
+        self, chat_id: int | str, from_chat_id: int | str, message_id: int, *,
+        message_thread_id: int | None = None,
     ) -> Message:
+        """Forward a message; an explicit destination forum topic is Telegram-only."""
         _check_chat_target(chat_id)
         _check_chat_target(from_chat_id, "from_chat_id")
         self._check_typed_message_id(message_id)
         result = await self._private_request(
-            "forwardMessage", {"chat_id": chat_id, "from_chat_id": from_chat_id, "message_id": message_id},
+            "forwardMessage", {"chat_id": chat_id, "from_chat_id": from_chat_id, "message_id": message_id,
+                               **_transfer_topic_params(self, message_thread_id)},
         )
         forwarded = Message._from_optional_dict(self, result)
         if forwarded is None:
             raise ResponseError("forwardMessage did not return a message.")
         if not _matches_media_destination(chat_id, forwarded.chat.id):
             raise ResponseError("forwardMessage did not return a message from the requested destination.")
+        if message_thread_id is not None and not _ordinary_telegram_context(self, forwarded.raw):
+            raise ResponseError("forwardMessage returned a message outside the ordinary chat context.")
+        _check_sent_topic("forwardMessage", forwarded.raw, message_thread_id)
         return forwarded
 
     async def copy_message(
-        self, chat_id: int | str, from_chat_id: int | str, message_id: int,
+        self, chat_id: int | str, from_chat_id: int | str, message_id: int, *,
+        message_thread_id: int | None = None,
     ) -> int:
+        """Copy to a destination, optionally a Telegram forum topic; report only the ID."""
         _check_chat_target(chat_id)
         _check_chat_target(from_chat_id, "from_chat_id")
         self._check_typed_message_id(message_id)
         result = await self._private_request(
-            "copyMessage", {"chat_id": chat_id, "from_chat_id": from_chat_id, "message_id": message_id},
+            "copyMessage", {"chat_id": chat_id, "from_chat_id": from_chat_id, "message_id": message_id,
+                            **_transfer_topic_params(self, message_thread_id)},
         )
         copied_id = result.get("message_id") if isinstance(result, dict) else None
         if type(copied_id) is not int:

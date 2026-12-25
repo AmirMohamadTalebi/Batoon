@@ -2203,11 +2203,23 @@ class Message:
     async def unpin(self) -> bool:
         return await self._bot.unpin_chat_message(self._numeric_chat_id(), self._numeric_message_id())
 
-    async def forward_to(self, chat_id: int | str) -> Message:
-        return await self._bot.forward_message(chat_id, self._numeric_chat_id(), self._numeric_message_id())
+    async def forward_to(self, chat_id: int | str, *, message_thread_id: int | None = None) -> Message:
+        """Forward to the requested chat; an explicit destination topic is Telegram-only."""
+        from .client import _transfer_topic_params
 
-    async def copy_to(self, chat_id: int | str) -> int:
-        return await self._bot.copy_message(chat_id, self._numeric_chat_id(), self._numeric_message_id())
+        return await self._bot.forward_message(
+            chat_id, self._numeric_chat_id(), self._numeric_message_id(),
+            **_transfer_topic_params(self._bot, message_thread_id),
+        )
+
+    async def copy_to(self, chat_id: int | str, *, message_thread_id: int | None = None) -> int:
+        """Copy to the requested chat or explicit Telegram destination topic."""
+        from .client import _transfer_topic_params
+
+        return await self._bot.copy_message(
+            chat_id, self._numeric_chat_id(), self._numeric_message_id(),
+            **_transfer_topic_params(self._bot, message_thread_id),
+        )
 
     async def answer(self, text: str, **params: Any) -> Self:
         """Send text to this chat/topic without quoting the incoming message by default."""
