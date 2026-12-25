@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Literal
+from typing import Any, Literal, NoReturn
 
 from .models import _raw_update_problem
 
@@ -32,7 +32,7 @@ class UpdatePayloadInfo:
     def __deepcopy__(self, memo: object) -> UpdatePayloadInfo:
         return self
 
-    def __reduce_ex__(self, protocol: int) -> object:
+    def __reduce_ex__(self, protocol: object) -> NoReturn:
         raise TypeError("Update information cannot be serialized.")
 
     def __setstate__(self, state: object) -> None:

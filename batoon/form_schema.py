@@ -1,7 +1,7 @@
 """Pure, bounded completeness validation for ordinary text form fields."""
 from dataclasses import dataclass, field
 from datetime import date
-from typing import Literal, Self, TypeVar
+from typing import Literal, Self, TypeVar, overload
 
 from .forms import (
     FormField, FormReason, FormResult, _format_fixed_decimal, _inspect_text,
@@ -237,6 +237,12 @@ class FormSchema:
     """
 
     _fields: tuple[tuple[str, _Rule], ...] = field(repr=False)
+
+    @overload
+    def __init__(self, fields: dict[str, _Rule]) -> None: ...
+
+    @overload
+    def __init__(self, fields: dict[str, _RuleT]) -> None: ...
 
     def __init__(self, fields: dict[str, _RuleT]) -> None:
         if hasattr(self, "_fields"):

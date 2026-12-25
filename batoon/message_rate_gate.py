@@ -4,7 +4,7 @@ from __future__ import annotations
 from collections import deque
 from dataclasses import dataclass
 from time import monotonic_ns
-from typing import Literal
+from typing import Literal, NoReturn
 
 from .models import CallbackQuery, Chat, Message, Update
 
@@ -60,7 +60,7 @@ class MessageRateDecision:
     def __deepcopy__(self, memo: object) -> MessageRateDecision:
         return self
 
-    def __reduce_ex__(self, protocol: int) -> object:
+    def __reduce_ex__(self, protocol: object) -> NoReturn:
         raise TypeError("Rate gate decisions cannot be serialized.")
 
     def __setstate__(self, state: object) -> None:
@@ -109,10 +109,10 @@ class MessageRateGate:
     def __getstate__(self) -> object:
         raise TypeError("Rate gates cannot be serialized.")
 
-    def __reduce__(self) -> object:
+    def __reduce__(self) -> NoReturn:
         raise TypeError("Rate gates cannot be serialized.")
 
-    def __reduce_ex__(self, protocol: int) -> object:
+    def __reduce_ex__(self, protocol: object) -> NoReturn:
         raise TypeError("Rate gates cannot be serialized.")
 
     def __setstate__(self, state: object) -> None:

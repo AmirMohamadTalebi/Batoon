@@ -1,6 +1,6 @@
 """Caller-owned reply keyboard label snapshots with stable semantic keys."""
 from dataclasses import dataclass, field
-from typing import Self, TypeVar
+from typing import Self, TypeVar, cast, overload
 
 from .client import Bot
 from .forms import FormField, FormResult, _inspect_text
@@ -52,6 +52,18 @@ class ReplyChoiceMenu:
     _rule: FormField[str] = field(repr=False)
     _columns: int = field(repr=False)
 
+    @overload
+    def __init__(
+        self, options: dict[str, str], *, columns: int = 2,
+        trim: bool = False, persian_letters: bool = False,
+    ) -> None: ...
+
+    @overload
+    def __init__(
+        self, options: dict[str, _LabelT], *, columns: int = 2,
+        trim: bool = False, persian_letters: bool = False,
+    ) -> None: ...
+
     def __init__(
         self, options: dict[str, _LabelT], *, columns: int = 2,
         trim: bool = False, persian_letters: bool = False,
@@ -77,13 +89,14 @@ class ReplyChoiceMenu:
             total += size
             if type(value) is not str:
                 raise TypeError("Reply choice labels must be plain strings.")
-            reason, size = _inspect_text(value)
-            if reason is not None or not value.strip():
+            label = cast(str, value)
+            reason, size = _inspect_text(label)
+            if reason is not None or not label.strip():
                 raise ValueError("Reply choice labels must contain bounded, nonblank, valid UTF-8 text.")
             total += size
             if total > _MAX_TOTAL_BYTES:
                 raise ValueError("Reply choice menu exceeds its total UTF-8 text limit.")
-            copied.append((key, value))
+            copied.append((key, label))
         if not copied:
             raise ValueError("Reply choice menu requires between 1 and 64 options.")
         labels = tuple(label for _, label in copied)

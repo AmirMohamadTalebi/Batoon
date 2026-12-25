@@ -3,7 +3,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 import re
 from types import MappingProxyType
-from typing import Literal, Self
+from typing import Literal, Self, NoReturn
 
 _MAX_LOCALES = 32
 _MAX_KEYS = 128
@@ -103,7 +103,7 @@ class LocaleCoverage:
     def __deepcopy__(self, memo: object) -> Self:
         return self
 
-    def __reduce_ex__(self, protocol: int) -> object:
+    def __reduce_ex__(self, protocol: object) -> NoReturn:
         raise TypeError("Locale coverage reports cannot be serialized.")
 
     def __setstate__(self, state: object) -> None:

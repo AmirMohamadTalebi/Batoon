@@ -66,7 +66,7 @@ class InlineMultiSelectStep:
     def __reduce__(self) -> NoReturn:
         raise TypeError("InlineMultiSelectStep cannot be serialized.")
 
-    def __reduce_ex__(self, protocol: int) -> NoReturn:
+    def __reduce_ex__(self, protocol: object) -> NoReturn:
         raise TypeError("InlineMultiSelectStep cannot be serialized.")
 
     def __setstate__(self, state: object) -> NoReturn:
@@ -106,7 +106,7 @@ class InlineMultiSelectCallbackStep:
     def __reduce__(self) -> NoReturn:
         raise TypeError("InlineMultiSelectCallbackStep cannot be serialized.")
 
-    def __reduce_ex__(self, protocol: int) -> NoReturn:
+    def __reduce_ex__(self, protocol: object) -> NoReturn:
         raise TypeError("InlineMultiSelectCallbackStep cannot be serialized.")
 
     def __setstate__(self, state: object) -> NoReturn:
@@ -357,7 +357,7 @@ class InlineMultiSelect:
     def __reduce__(self) -> NoReturn:
         raise TypeError("InlineMultiSelect cannot be serialized.")
 
-    def __reduce_ex__(self, protocol: int) -> NoReturn:
+    def __reduce_ex__(self, protocol: object) -> NoReturn:
         raise TypeError("InlineMultiSelect cannot be serialized.")
 
     def __setstate__(self, state: object) -> NoReturn:

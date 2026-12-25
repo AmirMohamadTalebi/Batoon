@@ -91,7 +91,7 @@ class FormDraftStep:
     def __reduce__(self) -> NoReturn:
         raise TypeError("FormDraftStep cannot be serialized.")
 
-    def __reduce_ex__(self, protocol: int) -> NoReturn:
+    def __reduce_ex__(self, protocol: object) -> NoReturn:
         raise TypeError("FormDraftStep cannot be serialized.")
 
     def __setstate__(self, state: object) -> NoReturn:
@@ -138,7 +138,7 @@ class FormDraftReplyStep:
     def __reduce__(self) -> NoReturn:
         raise TypeError("FormDraftReplyStep cannot be serialized.")
 
-    def __reduce_ex__(self, protocol: int) -> NoReturn:
+    def __reduce_ex__(self, protocol: object) -> NoReturn:
         raise TypeError("FormDraftReplyStep cannot be serialized.")
 
     def __setstate__(self, state: object) -> NoReturn:
@@ -283,7 +283,7 @@ class FormDraft:
     def __reduce__(self) -> NoReturn:
         raise TypeError("FormDraft cannot be serialized.")
 
-    def __reduce_ex__(self, protocol: int) -> NoReturn:
+    def __reduce_ex__(self, protocol: object) -> NoReturn:
         raise TypeError("FormDraft cannot be serialized.")
 
     def __setstate__(self, state: object) -> NoReturn:

@@ -88,5 +88,5 @@ class CallbackAcknowledgement:
     def __reduce__(self) -> NoReturn:
         raise TypeError("CallbackAcknowledgement cannot be serialized.")
 
-    def __reduce_ex__(self, protocol: int) -> NoReturn:
+    def __reduce_ex__(self, protocol: object) -> NoReturn:
         raise TypeError("CallbackAcknowledgement cannot be serialized.")

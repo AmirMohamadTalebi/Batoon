@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Literal, TypeVar
+from typing import Literal, TypeVar, NoReturn
 
 from .client import Bot
 from .file_download_batch import FileDownloadBatch
@@ -66,7 +66,7 @@ class MediaGroupItem:
     def __deepcopy__(self, memo: object) -> MediaGroupItem:
         return self
 
-    def __reduce_ex__(self, protocol: int) -> object:
+    def __reduce_ex__(self, protocol: object) -> NoReturn:
         raise TypeError("Album items cannot be serialized.")
 
     def __setstate__(self, state: object) -> None:
@@ -129,13 +129,13 @@ class MediaGroupBuffer:
     def __getstate__(self) -> object:
         raise TypeError("Album buffers cannot be serialized.")
 
-    def __reduce__(self) -> object:
+    def __reduce__(self) -> NoReturn:
         raise TypeError("Album buffers cannot be serialized.")
 
     def __setstate__(self, state: object) -> None:
         raise TypeError("Album buffers cannot be restored.")
 
-    def __reduce_ex__(self, protocol: int) -> object:
+    def __reduce_ex__(self, protocol: object) -> NoReturn:
         raise TypeError("Album buffers cannot be serialized.")
 
     def collect(
@@ -174,7 +174,7 @@ class MediaGroupBuffer:
         if type(attachment) is PhotoSize:
             kind = "photo"
             photos = message.raw.get("photo")
-            if type(photos) not in (list, tuple) or len(photos) > 128:
+            if not isinstance(photos, (list, tuple)) or type(photos) not in (list, tuple) or len(photos) > 128:
                 raise ValueError("Invalid or oversized photo inventory.")
             belongs = any(type(item.file_id) is str and item.file_id == file_id for item in message.photo)
         else:

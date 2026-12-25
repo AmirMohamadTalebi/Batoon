@@ -5,7 +5,7 @@ import hmac
 import secrets
 import struct
 from dataclasses import dataclass
-from typing import Literal
+from typing import Literal, NoReturn
 
 from .models import Chat, Message
 
@@ -65,7 +65,7 @@ class MessageRevisionObservation:
     def __deepcopy__(self, memo: object) -> MessageRevisionObservation:
         return self
 
-    def __reduce_ex__(self, protocol: int) -> object:
+    def __reduce_ex__(self, protocol: object) -> NoReturn:
         raise TypeError("Message observations cannot be serialized.")
 
     def __setstate__(self, state: object) -> None:
@@ -121,10 +121,10 @@ class MessageRevisionTracker:
     def __getstate__(self) -> object:
         raise TypeError("Message trackers cannot be serialized.")
 
-    def __reduce__(self) -> object:
+    def __reduce__(self) -> NoReturn:
         raise TypeError("Message trackers cannot be serialized.")
 
-    def __reduce_ex__(self, protocol: int) -> object:
+    def __reduce_ex__(self, protocol: object) -> NoReturn:
         raise TypeError("Message trackers cannot be serialized.")
 
     def __setstate__(self, state: object) -> None:

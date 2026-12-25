@@ -268,7 +268,7 @@ def use_iso_date_field(message: bt.Message) -> None:
     assert_type(schema.validate({"day": "2024-02-29"}).values, dict[str, int | str])
     bt.FormField.iso_date(minimum=2024)  # type: ignore[arg-type]
     bt.FormField.iso_date(trim="true")  # type: ignore[arg-type]
-    bt.FormField.iso_date("2024-01-01")  # type: ignore[misc]
+    bt.FormField.iso_date("2024-01-01")  # type: ignore[call-arg]
 
 
 def use_date_range(message: bt.Message) -> None:
@@ -280,7 +280,7 @@ def use_date_range(message: bt.Message) -> None:
     assert_type(result.days, int | None)
     bt.validate_date_range("2024-01-01", "2024-01-02", minimum_days="1")  # type: ignore[arg-type]
     bt.validate_date_range("2024-01-01", "2024-01-02", maximum_days="2")  # type: ignore[arg-type]
-    bt.validate_date_range("2024-01-01", "2024-01-02", 1)  # type: ignore[misc]
+    bt.validate_date_range("2024-01-01", "2024-01-02", 1)  # type: ignore[call-arg]
 
 
 def use_form_schema() -> None:
@@ -313,7 +313,7 @@ def use_predeclared_form_schema_mappings() -> None:
     assert_type(bt.FormSchema(integer_fields).validate(integer_values), bt.FormSchemaResult)
     assert_type(bt.FormSchema(mixed_fields).validate(mixed_values), bt.FormSchemaResult)
     invalid_fields: dict[str, int] = {"quantity": 3}
-    bt.FormSchema(invalid_fields)  # type: ignore[type-var]
+    bt.FormSchema(invalid_fields)  # type: ignore[arg-type]
 
 
 def use_callback_revision(query: bt.CallbackQuery) -> None:
@@ -469,7 +469,7 @@ def use_text_metrics() -> None:
     assert_type(report.fits(max_utf16_units=10), bool)
     bt.measure_text(12)  # type: ignore[arg-type]
     report.fits(max_codepoints="10")  # type: ignore[arg-type]
-    report.fits(10)  # type: ignore[misc]
+    report.fits(10)  # type: ignore[call-arg]
 
 
 def use_split_text_budgets() -> None:
@@ -486,7 +486,7 @@ def use_split_text() -> None:
     parts = assert_type(bt.split_text("متن بلند", max_chars=3), tuple[str, ...])
     assert_type("".join(parts), str)
     bt.split_text("text", max_chars="3")  # type: ignore[arg-type]
-    bt.split_text("text", 3)  # type: ignore[misc]
+    bt.split_text("text", 3)  # type: ignore[call-arg]
 
 
 def use_sender_language_filter(router: bt.Router, message: bt.Message) -> None:
@@ -542,11 +542,11 @@ async def use_direct_form_values_in_bound_state(app: bt.App) -> None:
     assert_type(await state.start_if_missing("empty", data=None), bool)
 
     invalid: dict[str, object] = {"not_json": object()}
-    await state.set("invalid", data=invalid)  # type: ignore[call-overload]
-    await state.start_if_missing("invalid", data=invalid)  # type: ignore[call-overload]
-    await state.transition("a", "b", data=invalid)  # type: ignore[call-overload]
-    await state.transition_merge("a", "b", data=invalid)  # type: ignore[call-overload]
-    await state.update_data(invalid)  # type: ignore[call-overload]
+    await state.set("invalid", data=invalid)  # type: ignore[arg-type]
+    await state.start_if_missing("invalid", data=invalid)  # type: ignore[arg-type]
+    await state.transition("a", "b", data=invalid)  # type: ignore[arg-type]
+    await state.transition_merge("a", "b", data=invalid)  # type: ignore[arg-type]
+    await state.update_data(invalid)  # type: ignore[arg-type]
 
 
 def use_ordered_form_issues() -> None:
@@ -892,7 +892,7 @@ def use_unknown_update_lane(app: bt.App, router: bt.Router) -> None:
     router.on_unknown_update(receive)
     assert_type(app.route_summary().unknown_update_handler, bool)
     assert_type(app.describe_routes().unknown_update_registered, bool)
-    app.on_unknown_update(bt.filters.text)  # type: ignore[arg-type]
+    app.on_unknown_update(bt.filters.text)  # type: ignore[type-var]
 
 
 def use_reply_choice_snapshot(menu: bt.ReplyChoiceMenu, record: bt.ConversationState) -> None:

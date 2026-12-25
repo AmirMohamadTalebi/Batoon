@@ -91,7 +91,7 @@ class TextSendReceipt:
     def __reduce__(self) -> NoReturn:
         raise TypeError("Text send receipts cannot be serialized.")
 
-    def __reduce_ex__(self, protocol: int) -> NoReturn:
+    def __reduce_ex__(self, protocol: object) -> NoReturn:
         raise TypeError("Text send receipts cannot be serialized.")
 
 
@@ -254,5 +254,5 @@ class TextSendBatch:
     def __reduce__(self) -> NoReturn:
         raise TypeError("Text send batches cannot be serialized.")
 
-    def __reduce_ex__(self, protocol: int) -> NoReturn:
+    def __reduce_ex__(self, protocol: object) -> NoReturn:
         raise TypeError("Text send batches cannot be serialized.")

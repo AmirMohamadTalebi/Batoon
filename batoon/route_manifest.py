@@ -1,6 +1,6 @@
 """Read-only descriptions of configured routes, without executable objects."""
 from dataclasses import dataclass, field
-from typing import Any, Literal, Self
+from typing import Any, Literal, Self, NoReturn
 
 
 @dataclass(frozen=True, slots=True)
@@ -61,7 +61,7 @@ class CallbackRouteExplanation:
     def __setstate__(self, state: object) -> None:
         raise TypeError("Callback explanations cannot be restored.")
 
-    def __reduce_ex__(self, protocol: int) -> object:
+    def __reduce_ex__(self, protocol: object) -> NoReturn:
         raise TypeError("Callback explanations cannot be serialized.")
 
 
@@ -97,7 +97,7 @@ class KeyboardRouteIssue:
     def __deepcopy__(self, memo: object) -> Self:
         return self
 
-    def __reduce_ex__(self, protocol: int) -> object:
+    def __reduce_ex__(self, protocol: object) -> NoReturn:
         raise TypeError("Keyboard route issues cannot be serialized.")
 
     def __setstate__(self, state: object) -> None:
@@ -142,7 +142,7 @@ class KeyboardRouteReport:
     def __deepcopy__(self, memo: object) -> Self:
         return self
 
-    def __reduce_ex__(self, protocol: int) -> object:
+    def __reduce_ex__(self, protocol: object) -> NoReturn:
         raise TypeError("Keyboard route reports cannot be serialized.")
 
     def __setstate__(self, state: object) -> None:

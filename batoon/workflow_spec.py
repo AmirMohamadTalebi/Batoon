@@ -2,7 +2,7 @@
 import json
 from collections.abc import Iterator
 from dataclasses import dataclass, field
-from typing import Any, Literal, Self, cast
+from typing import Any, Literal, Self, cast, NoReturn
 
 from .action_spec import ActionSpec, _action_palette, _json_nesting_is_bounded
 from .filter_spec import FilterSpec, _CHAT_TYPES, _MAX_FILTER_JSON_DEPTH, _MEDIA_KINDS, _filter_palette, _media_kind_list
@@ -96,7 +96,7 @@ class WorkflowCaseReport:
     def __deepcopy__(self, memo: object) -> Self:
         return self
 
-    def __reduce_ex__(self, protocol: int) -> object:
+    def __reduce_ex__(self, protocol: object) -> NoReturn:
         raise TypeError("Workflow case reports cannot be serialized.")
 
     def __setstate__(self, state: object) -> None:

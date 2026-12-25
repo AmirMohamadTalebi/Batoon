@@ -48,7 +48,7 @@ class BotProfileSnapshot:
     def __reduce__(self) -> NoReturn:
         raise TypeError("Bot profile snapshots cannot be serialized.")
 
-    def __reduce_ex__(self, protocol: int) -> NoReturn:
+    def __reduce_ex__(self, protocol: object) -> NoReturn:
         raise TypeError("Bot profile snapshots cannot be serialized.")
 
     def __setstate__(self, state: object) -> NoReturn:

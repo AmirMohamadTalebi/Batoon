@@ -99,7 +99,7 @@ class InlineMenuBinding:
     def __setstate__(self, state: object) -> None:
         raise TypeError('InlineMenuBinding cannot restore serialized state.')
 
-    def __reduce_ex__(self, protocol: int) -> NoReturn:
+    def __reduce_ex__(self, protocol: object) -> NoReturn:
         raise TypeError('InlineMenuBinding cannot be serialized.')
 
     def decode(self, callback: CallbackQuery) -> InlineMenuResult:

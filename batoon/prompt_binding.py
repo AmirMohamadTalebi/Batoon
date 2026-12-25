@@ -107,7 +107,7 @@ class PromptBinding(Generic[_T]):
     def __setstate__(self, state: object) -> None:
         raise TypeError('PromptBinding cannot restore serialized state.')
 
-    def __reduce_ex__(self, protocol: int) -> NoReturn:
+    def __reduce_ex__(self, protocol: object) -> NoReturn:
         raise TypeError('PromptBinding cannot be serialized.')
 
     def decode(self, message: Message) -> PromptResult[_T]:

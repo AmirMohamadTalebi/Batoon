@@ -5,7 +5,7 @@ from collections.abc import Sequence
 from dataclasses import FrozenInstanceError
 from enum import Enum
 from pathlib import Path
-from typing import Any, Literal, Self
+from typing import Any, Literal, Self, NoReturn
 
 from .album import AlbumPhoto, AlbumVideo
 from .client import Bot, ResponseError, _check_file_reference, _check_sent_topic
@@ -250,8 +250,8 @@ class MessageHandle:
     def __setstate__(self, state: object) -> None:
         raise TypeError("MessageHandle cannot restore serialized state.")
 
-    def __reduce_ex__(self, protocol: int) -> None:
+    def __reduce_ex__(self, protocol: object) -> NoReturn:
         raise TypeError("MessageHandle cannot be serialized.")
 
-    def __reduce__(self) -> None:
+    def __reduce__(self) -> NoReturn:
         raise TypeError("MessageHandle cannot be serialized.")

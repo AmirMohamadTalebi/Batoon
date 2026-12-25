@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 import json
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal, Self, TypeVar, get_args
+from typing import TYPE_CHECKING, Any, Literal, Self, TypeVar, get_args, overload, NoReturn
 
 from .album import AlbumPhoto, AlbumVideo
 from .command_tokens import CommandTokens, _text_problem, _tokenize
@@ -51,7 +51,7 @@ class MediaAttachmentInfo:
     def __deepcopy__(self, memo: object) -> Self:
         return self
 
-    def __reduce_ex__(self, protocol: int) -> object:
+    def __reduce_ex__(self, protocol: object) -> NoReturn:
         raise TypeError("Media attachment reports cannot be serialized.")
 
     def __setstate__(self, state: object) -> None:
@@ -94,7 +94,7 @@ class WebhookDeliveryReport:
     def __deepcopy__(self, memo: object) -> Self:
         return self
 
-    def __reduce_ex__(self, protocol: int) -> object:
+    def __reduce_ex__(self, protocol: object) -> NoReturn:
         raise TypeError("Webhook delivery reports cannot be serialized.")
 
     def __setstate__(self, state: object) -> None:
@@ -292,7 +292,7 @@ class BotSetupReport:
     def __deepcopy__(self, memo: object) -> Self:
         return self
 
-    def __reduce_ex__(self, protocol: int) -> object:
+    def __reduce_ex__(self, protocol: object) -> NoReturn:
         raise TypeError("Bot setup reports cannot be serialized.")
 
     def __setstate__(self, state: object) -> None:
@@ -424,7 +424,7 @@ class ChatPermissionReport:
     def __deepcopy__(self, memo: object) -> Self:
         return self
 
-    def __reduce_ex__(self, protocol: int) -> object:
+    def __reduce_ex__(self, protocol: object) -> NoReturn:
         raise TypeError("Chat permission reports cannot be serialized.")
 
     def __setstate__(self, state: object) -> None:
@@ -1562,6 +1562,16 @@ class Message:
             result.append(MediaAttachmentInfo._create(kind, str.__str__(file_id), unique_id, file_size))
         return tuple(result)
 
+    @overload
+    def prepare_media_downloads(
+        self, targets: dict[_MediaKind, tuple[Path | str, int]], *, max_total_size: int,
+    ) -> FileDownloadBatch: ...
+
+    @overload
+    def prepare_media_downloads(
+        self, targets: dict[_MediaKind, _MediaDownloadTargetT], *, max_total_size: int,
+    ) -> FileDownloadBatch: ...
+
     def prepare_media_downloads(
         self, targets: dict[_MediaKind, _MediaDownloadTargetT], *, max_total_size: int,
     ) -> FileDownloadBatch:
@@ -2393,7 +2403,7 @@ class UpdateContext:
     def __deepcopy__(self, memo: object) -> Self:
         return self
 
-    def __reduce_ex__(self, protocol: int) -> object:
+    def __reduce_ex__(self, protocol: object) -> NoReturn:
         raise TypeError("Update contexts cannot be serialized.")
 
     def __setstate__(self, state: object) -> None:
