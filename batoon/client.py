@@ -558,6 +558,48 @@ def _telegram_command_language(bot: object, language_code: str | None) -> dict[s
     return {"language_code": language_code}
 
 
+def _telegram_command_scope(bot: object, scope: dict[str, Any] | None) -> dict[str, Any]:
+    if scope is None:
+        return {}
+    if _webhook_platform(bot) != "telegram":
+        raise ValueError("Command menu scope is available only for Telegram.")
+    if type(scope) is not dict:
+        raise TypeError("Command scope must be a plain dictionary or None.")
+    try:
+        # A scope has at most three fields. Check safe key types before hashing
+        # or looking up caller-provided keys; keep a bounded detached snapshot.
+        items = tuple(islice(dict.items(scope), 4))
+    except RuntimeError:
+        items = ()
+    if not 1 <= len(items) <= 3 or any(type(key) is not str for key, _ in items):
+        raise ValueError("Command scope must contain only the documented fields.")
+    snapshot = dict(items)
+    kind = snapshot.get("type")
+    if type(kind) is not str:
+        raise ValueError("Command scope requires a documented type.")
+    if kind in ("default", "all_private_chats", "all_group_chats", "all_chat_administrators"):
+        fields = {"type"}
+    elif kind in ("chat", "chat_administrators"):
+        fields = {"type", "chat_id"}
+    elif kind == "chat_member":
+        fields = {"type", "chat_id", "user_id"}
+    else:
+        raise ValueError("Command scope requires a documented type.")
+    if snapshot.keys() != fields:
+        raise ValueError("Command scope must contain exactly the required fields.")
+    if "chat_id" in fields:
+        chat_id = snapshot["chat_id"]
+        valid_id = type(chat_id) is int and chat_id != 0 and abs(chat_id) < 2**52
+        valid_name = type(chat_id) is str and re.fullmatch(r"@[A-Za-z0-9_]{1,32}", chat_id) is not None
+        if not (valid_id or valid_name):
+            raise ValueError("Command scope chat_id must be a nonzero Telegram integer ID or @username.")
+    if "user_id" in fields:
+        user_id = snapshot["user_id"]
+        if type(user_id) is not int or not 0 < user_id < 2**52:
+            raise ValueError("Command scope user_id must be a positive Telegram integer ID.")
+    return {"scope": snapshot}
+
+
 def _telegram_live_location_options(
     bot: object, *, live_period: int | None, heading: int | None,
     proximity_alert_radius: int | None,
@@ -1036,10 +1078,11 @@ class Bot:
 
     async def set_my_commands(
         self, commands: Sequence[BotCommand | Mapping[str, str]], *,
-        language_code: str | None = None,
+        language_code: str | None = None, scope: dict[str, Any] | None = None,
     ) -> bool:
         """Replace the selected menu; an explicit empty sequence sends []."""
-        options = _telegram_command_language(self, language_code)
+        options: dict[str, Any] = {**_telegram_command_language(self, language_code),
+                                    **_telegram_command_scope(self, scope)}
         telegram = _webhook_platform(self) == "telegram"
         if not isinstance(commands, Sequence) or isinstance(commands, (str, bytes, bytearray, memoryview)):
             raise TypeError("commands must be a sequence of BotCommand or command mappings.")
@@ -1073,15 +1116,21 @@ class Bot:
             raise ResponseError("setMyCommands did not return a boolean result.")
         return result
 
-    async def delete_my_commands(self, *, language_code: str | None = None) -> bool:
-        options = _telegram_command_language(self, language_code)
+    async def delete_my_commands(
+        self, *, language_code: str | None = None, scope: dict[str, Any] | None = None,
+    ) -> bool:
+        options: dict[str, Any] = {**_telegram_command_language(self, language_code),
+                                    **_telegram_command_scope(self, scope)}
         result = await self.call("deleteMyCommands", **options)
         if not isinstance(result, bool):
             raise ResponseError("deleteMyCommands did not return a boolean result.")
         return result
 
-    async def get_my_commands(self, *, language_code: str | None = None) -> list[BotCommand]:
-        options = _telegram_command_language(self, language_code)
+    async def get_my_commands(
+        self, *, language_code: str | None = None, scope: dict[str, Any] | None = None,
+    ) -> list[BotCommand]:
+        options: dict[str, Any] = {**_telegram_command_language(self, language_code),
+                                    **_telegram_command_scope(self, scope)}
         result = await self.call("getMyCommands", **options)
         if not isinstance(result, list):
             raise ResponseError("getMyCommands did not return a list of commands.")
