@@ -494,6 +494,15 @@ group_or_supergroup = group | supergroup
 is_command = MessageFilter(_looks_like_command)
 has_reply = MessageFilter(lambda message: message.reply_to_message is not None)
 has_thread = MessageFilter(lambda message: message.message_thread_id is not None)
+
+
+def _topic_message_matches(message: Message) -> bool:
+    safe, marker = Message._telegram_reported_marker(message, "is_topic_message")
+    return safe and marker is True
+
+
+# Explicit Telegram topic marker, independent of the reported thread ID.
+topic_message = MessageFilter(_topic_message_matches)
 has_media_group = MessageFilter(_has_media_group)
 # Unlike ~has_thread, this does not treat malformed topic data as absent.
 unthreaded = MessageFilter(lambda message: (

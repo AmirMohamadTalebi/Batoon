@@ -1250,8 +1250,8 @@ class Message:
         sender_chat = self.sender_chat
         return _wire_int(sender_chat.id) if sender_chat is not None else None
 
-    def _telegram_automatic_forward_marker(self) -> tuple[bool, object]:
-        """Return lookup safety and raw marker; Bale has no such marker."""
+    def _telegram_reported_marker(self, name: str) -> tuple[bool, object]:
+        """Return lookup safety and Telegram-only raw metadata marker."""
         from .client import _webhook_platform
 
         try:
@@ -1264,7 +1264,16 @@ class Message:
         raw = Message.__dict__["raw"].__get__(self, Message)
         if type(raw) is not dict or any(type(key) is not str for key in raw):
             return False, None
-        return True, raw.get("is_automatic_forward")
+        return True, raw.get(name)
+
+    def _telegram_automatic_forward_marker(self) -> tuple[bool, object]:
+        return Message._telegram_reported_marker(self, "is_automatic_forward")
+
+    @property
+    def is_topic_message(self) -> bool | None:
+        """True only for Telegram's explicit topic marker, not an inferred topic."""
+        safe, marker = Message._telegram_reported_marker(self, "is_topic_message")
+        return True if safe and marker is True else None
 
     @property
     def is_automatic_forward(self) -> bool | None:
@@ -1839,10 +1848,31 @@ class Message:
         original = Message._same_chat_reply_for_sender(self)
         return _wire_int(original.sender_chat_id) if original is not None else None
 
+    def _telegram_bound_topic(self) -> tuple[bool, int | None]:
+        """Validate Telegram's reported bound destination before any send."""
+        bot = Message.__dict__["_bot"].__get__(self, Message)
+        if not _is_telegram_bot(bot):
+            return False, None
+        raw = Message.__dict__["raw"].__get__(self, Message)
+        if type(raw) is not dict or any(type(key) is not str for key in raw):
+            raise ValueError("This message has invalid topic metadata.")
+        thread_id = raw.get("message_thread_id")
+        if thread_id is None:
+            if raw.get("is_topic_message") is True:
+                raise ValueError("This topic message requires a reported topic ID.")
+            return True, None
+        if type(thread_id) is not int:
+            raise TypeError("This message requires an integer topic ID.")
+        if thread_id <= 0:
+            raise ValueError("This message requires a positive topic ID.")
+        return True, thread_id
+
     def _set_bound_topic_default(self, params: dict[str, Any]) -> None:
         # The public accessor maps malformed data to None for inspection. Outbound
         # sends must distinguish that from an update that did not have a topic.
-        thread_id = self.raw.get("message_thread_id")
+        telegram, thread_id = Message._telegram_bound_topic(self)
+        if not telegram:
+            thread_id = self.raw.get("message_thread_id")
         if thread_id is not None:
             if type(thread_id) is not int:
                 raise TypeError("This message requires an integer topic ID.")
@@ -1893,19 +1923,13 @@ class Message:
 
         if not isinstance(action, str):
             raise TypeError("action must be a string.")
-        telegram = getattr(self._bot, "_platform", "bale") == "telegram"
+        telegram, thread_id = Message._telegram_bound_topic(self)
         if action not in (_CHAT_ACTIONS if telegram else _BALE_CHAT_ACTIONS):
             raise ValueError("Unsupported chat action.")
-        if telegram:
-            thread_id = self.raw.get("message_thread_id")
-            if thread_id is not None:
-                if type(thread_id) is not int:
-                    raise TypeError("This message requires an integer topic ID.")
-                if thread_id <= 0:
-                    raise ValueError("This message requires a positive topic ID.")
-                return await self._bot.send_chat_action(
-                    self._numeric_chat_id(), action, message_thread_id=thread_id,
-                )
+        if telegram and thread_id is not None:
+            return await self._bot.send_chat_action(
+                self._numeric_chat_id(), action, message_thread_id=thread_id,
+            )
         # Preserve the old non-topic positional call signature for adapters.
         return await self._bot.send_chat_action(self._chat_id_without_topic(), action)
 
@@ -2178,7 +2202,8 @@ class Message:
         )
 
     def _chat_id_without_topic(self) -> int:
-        if self.raw.get("message_thread_id") is not None:
+        telegram, thread_id = Message._telegram_bound_topic(self)
+        if (thread_id if telegram else self.raw.get("message_thread_id")) is not None:
             raise ValueError("This send operation cannot target the message's topic.")
         return self._numeric_chat_id()
 
