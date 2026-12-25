@@ -21,9 +21,19 @@ class SpecJsonNestingPreflightTests(unittest.TestCase):
             self.assertEqual(entrypoint.from_json(json.dumps(doc.to_dict(), ensure_ascii=True)), doc)
         self.assertEqual(plan.preview({"text": value, "chat_type": "private"})["action"], action.preview())
 
+    def test_deepest_media_array_round_trips_at_inclusive_depth_limit(self):
+        # The legitimate kinds array makes this leaf one container deeper than text.
+        node = {"op": "media_types", "kinds": ["photo"]}
+        for _ in range(7):
+            node = {"op": "and", "children": [node]}
+        condition = bt.FilterSpec.from_dict({"schema_version": 1, "filter": node})
+        plan = bt.WorkflowSpec.from_rules((condition, bt.ActionSpec.reply_text("OK")))
+        self.assertEqual(bt.FilterSpec.from_json(condition.to_json()), condition)
+        self.assertEqual(bt.WorkflowSpec.from_json(plan.to_json()), plan)
+
     def test_out_of_schema_nesting_is_rejected_before_decoder_and_without_text_echo(self):
         marker = "SYNTHETIC_PRIVATE_TEXT"
-        for entrypoint, depth in ((bt.ActionSpec, 3), (bt.FilterSpec, 17), (bt.WorkflowSpec, 20)):
+        for entrypoint, depth in ((bt.ActionSpec, 3), (bt.FilterSpec, 18), (bt.WorkflowSpec, 21)):
             too_deep = ("[" * depth) + json.dumps(marker) + ("]" * depth)
             with self.subTest(entrypoint=entrypoint), patch(
                 "batoon.action_spec.json.loads", side_effect=AssertionError("decoder should not be called"),

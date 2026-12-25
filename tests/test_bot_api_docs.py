@@ -3,11 +3,15 @@
 from guide_fixture import read_guide
 
 import ast
+import asyncio
 from copy import copy
 from html import unescape
 from pathlib import Path
 import re
 import unittest
+from unittest.mock import AsyncMock
+
+import batoon as bt
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -81,9 +85,20 @@ class BotApiReferenceTest(unittest.TestCase):
             with self.subTest(method=remote):
                 target = methods("models.py", class_name)[method_name]
                 self.assertEqual(official[remote][0].partition("(")[0], displayed)
-                self.assertTrue(any(
-                    isinstance(n, ast.Constant) and n.value == remote for n in ast.walk(target)
-                ))
+                if remote == "answerCallbackQuery":
+                    # The ordinary and tracked acknowledgement share a wire helper.
+                    # Observe the actual operation rather than its location in the AST.
+                    bot_stub = AsyncMock(spec=bt.Bot)
+                    bot_stub.call.return_value = True
+                    query = bt.CallbackQuery.from_dict(bot_stub, {"id": "demo-callback"})
+                    self.assertIs(asyncio.run(query.answer("OK", show_alert=True)), True)
+                    bot_stub.call.assert_awaited_once_with(
+                        remote, callback_query_id="demo-callback", text="OK", show_alert=True,
+                    )
+                else:
+                    self.assertTrue(any(
+                        isinstance(n, ast.Constant) and n.value == remote for n in ast.walk(target)
+                    ))
                 self.assert_signature(official[remote], target)
         for name, displayed in HELPERS.items():
             with self.subTest(helper=displayed):

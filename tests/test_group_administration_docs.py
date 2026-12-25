@@ -12,9 +12,13 @@ from test_offline_network import block_external_network
 class GroupAdministrationDocsTest(unittest.TestCase):
     def test_only_documented_reads_target_current_sender(self):
         path = Path(__file__).resolve().parents[1] / "docs" / "group-administration.md"
-        source, = re.findall(
+        blocks = re.findall(
             r"^```python\n(.*?)^```$", read_guide(path), re.M | re.S,
         )
+        # Other snippets may illustrate unrelated helpers on the same page.
+        demos = [block for block in blocks if re.search(r"^async def run_demo\(\):$", block, re.M)]
+        self.assertEqual(len(demos), 1, "Expected exactly one complete run_demo example")
+        source, = demos
         scope = {"__name__": "group_administration_docs"}
         with block_external_network():
             exec(compile(source, str(path), "exec"), scope)
