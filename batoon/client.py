@@ -54,6 +54,7 @@ _BALE_CHAT_ACTIONS = (
 )
 _CHAT_ACTIONS = get_args(ChatAction)
 _PERCENT_ESCAPE = re.compile(r"%[0-9A-Fa-f]{2}")
+_WIRE_SURROGATE = re.compile(r"[\ud800-\udfff]")
 
 
 _ReplyMarkup = InlineKeyboard | ReplyKeyboardMarkup | ReplyKeyboardRemove | dict[str, Any]
@@ -158,6 +159,11 @@ def _check_native_positive_id(value: object, field: str) -> None:
 
 
 def _wire_unicode(value: str) -> bool:
+    if type(value) is str:
+        # Exact ASCII strings cannot contain a surrogate. Scan other ordinary
+        # strings without allocating encoded bytes or Python per-character
+        # iterator values; retain subclass iteration semantics below.
+        return value.isascii() or _WIRE_SURROGATE.search(value) is None
     return not any(0xD800 <= ord(char) <= 0xDFFF for char in value)
 
 
