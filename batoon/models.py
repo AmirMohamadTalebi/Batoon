@@ -3287,7 +3287,7 @@ class Message:
         # the bound chat/message address, not an outbound topic parameter.
         reported_topic = dict.get(self.raw, "message_thread_id") if isinstance(self.raw, dict) else None
         expected_topic = reported_topic if type(reported_topic) is int else None
-        _prepare_edit_markup(params)
+        _prepare_edit_markup(params, private=_is_telegram_bot(self._bot))
         result = await _call_bound_edit(self._bot, method, chat_id, message_id, expected_topic, params)
         if result is not False and "reply_markup" in params:
             self.raw["reply_markup"] = params["reply_markup"]
@@ -3300,18 +3300,34 @@ async def _edit_bound_target(
 ) -> dict[str, Any] | bool:
     """Shared validated edit request; callers separately own any local cache."""
     _check_bound_telegram_context_params(bot, params)
-    _prepare_edit_markup(params)
+    _prepare_edit_markup(params, private=_is_telegram_bot(bot))
     return await _call_bound_edit(bot, method, chat_id, message_id, expected_topic, params)
 
 
-def _prepare_edit_markup(params: dict[str, Any]) -> None:
+def _prepare_edit_markup(params: dict[str, Any], *, private: bool = False) -> None:
     markup = params.get("reply_markup")
     if isinstance(markup, dict):
         # Detach the JSON value sent in this request, not the caller's objects.
         # Check before HTTPX encodes the whole request, which may contain private text.
-        encoded_markup = json.dumps(markup, ensure_ascii=False, allow_nan=False)
-        _validate_wire_text(encoded_markup, "reply_markup")
-        params["reply_markup"] = json.loads(encoded_markup)
+        if private:
+            failure: type[TypeError] | type[ValueError] | None = None
+            try:
+                encoded_markup = json.dumps(markup, ensure_ascii=False, allow_nan=False)
+            except TypeError:
+                failure = TypeError
+            except (ValueError, RecursionError, OverflowError):
+                failure = ValueError
+            else:
+                _validate_wire_text(encoded_markup, "reply_markup")
+                params["reply_markup"] = json.loads(encoded_markup)
+                return
+            # Encoder errors can retain private objects or caller diagnostics.
+            if failure is not None:
+                raise failure("Typed edit markup must be valid UTF-8 JSON.")
+        else:
+            encoded_markup = json.dumps(markup, ensure_ascii=False, allow_nan=False)
+            _validate_wire_text(encoded_markup, "reply_markup")
+            params["reply_markup"] = json.loads(encoded_markup)
 
 
 async def _call_bound_edit(
@@ -3322,7 +3338,12 @@ async def _call_bound_edit(
         from .client import _telegram_link_preview_options
 
         params = _telegram_link_preview_options(params)
-    result = await bot.call(method, chat_id=chat_id, message_id=message_id, **params)
+    from .client import _native_telegram_private_path
+
+    if _native_telegram_private_path(bot):
+        result = await bot._private_request(method, {"chat_id": chat_id, "message_id": message_id, **params})
+    else:
+        result = await bot.call(method, chat_id=chat_id, message_id=message_id, **params)
     if not isinstance(result, (dict, bool)):
         from .client import ResponseError
 
@@ -3510,7 +3531,7 @@ class CallbackQuery:
         The opaque reported identifier is not authorization. The caller must
         independently authorize the edit. The service reports True on success.
         """
-        from .client import ResponseError, _telegram_link_preview_options
+        from .client import ResponseError, _native_telegram_private_path, _telegram_link_preview_options
 
         bot = CallbackQuery.__dict__["_bot"].__get__(self, CallbackQuery)
         if not _is_telegram_bot(bot):
@@ -3539,9 +3560,12 @@ class CallbackQuery:
                     or markup.keys() != {"inline_keyboard"} or type(markup["inline_keyboard"]) is not list):
                 raise TypeError("Inline text edits require inline keyboard markup.")
             params["reply_markup"] = markup
-        _prepare_edit_markup(params)
+        _prepare_edit_markup(params, private=True)
         params = _telegram_link_preview_options(params)
-        result = await bot.call("editMessageText", inline_message_id=target, text=text, **params)
+        if _native_telegram_private_path(bot):
+            result = await bot._private_request("editMessageText", {"inline_message_id": target, "text": text, **params})
+        else:
+            result = await bot.call("editMessageText", inline_message_id=target, text=text, **params)
         if result is not True:
             raise ResponseError("editMessageText did not return True for the inline target.")
         return True

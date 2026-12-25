@@ -12,7 +12,7 @@ import stat
 from tempfile import NamedTemporaryFile
 from threading import Lock
 from time import time
-from types import TracebackType
+from types import MethodType, TracebackType
 from typing import Any, BinaryIO, Literal, Self, TypeVar, get_args
 from urllib.parse import quote, urlsplit
 
@@ -2065,7 +2065,11 @@ class Bot:
         if _webhook_platform(self) == "telegram":
             _check_bound_telegram_context_params(self, params)
             params = _telegram_link_preview_options(_telegram_reply_parameters(params))
-        result = await self.send_message(chat_id, text, **params)
+        if _native_telegram_private_path(self, send_message=True):
+            result = await self._private_request("sendMessage", {"chat_id": chat_id, "text": text, **params})
+        else:
+            # Preserve the explicit raw transport seam of legacy/custom Bots.
+            result = await self.send_message(chat_id, text, **params)
         sent = Message._from_optional_dict(self, result)
         if sent is None:
             raise ResponseError("sendMessage did not return a message.")
@@ -2685,3 +2689,23 @@ class Bot:
 _NATIVE_BOT_CALL = Bot.call
 _NATIVE_BOT_REQUEST = Bot._request
 _NATIVE_BOT_GET_ME = Bot.get_me
+_NATIVE_BOT_SEND_MESSAGE = Bot.send_message
+_NATIVE_BOT_PRIVATE_REQUEST = Bot._private_request
+
+
+def _native_telegram_private_path(bot: Bot, *, send_message: bool = False) -> bool:
+    """Only opt into private request options on the unmodified native path."""
+    if _webhook_platform(bot) != "telegram":
+        return False
+    originals: list[tuple[str, object]] = [
+        ("call", _NATIVE_BOT_CALL), ("_request", _NATIVE_BOT_REQUEST),
+        ("_private_request", _NATIVE_BOT_PRIVATE_REQUEST),
+    ]
+    if send_message:
+        originals.append(("send_message", _NATIVE_BOT_SEND_MESSAGE))
+    for name, original in originals:
+        method = getattr(bot, name, None)
+        if (type(method) is not MethodType or method.__self__ is not bot
+                or method.__func__ is not original):
+            return False
+    return True
