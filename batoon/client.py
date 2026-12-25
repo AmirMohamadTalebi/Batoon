@@ -1097,7 +1097,9 @@ class Bot:
         provider_token: str, prices: Sequence[LabeledPrice], photo_url: str | None = None,
         reply_to_message_id: int | None = None, message_thread_id: int | None = None,
     ) -> Message:
-        """Send a payable invoice once. This is not evidence of payment."""
+        """Send a Bale wallet invoice once. This is not evidence of payment."""
+        if _webhook_platform(self) == "telegram":
+            raise ValueError("Typed send_invoice supports Bale wallet invoices only.")
         self._validate_chat_id(chat_id)
         params = _invoice_fields(title, description, payload, provider_token, prices)
         if photo_url is not None:
@@ -1120,7 +1122,9 @@ class Bot:
         self, *, title: str, description: str, payload: str,
         provider_token: str, prices: Sequence[LabeledPrice],
     ) -> str:
-        """Create a payable invoice identifier once; its format is opaque."""
+        """Create a Bale wallet invoice identifier once; its format is opaque."""
+        if _webhook_platform(self) == "telegram":
+            raise ValueError("Typed create_invoice_link supports Bale wallet invoices only.")
         fields = _invoice_fields(title, description, payload, provider_token, prices)
         result = await self._private_request("createInvoiceLink", fields)
         try:
