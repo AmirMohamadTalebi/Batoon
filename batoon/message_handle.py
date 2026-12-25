@@ -26,6 +26,25 @@ def _address_id(value: object) -> int:
     return value
 
 
+def _snapshot_platform(bot: Bot) -> Literal["bale", "telegram"]:
+    """Read only the native instance's stored platform, not custom descriptors."""
+    if not issubclass(type(bot), Bot):
+        raise TypeError("MessageHandle requires a Bot.")
+    # Use the known base instance-dictionary descriptor directly; a subclass
+    # can override _platform, __dict__, or __getattribute__. None is not a
+    # valid provider. Older subclasses without the stored field remain Bale.
+    storage = Bot.__dict__["__dict__"].__get__(bot, Bot)
+    for key, value in dict.items(storage):
+        if type(key) is str and key == "_platform":
+            if type(value) is str:
+                if value == "bale":
+                    return "bale"
+                if value == "telegram":
+                    return "telegram"
+            raise ValueError("Invalid Bot platform for message handle snapshot.")
+    return "bale"
+
+
 class MessageHandle:
     """Explicit local address for editing or removing a saved message.
 
@@ -85,9 +104,19 @@ class MessageHandle:
         return cls(message._bot, chat_id=chat_id, message_id=message_id, thread_id=topic)
 
     def to_dict(self) -> dict[str, _JSONValue]:
-        """Return a detached, versioned address without the Bot or message content."""
-        return {"schema_version": 1, "chat_id": self.chat_id,
-                "message_id": self.message_id, "thread_id": self.thread_id}
+        """Return a provider-bound address without the Bot or message content.
+
+        Bale retains the original v1 shape; Telegram uses v2 with a platform
+        discriminator. This does not identify a bot account within a platform.
+        """
+        record: dict[str, _JSONValue] = {
+            "schema_version": 1, "chat_id": self.chat_id,
+            "message_id": self.message_id, "thread_id": self.thread_id,
+        }
+        if _snapshot_platform(self._bot) == "telegram":
+            record["schema_version"] = 2
+            record["platform"] = "telegram"
+        return record
 
     @classmethod
     def from_dict(cls, bot: Bot, payload: object) -> Self:
@@ -95,20 +124,35 @@ class MessageHandle:
         fields = {"schema_version", "chat_id", "message_id", "thread_id"}
         if type(payload) is not dict:
             raise TypeError("Message handle snapshot must be a plain dictionary.")
-        if len(payload) != len(fields):
+        v2_fields = fields | {"platform"}
+        if len(payload) not in (len(fields), len(v2_fields)):
             raise ValueError("Invalid message handle snapshot fields.")
         record: dict[str, object] = {}
         for key, value in payload.items():
-            if type(key) is not str or len(key) > 32 or key not in fields:
+            if type(key) is not str or len(key) > 32 or key not in v2_fields:
                 raise ValueError("Invalid message handle snapshot fields.")
             record[key] = value
-        if record.keys() != fields:
+        if not fields <= record.keys():
             raise ValueError("Invalid message handle snapshot fields.")
         version = record["schema_version"]
         if type(version) is not int:
             raise TypeError("Message handle snapshot version must be an integer.")
-        if version != 1:
+        platform: Literal["bale", "telegram"]
+        if version == 1:
+            if record.keys() != fields:
+                raise ValueError("Invalid message handle snapshot fields.")
+            platform = "bale"
+        elif version == 2:
+            if record.keys() != v2_fields:
+                raise ValueError("Invalid message handle snapshot fields.")
+            saved_platform = record["platform"]
+            if type(saved_platform) is not str or saved_platform != "telegram":
+                raise ValueError("Invalid message handle snapshot platform.")
+            platform = "telegram"
+        else:
             raise ValueError("Unsupported message handle snapshot version.")
+        if _snapshot_platform(bot) != platform:
+            raise ValueError("Message handle snapshot belongs to a different bot platform.")
         chat = _address_id(record["chat_id"])
         message = _address_id(record["message_id"])
         raw_thread = record["thread_id"]
