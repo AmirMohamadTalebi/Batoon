@@ -39,7 +39,13 @@ HELPERS = {
 def methods(file, class_name):
     tree = ast.parse((ROOT / "batoon" / file).read_text(encoding="utf-8"))
     cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == class_name)
-    return {n.name: n for n in cls.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
+    return {
+        n.name: n for n in cls.body
+        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+        # Read-only local properties are metadata, not operations or callable helpers.
+        and not any(isinstance(decorator, ast.Name) and decorator.id == "property"
+                    for decorator in n.decorator_list)
+    }
 
 
 def api_name(python_name):

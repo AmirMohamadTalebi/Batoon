@@ -516,6 +516,12 @@ class Bot:
             timeout=10.0,
         )
 
+    @property
+    def platform(self) -> Literal["bale", "telegram"]:
+        """Return the selected platform without a request or credential exposure."""
+        # Legacy adapters that omit the native constructor were Bale-only.
+        return "telegram" if getattr(self, "_platform", "bale") == "telegram" else "bale"
+
     @contextmanager
     def _polling_lease(self) -> Iterator[None]:
         # Non-blocking, even when sync run_polling is started in another thread.
