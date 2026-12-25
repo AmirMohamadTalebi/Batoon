@@ -110,6 +110,8 @@ def _receipt(result: object, *, index: int, bot: Bot, chat_id: int, topic: int |
     raw = result.raw
     if type(raw) is not dict:
         raise ResponseError("Text send batch returned invalid message metadata.")
+    if not Message._ordinary_context(result):
+        raise ResponseError("Text send batch returned a message outside the ordinary chat context.")
     if "message_id" in raw and (type(raw["message_id"]) is not int or raw["message_id"] != message_id):
         raise ResponseError("Text send batch returned inconsistent message identity.")
     if "chat" in raw:

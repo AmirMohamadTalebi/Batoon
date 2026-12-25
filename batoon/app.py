@@ -175,6 +175,7 @@ class App:
             raise TypeError("state_for expects a Message or CallbackQuery.")
         if message._bot is not self.bot:
             raise ValueError("This Message belongs to a different Bot instance.")
+        Message._require_ordinary_context(message)
         if not isinstance(message.raw, dict):
             raise ValueError("Conversation state requires valid Message data.")
         if message.raw.get("sender_chat") is not None:

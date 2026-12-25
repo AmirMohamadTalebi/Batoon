@@ -123,13 +123,14 @@ class PromptBinding(Generic[_T]):
             return rejected('wrong_target')
         if (bot is not self._bot or type(chat) is not Chat or type(chat.id) is not int or chat.id != self._chat
                 or type(mid) is not int or not -(2**63) <= mid < 2**63
+                or not Message._ordinary_context(message)
                 or not _reported_target(raw, self._chat, mid)):
             return rejected('wrong_target')
         reported = raw.get('reply_to_message')
         if not _reported_target(reported, self._chat, self._prompt):
             return rejected('wrong_target')
         attached = Message._from_optional_dict(self._bot, reported)
-        if (type(attached) is not Message or type(attached.chat) is not Chat
+        if (type(attached) is not Message or not Message._ordinary_context(attached) or type(attached.chat) is not Chat
                 or type(attached.chat.id) is not int or attached.chat.id != self._chat
                 or type(attached.message_id) is not int or attached.message_id != self._prompt):
             return rejected('wrong_target')

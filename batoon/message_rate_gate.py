@@ -132,6 +132,8 @@ class MessageRateGate:
         """Check and consume one local admission, without running any handler."""
         if type(message) is not Message or type(message.raw) is not dict or type(message.chat) is not Chat:
             raise TypeError("Native message and destination metadata are required.")
+        if not Message._ordinary_context(message):
+            return MessageRateDecision._create("no_current_actor")
         chat_id = _identifier(message.chat_id)
         raw = message.raw
         if "chat" in raw:

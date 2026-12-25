@@ -133,6 +133,7 @@ class MessageRevisionTracker:
     def _snapshot(self, message: Message) -> tuple[tuple[int, int], tuple[bytes, bytes]]:
         if type(message) is not Message or type(message.raw) is not dict or type(message.chat) is not Chat:
             raise TypeError("Native message and destination metadata are required.")
+        Message._require_ordinary_context(message)
         chat_id = _identifier(message.chat_id)
         message_id = _identifier(message.message_id)
         if message_id <= 0 and _is_telegram_bot(message._bot):

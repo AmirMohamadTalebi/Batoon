@@ -152,6 +152,7 @@ class MediaGroupBuffer:
             raise TypeError("A native message with ordinary raw metadata is required.")
         if type(message.chat) is not Chat:
             raise TypeError("A native destination chat is required.")
+        Message._require_ordinary_context(message)
         chat_id = _id(message.chat_id)
         message_id = _id(message.message_id)
         # Native messages can be constructed manually or their raw dict changed.

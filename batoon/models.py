@@ -23,6 +23,24 @@ def _is_telegram_bot(bot: object) -> bool:
     return _webhook_platform(bot) == "telegram"
 
 
+_TELEGRAM_SPECIAL_CONTEXT_FIELDS = frozenset(("business_connection_id", "guest_query_id"))
+
+
+def _ordinary_telegram_context(bot: object, raw: object) -> bool:
+    """Whether a chat/message address may be used in the ordinary bot namespace."""
+    if not _is_telegram_bot(bot):
+        return True
+    # Both fields denote potentially independent chats with overlapping IDs.
+    # Even malformed presence cannot establish an ordinary chat destination.
+    return (type(raw) is dict and all(type(key) is str for key in raw)
+            and not (_TELEGRAM_SPECIAL_CONTEXT_FIELDS & raw.keys()))
+
+
+def _check_bound_telegram_context_params(bot: object, params: dict[str, Any]) -> None:
+    if _is_telegram_bot(bot) and _TELEGRAM_SPECIAL_CONTEXT_FIELDS & params.keys():
+        raise ValueError("Bound helpers do not support Telegram business or guest contexts.")
+
+
 _SendMarkup = InlineKeyboard | ReplyKeyboardMarkup | ReplyKeyboardRemove | dict[str, Any]
 _MediaKind = Literal["photo", "video", "document", "audio", "voice", "animation", "sticker"]
 _MediaDownloadTargetT = TypeVar("_MediaDownloadTargetT", bound=tuple[Path | str, int])
@@ -1903,7 +1921,8 @@ class Message:
     def reply_id(self) -> int | None:
         """ID of the attached replied-to message in this chat, if available."""
         original = self.reply_to_message
-        if original is None or type(self.chat.id) is not int or original.chat.id != self.chat.id:
+        if (original is None or type(self.chat.id) is not int or original.chat.id != self.chat.id
+                or not Message._ordinary_context(self) or not Message._ordinary_context(original)):
             return None
         return original.message_id
 
@@ -1913,6 +1932,8 @@ class Message:
             return None
         original = self.reply_to_message
         if not isinstance(original, Message) or type(original.message_id) is not int:
+            return None
+        if not Message._ordinary_context(self) or not Message._ordinary_context(original):
             return None
         original_chat = original.chat_id
         return original if type(original_chat) is int and original_chat == current_chat else None
@@ -1937,8 +1958,21 @@ class Message:
         original = Message._same_chat_reply_for_sender(self)
         return _wire_int(original.sender_chat_id) if original is not None else None
 
+    def _ordinary_context(self) -> bool:
+        if not issubclass(type(self), Message):
+            return True  # Preserve existing structural adapter behavior.
+        return _ordinary_telegram_context(
+            Message.__dict__["_bot"].__get__(self, Message),
+            Message.__dict__["raw"].__get__(self, Message),
+        )
+
+    def _require_ordinary_context(self) -> None:
+        if not Message._ordinary_context(self):
+            raise ValueError("Bound helpers require an ordinary Telegram chat, not a business or guest context.")
+
     def _telegram_bound_topic(self) -> tuple[bool, int | None]:
         """Validate Telegram's reported bound destination before any send."""
+        Message._require_ordinary_context(self)
         bot = Message.__dict__["_bot"].__get__(self, Message)
         if not _is_telegram_bot(bot):
             return False, None
@@ -1979,6 +2013,7 @@ class Message:
             self._numeric_message_id()
 
     def _numeric_chat_id(self) -> int:
+        Message._require_ordinary_context(self)
         if type(self.chat.id) is not int:
             raise TypeError("This message requires an integer chat ID.")
         return self.chat.id
@@ -2061,6 +2096,7 @@ class Message:
         _validate_wire_text(text, "text")
         if not str.strip(text):
             raise ValueError("text must not be empty or whitespace only.")
+        _check_bound_telegram_context_params(self._bot, params)
         self._validate_bound_destination_params(params)
         sent = await self._bot.send_text(chat_id, text, **params)
         # Custom send_text implementations must return a usable typed receipt.
@@ -2075,6 +2111,8 @@ class Message:
         genuine = issubclass(type(sent), Message)
         original_conflict = False
         if genuine:
+            if not _ordinary_telegram_context(self._bot, sent.raw):
+                raise ResponseError("sendMessage returned a message outside the ordinary chat context.")
             _check_sent_topic("sendMessage", sent.raw, params.get("message_thread_id"))
             # Capture before subclass reconstruction can mutate raw in place;
             # defer raising until after its existing error checks below.
@@ -2095,6 +2133,8 @@ class Message:
         if (type(typed_sent.chat.id) is not int or typed_sent.chat.id != chat_id
                 or type(typed_sent.message_id) is not int or typed_sent.message_id != sent_message_id):
             raise ResponseError("sendMessage returned inconsistent message identity.")
+        if not _ordinary_telegram_context(self._bot, typed_sent.raw):
+            raise ResponseError("sendMessage returned a message outside the ordinary chat context.")
         _check_sent_topic("sendMessage", typed_sent.raw, params.get("message_thread_id"))
         # Preserve normal reconstruction errors above, but don't let an
         # adapter subclass hide a contradiction in the original receipt.
@@ -2120,6 +2160,7 @@ class Message:
                 params["reply_to_message_id"] = self._numeric_message_id()
             elif _is_telegram_bot(self._bot):
                 self._numeric_message_id()
+        _check_bound_telegram_context_params(self._bot, params)
         self._validate_bound_destination_params(params)
         caption = params.get("caption")
         if caption is not None:
@@ -2142,7 +2183,9 @@ class Message:
         return self._prepare_media_params(params, reply=reply)
 
     @staticmethod
-    def _validate_bound_media_receipt(receipt: object, chat_id: int, expected_topic: object = None) -> None:
+    def _validate_bound_media_receipt(
+        receipt: object, chat_id: int, expected_topic: object = None, *, bot: object = None,
+    ) -> None:
         # Preserve legacy duck adapters and mocks, even when they emulate Message.
         if not issubclass(type(receipt), Message):
             return
@@ -2156,6 +2199,8 @@ class Message:
         if type(sent_message_id) is not int:
             raise ResponseError("Bound media send returned an invalid message ID.")
         raw = getattr(receipt, "raw", None)
+        if not _ordinary_telegram_context(bot, raw):
+            raise ResponseError("Bound media send returned a message outside the ordinary chat context.")
         _check_sent_topic("Bound media send", raw, expected_topic)
         if _reported_receipt_identity_conflicts(raw, chat_id=chat_id, message_id=sent_message_id):
             raise ResponseError("Bound media send returned inconsistent message identity.")
@@ -2165,7 +2210,7 @@ class Message:
         *args: Any, **params: Any,
     ) -> Message:
         sent = await operation(chat_id, *args, **params)
-        self._validate_bound_media_receipt(sent, chat_id, params.get("message_thread_id"))
+        self._validate_bound_media_receipt(sent, chat_id, params.get("message_thread_id"), bot=self._bot)
         return sent
 
     def _validate_bound_album_receipt(self, receipt: object, chat_id: int) -> None:
@@ -2174,7 +2219,7 @@ class Message:
 
             message_ids: set[int] = set()
             for sent in receipt:
-                self._validate_bound_media_receipt(sent, chat_id)
+                self._validate_bound_media_receipt(sent, chat_id, bot=self._bot)
                 # Only compare validated, genuine Message identities. Do not
                 # inspect or reinterpret opaque adapter receipts.
                 if issubclass(type(sent), Message):
@@ -2300,6 +2345,7 @@ class Message:
         return self._numeric_chat_id()
 
     def _numeric_message_id(self) -> int:
+        Message._require_ordinary_context(self)
         if type(self.message_id) is not int:
             raise TypeError("This message requires an integer message ID.")
         if self.message_id <= 0 and _is_telegram_bot(self._bot):
@@ -2419,6 +2465,7 @@ class Message:
         return reply_markup
 
     async def _edit(self, method: str, **params: Any) -> dict[str, Any] | bool:
+        _check_bound_telegram_context_params(self._bot, params)
         if params.keys() & {"chat_id", "message_id", "inline_message_id"}:
             raise TypeError("Message edit helpers cannot override the bound message target.")
         chat_id, message_id = self._numeric_chat_id(), self._numeric_message_id()
@@ -2438,6 +2485,7 @@ async def _edit_bound_target(
     params: dict[str, Any],
 ) -> dict[str, Any] | bool:
     """Shared validated edit request; callers separately own any local cache."""
+    _check_bound_telegram_context_params(bot, params)
     _prepare_edit_markup(params)
     return await _call_bound_edit(bot, method, chat_id, message_id, expected_topic, params)
 
@@ -2462,6 +2510,10 @@ async def _call_bound_edit(
 
         raise ResponseError(f"{method} did not return an object or boolean result.")
     if isinstance(result, dict):
+        if not _ordinary_telegram_context(bot, result):
+            from .client import ResponseError
+
+            raise ResponseError(f"{method} returned a result outside the ordinary chat context.")
         # Preserve bool and partial legacy results, but reject confirmation
         # from a response that claims a different (or invalid) target.
         returned_message_id = result.get("message_id", message_id)
@@ -2531,6 +2583,8 @@ class CallbackQuery:
                 # Telegram Message requires a positive integer timestamp;
                 # zero is the InaccessibleMessage sentinel. Missing or
                 # malformed timestamps cannot prove a usable attachment.
+                if not _ordinary_telegram_context(self._bot, attachment):
+                    return None
                 date = dict.get(attachment, "date")
                 message_id = dict.get(attachment, "message_id")
                 if (type(date) is not int or date <= 0
@@ -2731,6 +2785,7 @@ def _context_message_coordinates(message: object) -> tuple[int, int, int | None]
     if (
         type(message) is not Message or type(message.raw) is not dict
         or type(message.chat) is not Chat or not _valid_typed_message(message)
+        or not Message._ordinary_context(message)
     ):
         return None
     chat_id, message_id = message.chat.id, message.message_id
@@ -2873,7 +2928,7 @@ class Update:
                 or (text is not None and type(text) is not str)):
             return None
         message = Message._from_optional_dict(bot, body, update_id=self.update_id)
-        if message is None or not _valid_typed_message(message):
+        if message is None or not _valid_typed_message(message) or not Message._ordinary_context(message):
             return None
         return message
 

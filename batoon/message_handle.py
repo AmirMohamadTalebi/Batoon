@@ -10,7 +10,7 @@ from typing import Any, Literal, Self, NoReturn
 from .album import AlbumPhoto, AlbumVideo
 from .client import Bot, ResponseError, _check_file_reference, _check_sent_topic
 from .keyboard import InlineKeyboard, ReplyKeyboardMarkup, ReplyKeyboardRemove
-from .models import Chat, Message, _SendMarkup, _edit_bound_target, _reported_receipt_identity_conflicts, _validate_wire_text
+from .models import Chat, Message, _SendMarkup, _edit_bound_target, _ordinary_telegram_context, _reported_receipt_identity_conflicts, _validate_wire_text
 from .state import _JSONValue
 
 
@@ -81,6 +81,8 @@ class MessageHandle:
                 raise ValueError("Telegram message handles require a positive message ID.")
             raise ValueError("Telegram message handles require a nonzero chat ID.")
         topic = None if thread_id is None else _address_id(thread_id)
+        if topic is not None and topic <= 0 and _snapshot_platform(bot) == "telegram":
+            raise ValueError("Telegram message handles require a positive topic ID.")
         object.__setattr__(self, "_bot", bot)
         object.__setattr__(self, "chat_id", chat)
         object.__setattr__(self, "message_id", message)
@@ -91,6 +93,7 @@ class MessageHandle:
         """Capture a typed message's address using its own Bot, without I/O."""
         if not issubclass(type(message), Message) or not issubclass(type(message.chat), Chat):
             raise TypeError("MessageHandle requires a typed Message.")
+        Message._require_ordinary_context(message)
         chat_id = _address_id(message.chat.id)
         message_id = _address_id(message.message_id)
         raw = message.raw
@@ -104,7 +107,9 @@ class MessageHandle:
                 raise TypeError("MessageHandle requires plain chat data.")
             if "id" in chat and _address_id(chat["id"]) != chat_id:
                 raise ValueError("MessageHandle has inconsistent chat identity.")
-        topic = raw.get("message_thread_id")
+        telegram, topic = Message._telegram_bound_topic(message)
+        if not telegram:
+            topic = raw.get("message_thread_id")
         return cls(message._bot, chat_id=chat_id, message_id=message_id, thread_id=topic)
 
     def to_dict(self) -> dict[str, _JSONValue]:
@@ -287,6 +292,8 @@ class MessageHandle:
             raise ResponseError(f"{method} did not return a valid message ID.")
         if not issubclass(type(sent.chat), Chat) or type(sent.chat.id) is not int or sent.chat.id != self.chat_id:
             raise ResponseError(f"{method} did not return a message from the requested destination.")
+        if not _ordinary_telegram_context(self._bot, sent.raw):
+            raise ResponseError(f"{method} returned a message outside the ordinary chat context.")
         _check_sent_topic(method, sent.raw, self.thread_id)
         if _reported_receipt_identity_conflicts(sent.raw, chat_id=self.chat_id, message_id=sent.message_id):
             raise ResponseError(f"{method} returned inconsistent message identity.")
