@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from time import monotonic_ns
 from typing import Literal, NoReturn
 
-from .models import CallbackQuery, Chat, Message, Update
+from .models import CallbackQuery, Chat, Message, Update, _telegram_identity_raw
 
 _AdmissionStatus = Literal["permitted", "limited", "no_current_actor", "capacity"]
 _SECOND = 1_000_000_000
@@ -132,6 +132,9 @@ class MessageRateGate:
         """Check and consume one local admission, without running any handler."""
         if type(message) is not Message or type(message.raw) is not dict or type(message.chat) is not Chat:
             raise TypeError("Native message and destination metadata are required.")
+        telegram, telegram_raw = _telegram_identity_raw(message, Message)
+        if telegram and telegram_raw is None:
+            return MessageRateDecision._create("no_current_actor")
         if not Message._ordinary_context(message):
             return MessageRateDecision._create("no_current_actor")
         chat_id = _identifier(message.chat_id)
@@ -142,12 +145,18 @@ class MessageRateGate:
                 raise TypeError("Invalid reported destination chat.")
             if "id" in chat and _identifier(chat["id"]) != chat_id:
                 raise ValueError("Contradictory reported destination identifier.")
-        sender = raw.get("from")
-        if raw.get("sender_chat") is not None or type(sender) is not dict:
-            return MessageRateDecision._create("no_current_actor")
-        user_id = sender.get("id")
-        if type(user_id) is not int or not -(2**63) <= user_id < 2**63:
-            return MessageRateDecision._create("no_current_actor")
+        if telegram:
+            actor = message.sender
+            if actor is None:
+                return MessageRateDecision._create("no_current_actor")
+            user_id = actor.id
+        else:
+            sender = raw.get("from")
+            if raw.get("sender_chat") is not None or type(sender) is not dict:
+                return MessageRateDecision._create("no_current_actor")
+            user_id = sender.get("id")
+            if type(user_id) is not int or not -(2**63) <= user_id < 2**63:
+                return MessageRateDecision._create("no_current_actor")
         return MessageRateGate._admit_key(self, chat_id, user_id)
 
     def admit_callback(self, callback: CallbackQuery) -> MessageRateDecision:
@@ -159,17 +168,27 @@ class MessageRateGate:
         """
         if type(callback) is not CallbackQuery or type(callback.raw) is not dict:
             raise TypeError("Native callback metadata is required.")
-        raw = callback.raw
-        sender = raw.get("from")
-        if type(sender) is not dict:
-            return MessageRateDecision._create("no_current_actor")
-        user_id = sender.get("id")
-        if type(user_id) is not int or not -(2**63) <= user_id < 2**63:
-            return MessageRateDecision._create("no_current_actor")
-        attached = raw.get("message")
-        if type(attached) is not dict or type(attached.get("chat")) is not dict:
-            return MessageRateDecision._create("no_current_actor")
-        message = callback.message
+        telegram, telegram_raw = _telegram_identity_raw(callback, CallbackQuery)
+        if telegram:
+            if telegram_raw is None or "sender_chat" in telegram_raw:
+                return MessageRateDecision._create("no_current_actor")
+            actor = callback.sender
+            message = callback.message
+            if actor is None or message is None:
+                return MessageRateDecision._create("no_current_actor")
+            user_id = actor.id
+        else:
+            raw = callback.raw
+            sender = raw.get("from")
+            if type(sender) is not dict:
+                return MessageRateDecision._create("no_current_actor")
+            user_id = sender.get("id")
+            if type(user_id) is not int or not -(2**63) <= user_id < 2**63:
+                return MessageRateDecision._create("no_current_actor")
+            attached = raw.get("message")
+            if type(attached) is not dict or type(attached.get("chat")) is not dict:
+                return MessageRateDecision._create("no_current_actor")
+            message = callback.message
         if type(message) is not Message or type(message.chat) is not Chat or type(message.message_id) is not int:
             return MessageRateDecision._create("no_current_actor")
         chat_id = message.chat_id
@@ -198,6 +217,16 @@ class MessageRateGate:
             event = update.message if context.kind == "message" else update.edited_message
         if event is None or type(event.raw) is not dict:
             return MessageRateDecision._create("no_current_actor")
+        telegram, telegram_raw = _telegram_identity_raw(
+            event, CallbackQuery if context.kind == "callback_query" else Message,
+        )
+        if telegram:
+            if telegram_raw is None or "sender_chat" in telegram_raw:
+                return MessageRateDecision._create("no_current_actor")
+            actor = event.sender
+            if actor is None or actor.id != user_id:
+                return MessageRateDecision._create("no_current_actor")
+            return MessageRateGate._admit_key(self, chat_id, user_id)
         raw = event.raw
         sender = raw.get("from")
         if type(sender) is not dict or type(sender.get("id")) is not int or sender["id"] != user_id:

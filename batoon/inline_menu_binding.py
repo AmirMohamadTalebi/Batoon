@@ -5,7 +5,7 @@ from typing import Literal, NoReturn
 from .callback_revision import CallbackRevision
 from .client import Bot
 from .keyboard import _check_callback_data
-from .models import CallbackQuery, Chat, Message
+from .models import CallbackQuery, Chat, Message, _telegram_identity_raw
 
 _Reason = Literal['malformed', 'wrong_target', 'wrong_actor', 'stale', 'out_of_range']
 
@@ -113,7 +113,9 @@ class InlineMenuBinding:
             raw, data, identifier, bot = callback.raw, callback.data, callback.id, callback._bot
         except AttributeError:
             return rejected('malformed')
-        if type(raw) is not dict or not _valid_id(identifier) or type(data) is not str:
+        telegram, telegram_raw = _telegram_identity_raw(callback, CallbackQuery)
+        if (type(raw) is not dict or (telegram and telegram_raw is None)
+                or not _valid_id(identifier) or type(data) is not str):
             return rejected('malformed')
         try:
             _check_callback_data(data)
@@ -125,6 +127,11 @@ class InlineMenuBinding:
             return rejected('malformed')
         if bot is not self._bot:
             return rejected('wrong_target')
+        # Telegram's strict callback attachment rejects inaccessible, inline/
+        # ordinary ambiguity and private business/guest/ephemeral contexts.
+        attached = callback.message if telegram else None
+        if telegram and attached is None:
+            return rejected('wrong_target')
         reported = raw.get('message')
         if type(reported) is not dict:
             return rejected('wrong_target')
@@ -133,7 +140,8 @@ class InlineMenuBinding:
             type(reported.get('message_id')) is not int or reported['message_id'] != self._message
         ):
             return rejected('wrong_target')
-        attached = Message._from_optional_dict(self._bot, reported)
+        if not telegram:
+            attached = Message._from_optional_dict(self._bot, reported)
         if type(attached) is not Message or type(attached.chat) is not Chat or (
             type(attached.message_id) is not int or attached.message_id != self._message
             or type(attached.chat.id) is not int or attached.chat.id != self._chat
@@ -144,10 +152,15 @@ class InlineMenuBinding:
             return rejected('wrong_target')
         if self._thread is not None and topic != self._thread:
             return rejected('wrong_target')
-        actor = raw.get('from')
-        if raw.get('sender_chat') is not None or type(actor) is not dict or (
-            type(actor.get('id')) is not int or actor['id'] != self._user
-        ):
-            return rejected('wrong_actor')
+        if telegram:
+            actor_user = callback.sender
+            if "sender_chat" in raw or actor_user is None or actor_user.id != self._user:
+                return rejected('wrong_actor')
+        else:
+            actor = raw.get('from')
+            if raw.get('sender_chat') is not None or type(actor) is not dict or (
+                type(actor.get('id')) is not int or actor['id'] != self._user
+            ):
+                return rejected('wrong_actor')
         decoded = self._codec.decode(data)
         return InlineMenuResult._create(decoded.value, decoded.reason)
