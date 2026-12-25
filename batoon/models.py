@@ -2455,6 +2455,7 @@ class Update:
     callback_query: CallbackQuery | None = None
     edited_message: Message | None = field(default=None, kw_only=True)
     _pre_checkout_bot: Bot | None = field(default=None, kw_only=True, repr=False, compare=False)
+    _telegram_channel_bot: Bot | None = field(default=None, init=False, repr=False, compare=False)
 
     @property
     def kind(self) -> UpdateKind:
@@ -2537,6 +2538,41 @@ class Update:
             return UpdateContext._create(kind, sender_id=_wire_int(query.payer.id))
         return None
 
+    def telegram_channel_post(self, *, edited: bool = False) -> Message | None:
+        """Read one Telegram channel post from an otherwise unknown event.
+
+        This does not register a handler, authenticate the update, infer a
+        user sender or perform any requests.
+        """
+        from .client import Bot
+
+        if type(edited) is not bool:
+            raise TypeError("edited must be a boolean.")
+        if type(self) is not Update or type(self.raw) is not dict:
+            return None
+        bot = self._telegram_channel_bot
+        if type(bot) is not Bot or bot.platform != "telegram":
+            return None
+        raw_id = self.raw.get("update_id")
+        if not _valid_update_id(raw_id) or not _valid_update_id(self.update_id) or raw_id != self.update_id:
+            return None
+        lane = "edited_channel_post" if edited else "channel_post"
+        if not _single_telegram_channel_lane(self.raw, lane) or self.kind != "unknown":
+            return None
+        body = self.raw.get(lane)
+        if type(body) is not dict or any(type(key) is not str for key in body):
+            return None
+        message_id, chat, text = body.get("message_id"), body.get("chat"), body.get("text")
+        if (type(message_id) is not int or message_id <= 0 or type(chat) is not dict
+                or any(type(key) is not str for key in chat) or type(chat.get("id")) is not int
+                or type(chat.get("type")) is not str or chat["type"] != "channel"
+                or (text is not None and type(text) is not str)):
+            return None
+        message = Message._from_optional_dict(bot, body, update_id=self.update_id)
+        if message is None or not _valid_typed_message(message):
+            return None
+        return message
+
     @property
     def pre_checkout_query(self) -> PreCheckoutQuery | None:
         """Read a pre-checkout event; this neither approves nor rejects it."""
@@ -2561,8 +2597,26 @@ class Update:
         if data.get("pre_checkout_query") is not None:
             return cls(update_id, message, data, callback, edited_message=edited_message, _pre_checkout_bot=bot)
         if edited_message is None:
+            if cls is Update and type(data) is dict:
+                if (_single_telegram_channel_lane(data, "channel_post")
+                        or _single_telegram_channel_lane(data, "edited_channel_post")):
+                    from .client import Bot
+                    if type(bot) is Bot and bot.platform == "telegram":
+                        result = cls(update_id, message, data, callback)
+                        object.__setattr__(result, "_telegram_channel_bot", bot)
+                        return result
             return cls(update_id, message, data, callback)
         return cls(update_id, message, data, callback, edited_message=edited_message)
+
+
+def _single_telegram_channel_lane(data: dict[str, Any], lane: str) -> bool:
+    # Telegram Update has at most one optional event field. Preserve every
+    # raw field for generic inspection but bind only an unambiguous channel event.
+    if any(type(key) is not str for key in data):
+        return False
+    return data.get(lane) is not None and all(
+        key in ("update_id", lane) or value is None for key, value in data.items()
+    )
 
 
 def _has_mixed_update_types(event: Update | dict[str, Any]) -> bool:

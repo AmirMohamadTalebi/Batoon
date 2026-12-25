@@ -968,10 +968,11 @@ class Router:
                 raise ValueError("Cannot dispatch an invalid message.")
             if callback is not None and not isinstance(callback, CallbackQuery):
                 raise ValueError("Cannot dispatch an invalid callback query.")
-            if any(
-                event is not None and event._bot is not bot
-                for event in (update.message, update.callback_query, update.edited_message)
-            ):
+            if ((type(update) is Update and update._telegram_channel_bot is not None
+                    and update._telegram_channel_bot is not bot) or any(
+                        event is not None and event._bot is not bot
+                        for event in (update.message, update.callback_query, update.edited_message)
+                    )):
                 raise ValueError("This Update belongs to a different Bot instance.")
             for event in messages:
                 if event is not None:
