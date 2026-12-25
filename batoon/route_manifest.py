@@ -32,11 +32,12 @@ class CommandRouteExplanation:
 
 @dataclass(frozen=True, slots=True, init=False)
 class CallbackRouteExplanation:
-    """Native configured callback route diagnosis without data, keys or handlers."""
+    """Native callback route diagnosis without payload, keys, or handler objects."""
 
     reason: Literal["missing_data", "invalid_data", "unregistered", "exact", "group"]
     route: Literal["exact", "group", "fallback"] | None
     has_fallback: bool
+    handler_name: str | None = field(default=None, repr=False)
 
     def __init__(self) -> None:
         raise TypeError("Use explain_callback_route to obtain a callback explanation.")
@@ -45,11 +46,13 @@ class CallbackRouteExplanation:
     def _create(
         cls, reason: Literal["missing_data", "invalid_data", "unregistered", "exact", "group"],
         route: Literal["exact", "group", "fallback"] | None, has_fallback: bool,
+        handler_name: str | None = None,
     ) -> "CallbackRouteExplanation":
         result = object.__new__(cls)
         object.__setattr__(result, "reason", reason)
         object.__setattr__(result, "route", route)
         object.__setattr__(result, "has_fallback", has_fallback)
+        object.__setattr__(result, "handler_name", handler_name)
         return result
 
     def __copy__(self) -> "CallbackRouteExplanation":

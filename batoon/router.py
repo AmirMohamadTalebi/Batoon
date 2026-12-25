@@ -101,6 +101,19 @@ def _require_message_handler(handler: object, decorator: str) -> None:
     _require_awaitable_signature(handler, f"{decorator} handler", ("message",))
 
 
+def _native_callback_handler_name(handler: object) -> str | None:
+    # An arbitrary callable can expose descriptors or a hostile __getattribute__.
+    # Only native methods and functions have predictable name access.
+    if type(handler) is MethodType:
+        handler = handler.__func__
+    if type(handler) is not FunctionType:
+        return None
+    name = handler.__name__
+    if type(name) is not str or len(name) > 128 or not name.isidentifier():
+        return None
+    return name
+
+
 def _require_callback_handler(handler: object, decorator: str, *, grouped: bool = False) -> None:
     if _is_message_filter_factory(handler) or (isinstance(handler, MessageFilter) and not callable(handler)):
         raise TypeError(f"{decorator} does not accept message filters. Register an async callback handler instead.")
@@ -821,31 +834,46 @@ class Router:
             return "exact" if value is None else "group"
         return "fallback" if self._callback is not None else None
 
-    def explain_callback_route(self, data: str | None) -> CallbackRouteExplanation:
-        """Inspect native configured callback priority and why fallback may be selected.
+    def explain_callback_route(
+        self, data: str | None, *, include_handler_name: bool = False,
+    ) -> CallbackRouteExplanation:
+        """Inspect native callback priority without executing or logging the handler.
 
+        Opt in to a simple native function or bound method name when available.
         This does not validate an entire update, invoke any handler, verify
         authorization or interpret a custom Router's dispatch behavior.
         """
         if type(self) is not Router:
             raise TypeError("Callback explanations require a native Router.")
+        if type(include_handler_name) is not bool:
+            raise TypeError("include_handler_name must be a boolean.")
         if data is not None and not isinstance(data, str):
             raise TypeError("explain_callback_route expects callback data as a string or None.")
-        has_fallback = self._callback is not None
+        fallback_handler = self._callback
+        has_fallback = fallback_handler is not None
         fallback: Literal["fallback"] | None = "fallback" if has_fallback else None
+        reason: Literal["missing_data", "invalid_data", "unregistered", "exact", "group"]
         if data is None:
-            return CallbackRouteExplanation._create("missing_data", fallback, has_fallback)
-        data = str.__str__(data)
-        key, value = Router._callback_key_and_value(self, data)
-        if key is not None:
-            reason: Literal["exact", "group"] = "exact" if value is None else "group"
-            return CallbackRouteExplanation._create(reason, reason, has_fallback)
-        if data:
-            try:
-                _check_callback_data(data)
-            except ValueError:
-                return CallbackRouteExplanation._create("invalid_data", fallback, has_fallback)
-        return CallbackRouteExplanation._create("unregistered", fallback, has_fallback)
+            reason = "missing_data"
+        else:
+            data = str.__str__(data)
+            key, value = Router._callback_key_and_value(self, data)
+            if key is not None:
+                exact = value is None
+                matched: Literal["exact", "group"] = "exact" if exact else "group"
+                handler_name = None
+                if include_handler_name:
+                    handler = self._callbacks_by_data.get(key) if exact else self._callback_groups.get(key)
+                    handler_name = _native_callback_handler_name(handler)
+                return CallbackRouteExplanation._create(matched, matched, has_fallback, handler_name)
+            reason = "unregistered"
+            if data:
+                try:
+                    _check_callback_data(data)
+                except ValueError:
+                    reason = "invalid_data"
+        fallback_name = _native_callback_handler_name(fallback_handler) if include_handler_name else None
+        return CallbackRouteExplanation._create(reason, fallback, has_fallback, fallback_name)
 
     def inspect_inline_keyboard(self, keyboard: InlineKeyboard) -> KeyboardRouteReport:
         """Check configured routes for a bounded keyboard without executing any."""

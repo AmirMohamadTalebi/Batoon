@@ -88,3 +88,58 @@ class CallbackRouteExplanationTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(TypeError):
                 operation()
         self.assertEqual(result.reason,"unregistered")
+
+    def test_handler_name_is_opt_in_for_exact_group_and_fallback(self):
+        async def PRIVATE_exact(callback):
+            raise AssertionError("diagnostic executed exact handler")
+
+        async def PRIVATE_group(callback, value):
+            raise AssertionError("diagnostic executed group handler")
+
+        class Fallback:
+            async def PRIVATE_fallback(self, callback):
+                raise AssertionError("diagnostic executed fallback handler")
+
+        self.app.callback("PRIVATE:exact")(PRIVATE_exact)
+        self.app.callback_group("PRIVATE")(PRIVATE_group)
+        self.app.on_callback(Fallback().PRIVATE_fallback)
+        for data, route, name in (
+            ("PRIVATE:exact", "exact", "PRIVATE_exact"),
+            ("PRIVATE:group", "group", "PRIVATE_group"),
+            ("PRIVATE-unregistered", "fallback", "PRIVATE_fallback"),
+            (None, "fallback", "PRIVATE_fallback"),
+            ("x" * 65, "fallback", "PRIVATE_fallback"),
+        ):
+            with self.subTest(route=route):
+                self.assertIsNone(self.app.explain_callback_route(data).handler_name)
+                report = self.app.explain_callback_route(data, include_handler_name=True)
+                self.assertEqual((report.route, report.handler_name), (route, name))
+                self.assertNotIn("PRIVATE", repr(report))
+                self.assertIs(copy.copy(report), report)
+                with self.assertRaises(FrozenInstanceError):
+                    report.handler_name = "changed"
+        for bad_flag in (0, 1, None, "true"):
+            with self.assertRaises(TypeError):
+                self.app.explain_callback_route("PRIVATE:exact", include_handler_name=bad_flag)
+        self.assertEqual(self.bot.mock_calls, [])
+
+    def test_handler_names_skip_custom_callables_and_non_identifier_names(self):
+        class Hostile:
+            @property
+            def __name__(self):
+                raise AssertionError("callable __name__ was read")
+
+            async def __call__(self, callback):
+                raise AssertionError("diagnostic executed callable")
+
+        async def weird_name(callback):
+            raise AssertionError("diagnostic executed handler")
+
+        weird_name.__name__ = "not a simple name"
+        self.app.callback("hostile")(Hostile())
+        self.app.callback("weird")(weird_name)
+        for data, route in (("hostile", "exact"), ("weird", "exact"), ("missing", None)):
+            report = self.app.router.explain_callback_route(data, include_handler_name=True)
+            self.assertEqual(report.route, route)
+            self.assertIsNone(report.handler_name)
+        self.assertEqual(self.bot.mock_calls, [])

@@ -357,9 +357,13 @@ class App:
         """Inspect the matching callback route kind without executing it or making requests."""
         return self.router.callback_route_for(data)
 
-    def explain_callback_route(self, data: str | None) -> CallbackRouteExplanation:
-        """Explain native configured callback priority without executing it."""
-        return self.router.explain_callback_route(data)
+    def explain_callback_route(
+        self, data: str | None, *, include_handler_name: bool = False,
+    ) -> CallbackRouteExplanation:
+        """Explain configured callback priority, optionally identifying a native handler."""
+        if include_handler_name is False:
+            return self.router.explain_callback_route(data)
+        return Router.explain_callback_route(self.router, data, include_handler_name=include_handler_name)
 
     def inspect_inline_keyboard(self, keyboard: InlineKeyboard) -> KeyboardRouteReport:
         """Check configured callback routes without sending the keyboard."""
