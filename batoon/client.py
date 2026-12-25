@@ -92,9 +92,7 @@ def _telegram_reply_parameters(params: dict[str, Any]) -> dict[str, Any]:
         if reply_id is None:
             raise ValueError("allow_sending_without_reply requires a reply_to_message_id.")
     if reply_id is not None:
-        _check_exact_id(reply_id, "reply_to_message_id")
-        if reply_id <= 0:
-            raise ValueError("Telegram reply_to_message_id must be positive.")
+        _check_native_positive_id(reply_id, "reply_to_message_id")
         reply_parameters: dict[str, Any] = {"message_id": reply_id}
         if allow is not None:
             reply_parameters["allow_sending_without_reply"] = allow
@@ -110,9 +108,7 @@ def _transfer_topic_params(
         return {}
     if _webhook_platform(bot) != "telegram":
         raise TypeError(f"message_thread_id for {operation} is available only on Telegram.")
-    _check_exact_id(topic, "message_thread_id")
-    if topic <= 0:
-        raise ValueError("message_thread_id must be positive.")
+    _check_native_positive_id(topic, "message_thread_id")
     return {"message_thread_id": topic}
 
 
@@ -152,6 +148,13 @@ def _telegram_link_preview_options(params: dict[str, Any]) -> dict[str, Any]:
 def _check_exact_id(value: object, field: str) -> None:
     if type(value) is not int:
         raise TypeError(f"{field} must be an integer.")
+
+
+def _check_native_positive_id(value: object, field: str) -> None:
+    if type(value) is not int:
+        raise TypeError(f"{field} must be an integer.")
+    if not 0 < value < 2**63:
+        raise ValueError(f"{field} must be positive and fit a signed 64-bit integer.")
 
 
 def _wire_unicode(value: str) -> bool:
@@ -1348,7 +1351,10 @@ class Bot:
     ) -> bool:
         _check_native_telegram_chat_target(self, chat_id)
         _check_topic_chat(chat_id)
-        _check_exact_id(message_thread_id, "message_thread_id")
+        if _webhook_platform(self) == "telegram":
+            _check_native_positive_id(message_thread_id, "message_thread_id")
+        else:
+            _check_exact_id(message_thread_id, "message_thread_id")
         _check_admin_text(name, "name", 64, empty=True, nonblank=True)
         result = await self._administrative_change(
             "editForumTopic", chat_id=chat_id, message_thread_id=message_thread_id, name=name,
@@ -1360,7 +1366,10 @@ class Bot:
     async def delete_forum_topic(self, chat_id: int | str, message_thread_id: int) -> bool:
         _check_native_telegram_chat_target(self, chat_id)
         _check_topic_chat(chat_id)
-        _check_exact_id(message_thread_id, "message_thread_id")
+        if _webhook_platform(self) == "telegram":
+            _check_native_positive_id(message_thread_id, "message_thread_id")
+        else:
+            _check_exact_id(message_thread_id, "message_thread_id")
         result = await self._administrative_change(
             "deleteForumTopic", chat_id=chat_id, message_thread_id=message_thread_id,
         )
@@ -1982,9 +1991,10 @@ class Bot:
         return result
 
     def _check_typed_message_id(self, message_id: int) -> None:
-        _check_exact_id(message_id, "message_id")
-        if message_id <= 0 and _webhook_platform(self) == "telegram":
-            raise ValueError("Telegram message_id must be positive.")
+        if _webhook_platform(self) == "telegram":
+            _check_native_positive_id(message_id, "message_id")
+        else:
+            _check_exact_id(message_id, "message_id")
 
     async def _message_action(self, method: str, chat_id: int | str, message_id: int) -> bool:
         _check_native_telegram_chat_target(self, chat_id)
@@ -2097,9 +2107,7 @@ class Bot:
         if message_thread_id is not None:
             if not telegram:
                 raise ValueError("Bale chat actions cannot target a topic.")
-            _check_exact_id(message_thread_id, "message_thread_id")
-            if message_thread_id <= 0:
-                raise ValueError("message_thread_id must be positive.")
+            _check_native_positive_id(message_thread_id, "message_thread_id")
             params["message_thread_id"] = message_thread_id
         result = await self._private_request("sendChatAction", params)
         if not isinstance(result, bool):
@@ -2303,9 +2311,7 @@ class Bot:
                     raise TypeError(f"{name} must be a boolean or None.")
                 params[name] = value
         if message_thread_id is not None:
-            _check_exact_id(message_thread_id, "message_thread_id")
-            if message_thread_id <= 0:
-                raise ValueError("message_thread_id must be positive.")
+            _check_native_positive_id(message_thread_id, "message_thread_id")
             params["message_thread_id"] = message_thread_id
 
         result = await self._private_request("sendPoll", params)

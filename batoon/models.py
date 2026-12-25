@@ -60,12 +60,11 @@ def _check_bound_telegram_context_params(bot: object, params: dict[str, Any]) ->
             "Ordinary typed helpers do not support Telegram business or guest contexts, direct-message topics, "
             "or ephemeral messages."
         )
+    from .client import _check_native_positive_id
+
     topic = params.get("message_thread_id")
     if topic is not None:
-        if type(topic) is not int:
-            raise TypeError("message_thread_id must be an integer or None.")
-        if not 0 < topic < 2**63:
-            raise ValueError("Telegram message_thread_id must be a positive signed64 integer.")
+        _check_native_positive_id(topic, "message_thread_id")
     reply = params.get("reply_parameters")
     if reply is not None:
         if type(reply) is not dict:
@@ -75,11 +74,7 @@ def _check_bound_telegram_context_params(bot: object, params: dict[str, Any]) ->
         snapshot = reply.copy()
         if any(type(key) is not str for key in snapshot) or "ephemeral_message_id" in snapshot:
             raise ValueError("Ordinary typed Telegram helpers cannot target an ephemeral reply.")
-        message_id = snapshot.get("message_id")
-        if type(message_id) is not int:
-            raise TypeError("Ordinary Telegram reply_parameters.message_id must be an integer.")
-        if not 0 < message_id < 2**63:
-            raise ValueError("Ordinary Telegram reply_parameters.message_id must be a positive signed64 integer.")
+        _check_native_positive_id(snapshot.get("message_id"), "reply_parameters.message_id")
         if "chat_id" in snapshot:
             from .client import _check_native_telegram_chat_target
 
