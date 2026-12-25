@@ -275,8 +275,13 @@ _WEBHOOK_TEST_GUIDE = """\
 
 def _init_project(
     directory: Path, *, with_test: bool = False, variable: str | None = None, with_sqlite: bool = False,
-    with_webhook_example: bool = False,
+    with_webhook_example: bool = False, platform: str = "bale",
 ) -> int:
+    if platform not in ("bale", "telegram") or (
+        platform == "telegram" and variable == "BALE_BOT_TOKEN"
+    ):
+        print("Invalid starter platform or token variable.", file=sys.stderr)
+        return 2
     try:
         directory.mkdir()
     except FileExistsError:
@@ -291,15 +296,17 @@ def _init_project(
 
     readme = _README
     starter = _BOT_WITH_TEST_PY if with_test else _BOT_PY
-    env_call = "bt.App.from_env()"
-    if variable is not None:
-        # The CLI validated this identifier for Bash/PowerShell and Python source.
-        env_call = f"bt.App.from_env({variable!r})"
-        readme = readme.replace("BALE_BOT_TOKEN", variable)
+    telegram = platform == "telegram"
+    # The CLI validated the variable for Bash/PowerShell and Python source.
+    arguments = [repr(variable)] if variable is not None else []
+    if telegram:
+        arguments.append('platform="telegram"')
+    if variable is not None or telegram:
+        readme = readme.replace("BALE_BOT_TOKEN", variable or "TELEGRAM_BOT_TOKEN")
+    env_call = f"bt.App.from_env({', '.join(arguments)})"
     if with_sqlite:
         starter = "from pathlib import Path\n\n" + starter
-        arguments = f"{variable!r}, " if variable is not None else ""
-        env_call = f"bt.App.from_env({arguments}state_store=stores.state)"
+        env_call = f"bt.App.from_env({', '.join([*arguments, 'state_store=stores.state'])})"
         starter = starter.replace(
             "    app = bt.App.from_env()",
             '    stores = bt.ProjectStores.sqlite(Path(__file__).with_name("bot.sqlite3"), project_key="starter")\n'
@@ -309,7 +316,7 @@ def _init_project(
         starter = starter.replace("app.run()", "app.run(offset_store=stores.offsets)", 1)
         live_heading = "## اجرای آزمایشی"
         readme = readme.replace("\n" + live_heading, _SQLITE_GUIDE + "\n" + live_heading, 1)
-    elif variable is not None:
+    elif variable is not None or telegram:
         starter = starter.replace("bt.App.from_env()", env_call, 1)
     if with_test:
         live_heading = "## اجرای آزمایشی"
@@ -320,17 +327,46 @@ def _init_project(
             readme += "\n" + _WEBHOOK_TEST_GUIDE
     check_options = (" --with-test" if with_test else "") + (" --with-webhook-example" if with_webhook_example else "")
     readme += "\n" + _PROJECT_CHECK_GUIDE.format(options=check_options)
+    bot_test, webhook_test = _TEST_BOT_PY, _WEBHOOK_TEST_PY
+    if telegram:
+        readme = (readme.replace("اولین بازو با Batoon", "اولین ربات تلگرام با Batoon")
+                  .replace("بازو", "ربات").replace("Bale bot token", "Telegram bot token")
+                  .replace("به بله وصل می‌شود", "به تلگرام وصل می‌شود"))
+        readme = readme.replace(
+            "## چه فایل‌هایی داریم؟",
+            "پشتیبانی تلگرام آزمایشی و محدود به قابلیت‌های مستندشده است. فقط توکن ربات تلگرام را وارد کنید؛ "
+            "از توکن بله استفاده نکنید. Batoon وب‌هوک یا ربات تلگرام را خودکار ایجاد نمی‌کند.\n\n## چه فایل‌هایی داریم؟",
+            1,
+        )
+        bot_test = bot_test.replace(
+            'bt.Bot("synthetic-starter-test-token", http_client=http)',
+            'bt.Bot("synthetic-starter-test-token", http_client=http, platform="telegram")',
+        ).replace(
+            '"reply_to_message_id": 11', '"reply_parameters": {"message_id": 11}',
+        ).replace(
+            'self.assertEqual(method, "sendMessage")',
+            'self.assertEqual(request.url.host, "api.telegram.org")\n            self.assertEqual(method, "sendMessage")',
+        )
+        webhook_test = webhook_test.replace(
+            'bt.Bot("synthetic-webhook-test", http_client=http)',
+            'bt.Bot("synthetic-webhook-test", http_client=http, platform="telegram")',
+        ).replace('"chat":{"id":3}', '"chat":{"id":3,"type":"private"}')
+        if with_webhook_example:
+            readme += ("\nبرای نمونهٔ وب‌هوک تلگرام App را صریحاً با "
+                       f"`bt.App.from_env({', '.join(arguments)})` و هندلرهای ثبت‌شدهٔ خود بسازید. "
+                       "میزبان باید پیش از فراخوانی تابع، هدر `X-Telegram-Bot-Api-Secret-Token` را "
+                       "با راز تنظیم‌شدهٔ خودش بررسی کند؛ نمونه هیچ راز، سرور یا وب‌هوکی را ایجاد نمی‌کند.\n")
     files: tuple[tuple[str, str], ...] = (
         ("bot.py", starter),
         (".gitignore", _GITIGNORE),
         ("README.md", readme),
     )
     if with_test:
-        files += (("test_bot.py", _TEST_BOT_PY),)
+        files += (("test_bot.py", bot_test),)
     if with_webhook_example:
         files += (("webhook_example.py", _WEBHOOK_EXAMPLE_PY),)
         if with_test:
-            files += (("test_webhook_example.py", _WEBHOOK_TEST_PY),)
+            files += (("test_webhook_example.py", webhook_test),)
 
     try:
         for name, contents in files:
@@ -618,6 +654,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     init.add_argument("--with-test", action="store_true", help="also create an offline starter test")
     init.add_argument("--with-sqlite", action="store_true", help="configure persistent SQLite stores")
     init.add_argument("--with-webhook-example", action="store_true", help="also create a local webhook adapter example")
+    init.add_argument("--platform", action="append", metavar="PLATFORM",
+                      help="bale (default) or telegram (experimental)")
     init.add_argument("--env", action="append", metavar="NAME",
                       help="token variable name only, not a token; uppercase ASCII ending in _BOT_TOKEN")
     doctor = commands.add_parser("doctor", help="check local Python and token setup without connecting",
@@ -674,6 +712,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         variables = args.env or []
         if len(variables) > 1 or (variables and not _STARTER_TOKEN_VARIABLE.fullmatch(variables[0])):
             init.error("supply one valid environment variable name")
+        platforms = args.platform or []
+        if len(platforms) > 1 or (platforms and platforms[0] not in ("bale", "telegram")):
+            init.error("supply one supported starter platform")
+        platform = platforms[0] if platforms else "bale"
+        if platform == "telegram" and variables and variables[0] == "BALE_BOT_TOKEN":
+            init.error("the token variable belongs to the other platform")
+        if platform == "telegram":
+            return _init_project(Path(args.directory), with_test=args.with_test,
+                                 variable=variables[0] if variables else None, with_sqlite=args.with_sqlite,
+                                 with_webhook_example=args.with_webhook_example, platform=platform)
         if args.with_webhook_example:
             return _init_project(Path(args.directory), with_test=args.with_test,
                                  variable=variables[0] if variables else None, with_sqlite=args.with_sqlite,
