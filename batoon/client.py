@@ -21,7 +21,7 @@ from ._upload import _open_upload_stream
 from .keyboard import InlineKeyboard, ReplyKeyboardMarkup, ReplyKeyboardRemove
 from .models import (
     BotCommand, ChatFullInfo, ChatMember, File, ForumTopic, Message, Poll, Transaction, Update, User, WebhookInfo,
-    _is_http_file_url, _ordinary_telegram_context, _raw_update_problem,
+    _TELEGRAM_DICE_MAX, _is_http_file_url, _ordinary_telegram_context, _raw_update_problem,
 )
 from .album import AlbumPhoto, AlbumVideo, _prepare_album
 from .invoices import LabeledPrice, _invoice_fields, _text
@@ -1822,6 +1822,47 @@ class Bot:
         if not _matches_media_destination(chat_id, sent.chat.id):
             raise ResponseError("sendMessage did not return a message from the requested destination.")
         _check_sent_topic("sendMessage", sent.raw, params.get("message_thread_id"))
+        return sent
+
+    async def send_dice(
+        self, chat_id: int | str, emoji: str = "🎲", *,
+        message_thread_id: int | None = None, reply_to_message_id: int | None = None,
+    ) -> Message:
+        """Send one Telegram dice animation and return the provider-reported result.
+
+        The library does not choose the result or guarantee fairness, delivery,
+        or any game outcome. This helper has no wagering or payment behavior.
+        """
+        if _webhook_platform(self) != "telegram":
+            raise ValueError("Typed send_dice is available only for Telegram.")
+        if type(chat_id) not in (int, str):
+            raise TypeError("chat_id must be an integer or string.")
+        self._validate_chat_id(chat_id)
+        numeric_text = chat_id[1:] if type(chat_id) is str and chat_id[:1] in ("-", "+") else chat_id
+        if chat_id == 0 or (
+            type(numeric_text) is str and numeric_text and all(char == "0" for char in numeric_text)
+        ):
+            raise ValueError("chat_id must not be zero.")
+        if type(emoji) is not str:
+            raise TypeError("Dice emoji must be a plain string.")
+        if emoji not in _TELEGRAM_DICE_MAX:
+            raise ValueError("Unsupported Telegram dice emoji.")
+        params: dict[str, Any] = {
+            "chat_id": chat_id, "emoji": emoji,
+            **_transfer_topic_params(self, message_thread_id, operation="sending a dice animation"),
+        }
+        if reply_to_message_id is not None:
+            params["reply_to_message_id"] = reply_to_message_id
+        result = await self._private_request("sendDice", _telegram_reply_parameters(params))
+        sent = Message._from_optional_dict(self, result)
+        if sent is None or not _matches_media_destination(chat_id, sent.chat.id):
+            raise ResponseError("sendDice did not return a message from the requested destination.")
+        if not _ordinary_telegram_context(self, sent.raw):
+            raise ResponseError("sendDice returned a message outside the ordinary Telegram context.")
+        _check_sent_topic("sendDice", sent.raw, message_thread_id)
+        dice = Message._telegram_dice_record(sent)
+        if dice is None or dice.emoji != emoji:
+            raise ResponseError("sendDice did not return the requested valid dice result.")
         return sent
 
     async def send_poll(

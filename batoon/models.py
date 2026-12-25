@@ -2812,6 +2812,34 @@ class Message:
         self._validate_bound_album_receipt(sent, chat_id, params.get("message_thread_id"))
         return sent
 
+    async def answer_dice(self, emoji: str = "🎲") -> Message:
+        """Send an explicit Telegram dice animation in this ordinary chat or topic."""
+        return await Message._send_bound_dice(self, emoji, reply=False)
+
+    async def reply_dice(self, emoji: str = "🎲") -> Message:
+        """Send one Telegram dice animation quoting this ordinary message."""
+        return await Message._send_bound_dice(self, emoji, reply=True)
+
+    async def _send_bound_dice(self, emoji: str, *, reply: bool) -> Message:
+        from .client import ResponseError
+
+        if not _is_telegram_bot(self._bot):
+            raise ValueError("Typed send_dice is available only for Telegram.")
+        if type(emoji) is not str:
+            raise TypeError("Dice emoji must be a plain string.")
+        if emoji not in _TELEGRAM_DICE_MAX:
+            raise ValueError("Unsupported Telegram dice emoji.")
+        params = Message._telegram_only_bound_topic_params(self)
+        if reply:
+            params["reply_to_message_id"] = self._numeric_message_id()
+        sent = await self._send_bound_media(self._bot.send_dice, self._numeric_chat_id(), emoji, **params)
+        if type(sent) is not Message or sent._bot is not self._bot:
+            raise ResponseError("sendDice did not return a native message receipt.")
+        dice = Message._telegram_dice_record(sent)
+        if dice is None or dice.emoji != emoji:
+            raise ResponseError("sendDice did not return the requested valid dice result.")
+        return sent
+
     async def answer_sticker(
         self, sticker: Path | str, *, reply_markup: _SendMarkup | None = None,
     ) -> Message:
