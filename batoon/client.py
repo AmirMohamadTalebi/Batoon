@@ -1155,14 +1155,39 @@ class Bot:
         can_post_messages: bool | None = None, can_edit_messages: bool | None = None,
         can_delete_messages: bool | None = None, can_manage_video_chats: bool | None = None,
         can_invite_users: bool | None = None, can_restrict_members: bool | None = None,
+        is_anonymous: bool | None = None, can_manage_chat: bool | None = None,
+        can_promote_members: bool | None = None, can_post_stories: bool | None = None,
+        can_edit_stories: bool | None = None, can_delete_stories: bool | None = None,
+        can_pin_messages: bool | None = None, can_manage_topics: bool | None = None,
+        can_manage_direct_messages: bool | None = None, can_manage_tags: bool | None = None,
+        can_send_welcome_messages: bool | None = None,
     ) -> bool:
-        """Submit only the supplied permissions. Specify at least one explicitly."""
+        """Submit explicit rights only; the server may imply additional privileges.
+
+        Additional Telegram rights are opt-in. Telegram callers must explicitly
+        select can_restrict_members, because omission defaults to true for
+        promoted channel admins. No destination type or server result is guessed.
+        """
         flags = {
             "can_change_info": can_change_info, "can_post_messages": can_post_messages,
             "can_edit_messages": can_edit_messages, "can_delete_messages": can_delete_messages,
             "can_manage_video_chats": can_manage_video_chats, "can_invite_users": can_invite_users,
             "can_restrict_members": can_restrict_members,
         }
+        telegram_flags = {
+            "is_anonymous": is_anonymous, "can_manage_chat": can_manage_chat,
+            "can_promote_members": can_promote_members, "can_post_stories": can_post_stories,
+            "can_edit_stories": can_edit_stories, "can_delete_stories": can_delete_stories,
+            "can_pin_messages": can_pin_messages, "can_manage_topics": can_manage_topics,
+            "can_manage_direct_messages": can_manage_direct_messages, "can_manage_tags": can_manage_tags,
+            "can_send_welcome_messages": can_send_welcome_messages,
+        }
+        if _webhook_platform(self) == "telegram":
+            if can_restrict_members is None:
+                raise ValueError("Telegram promotion requires an explicit can_restrict_members boolean.")
+            flags.update(telegram_flags)
+        elif any(value is not None for value in telegram_flags.values()):
+            raise ValueError("Additional admin rights are available only for Telegram.")
         explicit = {key: value for key, value in flags.items() if value is not None}
         if not explicit:
             raise ValueError("Select at least one admin permission explicitly.")
