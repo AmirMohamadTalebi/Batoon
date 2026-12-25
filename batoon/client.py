@@ -1097,9 +1097,10 @@ class Bot:
 
     async def get_chat_members_count(self, chat_id: int | str) -> int:
         self._validate_chat_id(chat_id)
-        result = await self._private_request("getChatMembersCount", {"chat_id": chat_id})
+        method = "getChatMemberCount" if self._platform == "telegram" else "getChatMembersCount"
+        result = await self._private_request(method, {"chat_id": chat_id})
         if type(result) is not int or result < 0:
-            raise ResponseError("getChatMembersCount did not return a valid member count.")
+            raise ResponseError(f"{method} did not return a valid member count.")
         return result
 
     async def get_chat_administrators(self, chat_id: int | str) -> list[ChatMember]:

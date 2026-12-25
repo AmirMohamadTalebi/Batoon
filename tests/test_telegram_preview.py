@@ -102,6 +102,38 @@ class TelegramPreviewTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(posts, [("getUpdates", {"timeout": 0}), ("sendMessage", {"chat_id": 42, "text": "سلام!"})])
 
+    async def test_typed_member_count_uses_provider_specific_name_only(self):
+        requests = []
+        response = {"count": 5}
+
+        def fake_api(request):
+            requests.append((request.url.host, request.url.path.rsplit("/", 1)[-1],
+                             json.loads(request.content)))
+            return httpx.Response(200, json={"ok": True, "result": response["count"]})
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(fake_api), trust_env=False) as http:
+            bale = bt.Bot("BALE_SYNTHETIC", http_client=http)
+            telegram = bt.Bot("10:TG_SYNTHETIC", http_client=http, platform="telegram")
+            for bot, host, method in ((bale, "tapi.bale.ai", "getChatMembersCount"),
+                                      (telegram, "api.telegram.org", "getChatMemberCount")):
+                response["count"] = 5
+                self.assertEqual(await bot.get_chat_members_count(-42), 5)
+                for invalid in (True, -1, "5"):
+                    response["count"] = invalid
+                    with self.assertRaisesRegex(bt.ResponseError, method):
+                        await bot.get_chat_members_count(-42)
+                expected = [(host, method, {"chat_id": -42})] * 4
+                self.assertEqual(requests[-4:], expected)
+                before = len(requests)
+                with self.assertRaises(TypeError):
+                    await bot.get_chat_members_count(False)
+                self.assertEqual(len(requests), before)
+            response["count"] = 2
+            # The raw escape hatch retains the caller's exact wire spelling.
+            self.assertEqual(await telegram.call("getChatMembersCount", chat_id=-42), 2)
+            self.assertEqual(requests[-1], ("api.telegram.org", "getChatMembersCount", {"chat_id": -42}))
+        self.assertEqual(len(requests), 9)
+
     async def test_file_uses_fixed_telegram_host_and_neither_call_nor_download_follows_redirects(self):
         requests = []
         response_kind = {"file": "success"}
