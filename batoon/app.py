@@ -23,7 +23,7 @@ from .router import (
     _CallbackGroupHandlerT, _CallbackHandlerT, _MessageDecorator, _MessageHandlerT,
     _validate_polling_timeout, _validate_polling_router, _validate_polling_error_handler,
     _polling_store_options, _polling_lease_for,
-    _PreCheckoutHandlerT, _UnknownUpdateHandlerT, _OmittedHandler, _CallbackDecorator, _PreCheckoutDecorator, _UnknownUpdateDecorator, _managed_polling, _rate_limit_options, _require_no_running_loop, run_polling,
+    _PreCheckoutHandlerT, _UnknownUpdateHandlerT, _OmittedHandler, _CallbackDecorator, _PreCheckoutDecorator, _UnknownUpdateDecorator, _managed_polling, _rate_limit_options, _allowed_updates_options, _require_no_running_loop, run_polling,
 )
 from .sqlite_state import SQLiteStateStore
 from .project_stores import ProjectStores
@@ -533,6 +533,7 @@ class App:
     def validate_polling_configuration(
         self, *, offset_store: SQLiteOffsetStore | None = None, timeout: int = 20,
         on_error: PollingErrorHandler | None = None, max_rate_limit_wait: int | None = None,
+        allowed_updates: list[str] | tuple[str, ...] | None = None,
     ) -> None:
         """Check local native polling settings without starting or acquiring a lease."""
         if type(self) is not App:
@@ -547,6 +548,7 @@ class App:
             raise TypeError("Polling configuration check requires native Bot and Router methods.")
         _validate_polling_timeout(timeout)
         _rate_limit_options(max_rate_limit_wait)
+        _allowed_updates_options(bot, allowed_updates)
         _validate_polling_router(router)
         _validate_polling_error_handler(on_error)
         if offset_store is not None:
@@ -561,22 +563,24 @@ class App:
     def run(
         self, *, offset_store: OffsetStore | None = None, timeout: int = 20,
         on_error: PollingErrorHandler | None = None, max_rate_limit_wait: int | None = None,
+        allowed_updates: list[str] | tuple[str, ...] | None = None,
     ) -> None:
         """Run standalone polling and close any HTTP client owned by the bot."""
         _require_no_running_loop("App.run()", "await app.start()")
         run_polling(
             self.bot, self.router, offset_store=offset_store, timeout=timeout, on_error=on_error,
-            **_rate_limit_options(max_rate_limit_wait),
+            **_rate_limit_options(max_rate_limit_wait), **_allowed_updates_options(self.bot, allowed_updates),
         )
 
     async def start(
         self, *, offset_store: OffsetStore | None = None, timeout: int = 20,
         on_error: PollingErrorHandler | None = None, max_rate_limit_wait: int | None = None,
+        allowed_updates: list[str] | tuple[str, ...] | None = None,
     ) -> None:
         """Run polling in an existing event loop, with the same lifecycle as run()."""
         await _managed_polling(
             self.bot, self.router, offset_store=offset_store, timeout=timeout, on_error=on_error,
-            max_rate_limit_wait=max_rate_limit_wait,
+            max_rate_limit_wait=max_rate_limit_wait, **_allowed_updates_options(self.bot, allowed_updates),
         )
 
     async def __aenter__(self) -> Self:

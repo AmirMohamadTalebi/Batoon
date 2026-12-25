@@ -12,7 +12,7 @@ from typing import Any, Literal, Protocol, TypedDict, TypeVar, cast, overload
 from . import filters as _filters
 from .client import (APIError, Bot, NetworkError, ResponseError, _add_cleanup_note,
                      _NATIVE_BOT_CALL, _NATIVE_BOT_GET_ME, _NATIVE_BOT_REQUEST,
-                     _validated_update_batch, _webhook_info, _webhook_platform)
+                     _validated_update_batch, _webhook_info, _webhook_platform, _telegram_allowed_updates)
 from .filters import MessageFilter, _command_target_parts, _is_bare_username, _is_local_command_token
 from .keyboard import InlineButton, InlineKeyboard, InlineRow, _check_callback_data
 from .inline_keyboard_snapshot import _TextParser, _MAX_ROWS, _MAX_BUTTONS
@@ -1047,6 +1047,17 @@ def _rate_limit_options(value: int | None) -> _RateLimitOptions:
     return {"max_rate_limit_wait": value}
 
 
+class _AllowedUpdatesOptions(TypedDict, total=False):
+    allowed_updates: tuple[str, ...]
+
+
+def _allowed_updates_options(
+    bot: object, value: list[str] | tuple[str, ...] | None,
+) -> _AllowedUpdatesOptions:
+    subscription = _telegram_allowed_updates(bot, value)
+    return {} if subscription is None else {"allowed_updates": subscription}
+
+
 def _polling_retry_delay(
     error: NetworkError | APIError, failures: int, max_rate_limit_wait: int | None,
 ) -> int | None:
@@ -1195,6 +1206,7 @@ def _validate_polling_error_handler(on_error: PollingErrorHandler | None) -> Non
 async def start_polling(
     bot: Bot, router: Router, *, offset_store: OffsetStore | None = None,
     timeout: int = 20, on_error: PollingErrorHandler | None = None, max_rate_limit_wait: int | None = None,
+    allowed_updates: list[str] | tuple[str, ...] | None = None,
 ) -> None:
     """Poll without managing the caller's HTTP client."""
     _validate_polling_timeout(timeout)
@@ -1202,16 +1214,18 @@ async def start_polling(
     _validate_polling_router(router)
     _validate_polling_error_handler(on_error)
     store_options = _polling_store_options(offset_store)
+    subscription_options = _allowed_updates_options(bot, allowed_updates)
     with _polling_lease_for(bot)():
         await _poll_loop(
             bot, router, offset_store=offset_store, timeout=timeout, on_error=on_error,
-            **rate_limit, **store_options,
+            **rate_limit, **store_options, **subscription_options,
         )
 
 
 async def _managed_polling(
     bot: Bot, router: Router, *, offset_store: OffsetStore | None = None,
     timeout: int = 20, on_error: PollingErrorHandler | None = None, max_rate_limit_wait: int | None = None,
+    allowed_updates: list[str] | tuple[str, ...] | None = None,
 ) -> None:
     # A rejected start must not enter/exit the active caller's bot context.
     _validate_polling_timeout(timeout)
@@ -1219,11 +1233,12 @@ async def _managed_polling(
     _validate_polling_router(router)
     _validate_polling_error_handler(on_error)
     store_options = _polling_store_options(offset_store)
+    subscription_options = _allowed_updates_options(bot, allowed_updates)
     with _polling_lease_for(bot)():
         async with bot:
             await _poll_loop(
                 bot, router, offset_store=offset_store, timeout=timeout, on_error=on_error,
-                **rate_limit, **store_options,
+                **rate_limit, **store_options, **subscription_options,
             )
 
 
@@ -1257,6 +1272,7 @@ async def _poll_loop(
     bot: Bot, router: Router, *, offset_store: OffsetStore | None = None,
     timeout: int = 20, on_error: PollingErrorHandler | None = None, max_rate_limit_wait: int | None = None,
     store_methods: _PollingStoreMethods | None = None,
+    allowed_updates: tuple[str, ...] | None = None,
 ) -> None:
     methods = store_methods if store_methods is not None else _polling_store_options(offset_store).get("store_methods")
     load, persist = methods if methods is not None else (None, None)
@@ -1279,9 +1295,11 @@ async def _poll_loop(
     failures = 0
 
     while True:
-        params = {"timeout": timeout}
+        params: dict[str, Any] = {"timeout": timeout}
         if offset is not None:
             params["offset"] = offset
+        if allowed_updates is not None:
+            params["allowed_updates"] = list(allowed_updates)
         try:
             updates = await _polling_request(bot, "getUpdates", **params)
         except (NetworkError, APIError) as error:
@@ -1337,9 +1355,11 @@ def _require_no_running_loop(entrypoint: str, alternative: str) -> None:
 def run_polling(
     bot: Bot, router: Router, *, offset_store: OffsetStore | None = None,
     timeout: int = 20, on_error: PollingErrorHandler | None = None, max_rate_limit_wait: int | None = None,
+    allowed_updates: list[str] | tuple[str, ...] | None = None,
 ) -> None:
     _require_no_running_loop("run_polling()", "await start_polling(...) with a caller-managed Bot")
+    subscription_options = _allowed_updates_options(bot, allowed_updates)
     asyncio.run(_managed_polling(
         bot, router, offset_store=offset_store, timeout=timeout, on_error=on_error,
-        max_rate_limit_wait=max_rate_limit_wait,
+        max_rate_limit_wait=max_rate_limit_wait, **subscription_options,
     ))

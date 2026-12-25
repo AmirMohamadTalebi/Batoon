@@ -516,6 +516,33 @@ def _webhook_platform(bot: object) -> Literal["bale", "telegram"]:
     return "bale"
 
 
+def _telegram_allowed_updates(
+    bot: object, value: list[str] | tuple[str, ...] | None,
+) -> tuple[str, ...] | None:
+    """Snapshot an explicit Telegram update subscription without any I/O."""
+    if value is None:
+        return None
+    if _webhook_platform(bot) != "telegram":
+        raise ValueError("allowed_updates is available only for Telegram.")
+    if type(value) not in (list, tuple):
+        raise TypeError("allowed_updates must be a plain list or tuple of event names, or None.")
+    if len(value) > 64:
+        raise ValueError("allowed_updates supports at most 64 event names.")
+    snapshot = tuple(value)
+    if len(snapshot) > 64:
+        raise ValueError("allowed_updates supports at most 64 event names.")
+    seen: set[str] = set()
+    for name in snapshot:
+        if type(name) is not str:
+            raise TypeError("allowed_updates event names must be plain strings.")
+        if re.fullmatch(r"[a-z][a-z0-9_]{0,63}", name) is None:
+            raise ValueError("allowed_updates event names must be nonempty lowercase ASCII identifiers.")
+        if name in seen:
+            raise ValueError("allowed_updates event names must be distinct.")
+        seen.add(name)
+    return snapshot
+
+
 class Bot:
     def __init__(
         self, token: str, *, http_client: httpx.AsyncClient | None = None,
@@ -780,9 +807,15 @@ class Bot:
 
     async def get_updates(
         self, *, offset: int | None = None, limit: int | None = None, timeout: int | None = None,
+        allowed_updates: list[str] | tuple[str, ...] | None = None,
     ) -> list[Update]:
-        """Request one batch. A supplied offset may acknowledge or discard queued updates."""
-        params: dict[str, int] = {}
+        """Request one batch. A supplied offset may acknowledge or discard queued updates.
+
+        Telegram allowed_updates changes the server-side subscription. None
+        leaves it unchanged; an empty sequence selects provider-default types,
+        not an empty queue. Older queued updates may still arrive.
+        """
+        params: dict[str, Any] = {}
         for key, value in (("offset", offset), ("limit", limit), ("timeout", timeout)):
             if value is not None:
                 if type(value) is not int:
@@ -793,15 +826,23 @@ class Bot:
         if timeout is not None and timeout < 0:
             raise ValueError("timeout must be non-negative.")
 
+        subscription = _telegram_allowed_updates(self, allowed_updates)
+        if subscription is not None:
+            params["allowed_updates"] = list(subscription)
         result = await self._private_request("getUpdates", params)
         return [Update.from_dict(self, item) for item in _validated_update_batch(result)]
 
-    async def set_webhook(self, url: str, *, secret_token: str | None = None) -> bool:
+    async def set_webhook(
+        self, url: str, *, secret_token: str | None = None,
+        allowed_updates: list[str] | tuple[str, ...] | None = None,
+    ) -> bool:
         """Set the webhook URL; an empty string unsets it.
 
         Telegram additionally supports a secret header token. The caller must
         authenticate inbound requests before dispatch; registration does not
-        store the secret locally or verify incoming headers.
+        store the secret locally or verify incoming headers. An explicit
+        allowed_updates subscription has the same server-side semantics as
+        get_updates, and requires a nonempty endpoint.
         """
         if not isinstance(url, str):
             raise TypeError("Webhook URL must be a string.")
@@ -810,7 +851,12 @@ class Bot:
             if platform == "telegram":
                 raise ValueError("Webhook URL must use HTTPS on port 443, 80, 88 or 8443, without credentials or fragments.")
             raise ValueError("Webhook URL must use HTTPS on port 443 or 88, without credentials or fragments.")
-        params = {"url": url}
+        params: dict[str, Any] = {"url": url}
+        subscription = _telegram_allowed_updates(self, allowed_updates)
+        if subscription is not None:
+            if url == "":
+                raise ValueError("Webhook allowed_updates requires a nonempty endpoint.")
+            params["allowed_updates"] = list(subscription)
         if secret_token is not None:
             if platform != "telegram":
                 raise ValueError("Webhook secret_token is available only for Telegram.")
