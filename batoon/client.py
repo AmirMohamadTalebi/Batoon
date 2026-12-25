@@ -11,6 +11,7 @@ from secrets import token_hex
 import stat
 from tempfile import NamedTemporaryFile
 from threading import Lock
+from time import time
 from types import TracebackType
 from typing import Any, BinaryIO, Literal, Self, TypeVar, get_args
 from urllib.parse import quote, urlsplit
@@ -325,6 +326,47 @@ def _check_file_download_status(status: int, *, retry_after: int | None = None) 
         raise APIError(status, None, "Bale file download failed.", retry_after=retry_after)
     if status != 200:
         raise ResponseError(f"Expected a complete file download (HTTP 200), got HTTP {status}.")
+
+
+_TELEGRAM_CHAT_PERMISSION_FIELDS = frozenset((
+    "can_send_messages", "can_send_audios", "can_send_documents", "can_send_photos",
+    "can_send_videos", "can_send_video_notes", "can_send_voice_notes", "can_send_polls",
+    "can_send_other_messages", "can_add_web_page_previews", "can_react_to_messages",
+    "can_edit_tag", "can_change_info", "can_invite_users", "can_pin_messages", "can_manage_topics",
+))
+
+
+def _check_telegram_member_target(chat_id: object, user_id: object) -> None:
+    if type(chat_id) is int:
+        if chat_id == 0 or abs(chat_id) >= 2**52:
+            raise ValueError("chat_id must be a nonzero Telegram identifier.")
+    elif type(chat_id) is str:
+        # Plain username or bounded decimal address, without coercion.
+        if not re.fullmatch(r"@[A-Za-z0-9_]{1,32}", chat_id):
+            if (not re.fullmatch(r"-?[1-9][0-9]{0,15}", chat_id)
+                    or abs(int(chat_id)) >= 2**52):
+                raise ValueError("chat_id must be a Telegram identifier or @username.")
+    else:
+        raise TypeError("chat_id must be a plain integer or string.")
+    if type(user_id) is not int:
+        raise TypeError("user_id must be an integer.")
+    if not 0 < user_id < 2**52:
+        raise ValueError("user_id must be a positive Telegram identifier.")
+
+
+def _snapshot_telegram_chat_permissions(permissions: object) -> dict[str, bool]:
+    if type(permissions) is not dict:
+        raise TypeError("Telegram permissions must be a plain dictionary.")
+    if len(permissions) != len(_TELEGRAM_CHAT_PERMISSION_FIELDS):
+        raise ValueError("Telegram restrictions require all 16 supported permission flags.")
+    snapshot = permissions.copy()
+    if (len(snapshot) != len(_TELEGRAM_CHAT_PERMISSION_FIELDS)
+            or any(type(key) is not str for key in snapshot)
+            or snapshot.keys() != _TELEGRAM_CHAT_PERMISSION_FIELDS):
+        raise ValueError("Telegram restrictions require all 16 supported permission flags.")
+    if any(type(value) is not bool for value in snapshot.values()):
+        raise TypeError("Telegram permission flags must be booleans.")
+    return snapshot
 
 
 def _check_chat_target(value: object, field: str = "chat_id") -> None:
@@ -1351,22 +1393,7 @@ class Bot:
     async def _telegram_join_request_action(self, method: str, chat_id: int | str, user_id: int) -> bool:
         if _webhook_platform(self) != "telegram":
             raise ValueError("Typed join request actions are available only for Telegram.")
-        if type(chat_id) is int:
-            if chat_id == 0 or abs(chat_id) >= 2**52:
-                raise ValueError("chat_id must be a nonzero Telegram identifier.")
-        elif type(chat_id) is str:
-            # Accept a plain channel username or bounded decimal address. No
-            # URLs, whitespace, coercion hooks or guessed destination aliases.
-            if not re.fullmatch(r"@[A-Za-z0-9_]{1,32}", chat_id):
-                if (not re.fullmatch(r"-?[1-9][0-9]{0,15}", chat_id)
-                        or abs(int(chat_id)) >= 2**52):
-                    raise ValueError("chat_id must be a Telegram identifier or @username.")
-        else:
-            raise TypeError("chat_id must be a plain integer or string.")
-        if type(user_id) is not int:
-            raise TypeError("user_id must be an integer.")
-        if not 0 < user_id < 2**52:
-            raise ValueError("user_id must be a positive Telegram identifier.")
+        _check_telegram_member_target(chat_id, user_id)
         result = await self._private_request(method, {"chat_id": chat_id, "user_id": user_id})
         if type(result) is not bool:
             raise ResponseError(f"{method} did not return a boolean result.")
@@ -1391,6 +1418,43 @@ class Bot:
     ) -> bool:
         """Lift a ban without removing a current member unless the caller explicitly opts out."""
         return await self._member_admin_action("unbanChatMember", chat_id, user_id, only_if_banned=only_if_banned)
+
+    async def restrict_chat_member(
+        self, chat_id: int | str, user_id: int, permissions: dict[str, bool], *,
+        until_date: int | None = None, use_independent_chat_permissions: bool = True,
+    ) -> bool:
+        """Explicitly replace one Telegram supergroup member's permission set.
+
+        Supply all 16 documented member permission flags; this is not a
+        partial patch. All True lifts restrictions, subject to server policy.
+        None omits expiration (indefinite); finite Unix times must fall safely
+        within the provider's 30-second/366-day limits relative to local time.
+        The server clock and transmission time may differ. If independent
+        permissions is False, Telegram may imply additional permissions.
+        The caller must independently verify the target and admin rights.
+        """
+        if _webhook_platform(self) != "telegram":
+            raise ValueError("Typed restrict_chat_member is available only for Telegram.")
+        _check_telegram_member_target(chat_id, user_id)
+        snapshot = _snapshot_telegram_chat_permissions(permissions)
+        if type(use_independent_chat_permissions) is not bool:
+            raise TypeError("use_independent_chat_permissions must be a boolean.")
+        params: dict[str, Any] = {
+            "chat_id": chat_id, "user_id": user_id, "permissions": snapshot,
+            "use_independent_chat_permissions": use_independent_chat_permissions,
+        }
+        if until_date is not None:
+            _check_exact_id(until_date, "until_date")
+            now = time()
+            # Telegram interprets durations outside 30 seconds to 366 days as
+            # indefinite. Give the local clock check a conservative margin.
+            if not now + 60 <= until_date <= now + 366 * 86400 - 60:
+                raise ValueError("until_date must be safely within the next 366 days and at least 60 seconds away.")
+            params["until_date"] = until_date
+        result = await self._private_request("restrictChatMember", params)
+        if type(result) is not bool:
+            raise ResponseError("restrictChatMember did not return a boolean result.")
+        return result
 
     async def promote_chat_member(
         self, chat_id: int | str, user_id: int, *, can_change_info: bool | None = None,
