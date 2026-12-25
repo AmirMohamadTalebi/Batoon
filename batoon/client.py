@@ -1927,6 +1927,8 @@ class Bot:
             )
         ):
             raise ResponseError("sendPoll did not return the requested regular poll settings.")
+        if poll.question != question or tuple(option.text for option in poll.options) != snapshot:
+            raise ResponseError("sendPoll did not return the requested question and ordered options.")
         return sent
 
     async def stop_poll(self, chat_id: int | str, message_id: int) -> Poll:

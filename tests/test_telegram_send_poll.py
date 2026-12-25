@@ -10,6 +10,7 @@ import batoon as bt
 class TelegramSendPollTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.calls = []
+        self.echo_poll_text = True
         self.raw = {
             "message_id": 8, "chat": {"id": -10012345}, "message_thread_id": 9,
             "poll": {"id": "synthetic-poll", "type": "regular", "is_anonymous": True,
@@ -19,8 +20,15 @@ class TelegramSendPollTests(unittest.IsolatedAsyncioTestCase):
         }
 
         def transport(request):
-            self.calls.append((request.url.path.rsplit("/", 1)[-1],
-                               json.loads(request.content), request.url.host))
+            payload = json.loads(request.content)
+            self.calls.append((request.url.path.rsplit("/", 1)[-1], payload, request.url.host))
+            poll = self.raw.get("poll")
+            if self.echo_poll_text and isinstance(poll, dict):
+                if "question" in poll:
+                    poll["question"] = payload["question"]
+                if "options" in poll:
+                    poll["options"] = [{"text": option["text"], "voter_count": 0}
+                                       for option in payload["options"]]
             return httpx.Response(200, json={"ok": True, "result": self.raw})
 
         self.http = httpx.AsyncClient(transport=httpx.MockTransport(transport))
@@ -109,3 +117,18 @@ class TelegramSendPollTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(bt.ResponseError, "regular poll settings"):
             await self.telegram.send_poll(-10012345, "Q", ["A"])
         self.assertEqual(len(self.calls), 5)
+
+    async def test_unrelated_question_missing_or_reordered_options_fail_without_retry(self):
+        self.echo_poll_text = False
+        for question, options in (
+            ("other-private-question", ["A", "B"]),
+            ("Q", ["A"]),
+            ("Q", ["A", "different-private-option"]),
+            ("Q", ["B", "A"]),
+        ):
+            self.raw["poll"]["question"] = question
+            self.raw["poll"]["options"] = [{"text": option, "voter_count": 0} for option in options]
+            with self.assertRaisesRegex(bt.ResponseError, "requested question and ordered options") as caught:
+                await self.telegram.send_poll(-10012345, "Q", ["A", "B"])
+            self.assertNotIn("private", str(caught.exception))
+        self.assertEqual(len(self.calls), 4)
