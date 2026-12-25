@@ -6,7 +6,7 @@ from typing import Any, Literal, Self, overload
 
 import httpx
 
-from .client import Bot, ResponseError, _add_cleanup_note
+from .client import Bot, ResponseError, _add_cleanup_note, _BALE_TOKEN_ENV, _validate_bot_platform
 from .filters import MessageFilter, _is_bare_username
 from .keyboard import InlineKeyboard
 from .command_menu_diff import CommandMenuDiff, _snapshot as _command_menu_snapshot
@@ -135,12 +135,18 @@ class App:
 
     @classmethod
     def from_env(
-        cls, variable: str = "BALE_BOT_TOKEN", *,
+        cls, variable: str | None = None, *,
         http_client: httpx.AsyncClient | None = None,
         router: Router | None = None, state_store: StateStore | None = None,
+        platform: Literal["bale", "telegram"] = "bale",
     ) -> Self:
+        """Create an App using the selected platform (Telegram is experimental)."""
         _validate_app_components(router, state_store)
-        bot = Bot.from_env(variable, http_client=http_client)
+        _validate_bot_platform(platform)
+        if platform == "telegram":
+            bot = Bot.from_env(variable, http_client=http_client, platform="telegram")
+        else:
+            bot = Bot.from_env(_BALE_TOKEN_ENV if variable is None else variable, http_client=http_client)
         if state_store is None:
             return cls(bot, router=router)
         return cls(bot, router=router, state_store=state_store)

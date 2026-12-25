@@ -25,6 +25,9 @@ from .album import AlbumPhoto, AlbumVideo, _prepare_album
 from .invoices import LabeledPrice, _invoice_fields, _text
 
 API_BASE_URL = "https://tapi.bale.ai"
+_TELEGRAM_API_BASE_URL = "https://api.telegram.org"
+_BALE_TOKEN_ENV = "BALE_BOT_TOKEN"
+_TELEGRAM_TOKEN_ENV = "TELEGRAM_BOT_TOKEN"
 ChatAction = Literal[
     "typing", "upload_photo", "record_video", "upload_video",
     "record_voice", "upload_voice", "choose_sticker",
@@ -447,8 +450,17 @@ def _validated_bot_token(token: str) -> str:
     return token
 
 
+def _validate_bot_platform(platform: Literal["bale", "telegram"]) -> None:
+    if type(platform) is not str or platform not in ("bale", "telegram"):
+        raise ValueError("Bot platform must be 'bale' or 'telegram'.")
+
+
 class Bot:
-    def __init__(self, token: str, *, http_client: httpx.AsyncClient | None = None):
+    def __init__(
+        self, token: str, *, http_client: httpx.AsyncClient | None = None,
+        platform: Literal["bale", "telegram"] = "bale",
+    ):
+        _validate_bot_platform(platform)
         token = _validated_bot_token(token)
 
         if (issubclass(type(http_client), httpx.Client)
@@ -460,7 +472,9 @@ class Bot:
             raise TypeError("http_client must be an httpx.AsyncClient instance, not a synchronous client or class.")
 
         self._token_path = quote(token, safe=":")
-        self._api_url = f"{API_BASE_URL}/bot{self._token_path}"
+        self._platform = platform
+        self._api_origin = _TELEGRAM_API_BASE_URL if platform == "telegram" else API_BASE_URL
+        self._api_url = f"{self._api_origin}/bot{self._token_path}"
         self._token = token
         self._polling_lock = Lock()
         self._owns_http_client = http_client is None
@@ -480,12 +494,20 @@ class Bot:
 
     @classmethod
     def from_env(
-        cls, variable: str = "BALE_BOT_TOKEN", *,
+        cls, variable: str | None = None, *,
         http_client: httpx.AsyncClient | None = None,
+        platform: Literal["bale", "telegram"] = "bale",
     ) -> Self:
-        """Create a bot from a named environment variable, without exposing its value."""
+        """Read the selected platform's token; Telegram support is experimental."""
+        _validate_bot_platform(platform)
+        default_variable = _TELEGRAM_TOKEN_ENV if platform == "telegram" else _BALE_TOKEN_ENV
+        opposite_variable = _BALE_TOKEN_ENV if platform == "telegram" else _TELEGRAM_TOKEN_ENV
+        if variable is None:
+            variable = default_variable
         if not isinstance(variable, str) or not variable.strip() or "=" in variable or "\0" in variable:
             raise ValueError("A valid environment variable name is required. Pass its name, not the token.")
+        if str.upper(variable) == opposite_variable:
+            raise ValueError("The token environment variable belongs to the other bot platform.")
         try:
             token = os.environ.get(variable)
         except UnicodeError:
@@ -495,9 +517,12 @@ class Bot:
             if token is not None and not isinstance(token, str):
                 raise TypeError("The bot token environment variable must contain text.")
             if token is not None and token.strip():
+                if platform == "telegram":
+                    return cls(token, http_client=http_client, platform="telegram")
+                # Existing Bale subclasses may not accept a platform keyword.
                 return cls(token, http_client=http_client)
-            if variable == "BALE_BOT_TOKEN":
-                raise ValueError("Set the 'BALE_BOT_TOKEN' environment variable to the bot token.")
+            if variable == default_variable:
+                raise ValueError(f"Set the '{default_variable}' environment variable to the bot token.")
             raise ValueError(
                 "Set the selected environment variable to the bot token. "
                 "Pass its name, not the token, to from_env()."
@@ -553,7 +578,7 @@ class Bot:
 
         try:
             options: dict[str, Any] = {}
-            if block_redirects:
+            if block_redirects or self._platform == "telegram":
                 options["follow_redirects"] = False
             poll_timeout = params.get("timeout")
             if method.lower() == "getupdates" and isinstance(poll_timeout, int):
@@ -1170,7 +1195,7 @@ class Bot:
         if parts is None:
             raise ResponseError("getFile returned an invalid file path.")
         encoded_path = "/".join(quote(part, safe="") for part in parts)
-        url = f"{API_BASE_URL}/file/bot{self._token_path}/{encoded_path}"
+        url = f"{self._api_origin}/file/bot{self._token_path}/{encoded_path}"
 
         temporary = None
         network_failed = False
