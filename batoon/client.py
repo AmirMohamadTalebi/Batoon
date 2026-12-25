@@ -1559,6 +1559,13 @@ class Bot:
             raise ValueError("phone_number must not be blank.")
         if isinstance(phone_number, str):
             _check_wire_unicode(phone_number, "phone_number")
+        telegram_integer = (
+            isinstance(phone_number, int) and getattr(self, "_platform", "bale") == "telegram"
+        )
+        if telegram_integer:
+            # Native conversion bypasses custom integer-subclass coercion hooks.
+            assert isinstance(phone_number, int)
+            phone_number = int.__int__(phone_number)
         if isinstance(phone_number, int) and phone_number <= 0:
             raise ValueError("An integer phone_number must be positive.")
         if not isinstance(first_name, str):
@@ -1571,6 +1578,12 @@ class Bot:
         if last_name is not None:
             _check_wire_unicode(last_name, "last_name")
 
+        if telegram_integer:
+            # Telegram requires a string, while Bale still accepts a JSON integer.
+            try:
+                phone_number = str(phone_number)
+            except ValueError:
+                raise ValueError("Integer phone_number cannot be represented as decimal text.") from None
         params: dict[str, Any] = {
             "chat_id": chat_id, "phone_number": phone_number, "first_name": first_name,
         }
