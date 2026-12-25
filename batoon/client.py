@@ -1803,7 +1803,10 @@ class Bot:
         if type(chat_id) not in (int, str):
             raise TypeError("chat_id must be an integer or string.")
         self._validate_chat_id(chat_id)
-        if type(chat_id) is int and chat_id == 0:
+        numeric_text = chat_id[1:] if type(chat_id) is str and chat_id[:1] in ("-", "+") else chat_id
+        if chat_id == 0 or (
+            type(numeric_text) is str and numeric_text and all(char == "0" for char in numeric_text)
+        ):
             raise ValueError("chat_id must not be zero.")
         if type(question) is not str:
             raise TypeError("Poll question must be a plain string.")
@@ -1838,14 +1841,15 @@ class Bot:
         sent = Message._from_optional_dict(self, result)
         if sent is None or not _matches_media_destination(chat_id, sent.chat.id):
             raise ResponseError("sendPoll did not return a message from the requested destination.")
+        if not _ordinary_telegram_context(self, sent.raw):
+            raise ResponseError("sendPoll returned a message outside the ordinary Telegram context.")
         _check_sent_topic("sendPoll", sent.raw, message_thread_id)
-        poll = sent.raw.get("poll")
+        poll = sent.poll
+        raw_poll = sent.raw.get("poll")
         if (
-            not isinstance(poll, dict) or type(poll.get("id")) is not str
-            or not poll["id"].strip() or not _wire_unicode(poll["id"])
-            or poll.get("type") != "regular"
-            or poll.get("is_anonymous") is not (True if is_anonymous is None else is_anonymous)
-            or poll.get("allows_multiple_answers") is not (
+            poll is None or poll.type != "regular" or not isinstance(raw_poll, dict)
+            or poll.is_anonymous is not (True if is_anonymous is None else is_anonymous)
+            or raw_poll.get("allows_multiple_answers") is not (
                 False if allows_multiple_answers is None else allows_multiple_answers
             )
         ):

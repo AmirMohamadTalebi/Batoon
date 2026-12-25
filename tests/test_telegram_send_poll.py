@@ -13,7 +13,9 @@ class TelegramSendPollTests(unittest.IsolatedAsyncioTestCase):
         self.raw = {
             "message_id": 8, "chat": {"id": -10012345}, "message_thread_id": 9,
             "poll": {"id": "synthetic-poll", "type": "regular", "is_anonymous": True,
-                     "allows_multiple_answers": False},
+                     "allows_multiple_answers": False, "question": "Synthetic?",
+                     "options": [{"text": "A", "voter_count": 0}],
+                     "total_voter_count": 0, "is_closed": False},
         }
 
         def transport(request):
@@ -29,7 +31,7 @@ class TelegramSendPollTests(unittest.IsolatedAsyncioTestCase):
     async def test_native_input_poll_option_shape_and_provider_defaults(self):
         sent = await self.telegram.send_poll(-10012345, "زبان؟", ["پایتون", "بله"])
         self.assertEqual(sent.message_id, 8)
-        self.assertEqual(sent.raw["poll"]["id"], "synthetic-poll")
+        self.assertEqual(sent.poll.id, "synthetic-poll")
         self.assertEqual(self.calls, [
             ("sendPoll", {"chat_id": -10012345, "question": "زبان؟", "type": "regular",
                           "options": [{"text": "پایتون"}, {"text": "بله"}]}, "api.telegram.org")
@@ -61,6 +63,9 @@ class TelegramSendPollTests(unittest.IsolatedAsyncioTestCase):
                 await self.telegram.send_poll(-10012345, "Q", ["A"], **kwargs)
         with self.assertRaisesRegex(ValueError, "only for Telegram"):
             await self.bale.send_poll(-10012345, "Q", ["A"])
+        for zero in (0, "0", "00", "-0", "+000"):
+            with self.assertRaisesRegex(ValueError, "must not be zero"):
+                await self.telegram.send_poll(zero, "Q", ["A"])
         self.assertEqual(self.calls, [])
 
     async def test_bounded_snapshot_of_options(self):
@@ -89,3 +94,18 @@ class TelegramSendPollTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(bt.ResponseError):
             await self.telegram.send_poll(-10012345, "Q", ["A"])
         self.assertEqual(len(self.calls), 4)
+
+    async def test_special_context_or_malformed_typed_poll_receipt_never_returned(self):
+        for key in ("business_connection_id", "guest_query_id", "direct_messages_topic_id"):
+            self.raw[key] = "synthetic"
+            with self.assertRaisesRegex(bt.ResponseError, "ordinary Telegram context"):
+                await self.telegram.send_poll(-10012345, "Q", ["A"])
+            del self.raw[key]
+        self.raw["chat"]["is_direct_messages"] = True
+        with self.assertRaisesRegex(bt.ResponseError, "ordinary Telegram context"):
+            await self.telegram.send_poll(-10012345, "Q", ["A"])
+        del self.raw["chat"]["is_direct_messages"]
+        del self.raw["poll"]["options"]
+        with self.assertRaisesRegex(bt.ResponseError, "regular poll settings"):
+            await self.telegram.send_poll(-10012345, "Q", ["A"])
+        self.assertEqual(len(self.calls), 5)
