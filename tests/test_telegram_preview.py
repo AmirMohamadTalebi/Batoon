@@ -169,3 +169,71 @@ class TelegramPreviewTests(unittest.IsolatedAsyncioTestCase):
             ("GET", "api.telegram.org", "/file/bot10:TG_SYNTHETIC/photos/x.jpg"),
             ("POST", "api.telegram.org", "/bot10:TG_SYNTHETIC/getMe"),
         ])
+
+    async def test_optional_telegram_webhook_secret_registration_without_echo_or_redirect(self):
+        requests = []
+        response = {"mode": "success"}
+        endpoint = "https://example.invalid/hooks"
+        secret = "PRIVATE_example-009"
+
+        def fake_api(request):
+            requests.append((request.url.host, request.url.path.rsplit("/", 1)[-1],
+                             json.loads(request.content)))
+            if response["mode"] == "error":
+                return httpx.Response(400, json={
+                    "ok": False, "error_code": 400, "description": "server echo " + secret,
+                })
+            if response["mode"] == "redirect":
+                return httpx.Response(307, headers={"Location": "https://tapi.bale.ai/never-follow"})
+            return httpx.Response(200, json={"ok": True, "result": True})
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(fake_api), trust_env=False,
+                                     follow_redirects=True) as http:
+            bale = bt.Bot("BALE_SYNTHETIC", http_client=http)
+            telegram = bt.Bot("10:TG_SYNTHETIC", http_client=http, platform="telegram")
+            self.assertTrue(await bale.set_webhook(endpoint))
+            self.assertTrue(await telegram.set_webhook(endpoint))
+            self.assertTrue(await telegram.set_webhook(endpoint, secret_token=secret))
+            self.assertTrue(await telegram.set_webhook(endpoint, secret_token="a"))
+            self.assertTrue(await telegram.set_webhook(endpoint, secret_token="a" * 256))
+            self.assertTrue(await telegram.set_webhook(""))
+            self.assertEqual(requests, [
+                ("tapi.bale.ai", "setWebhook", {"url": endpoint}),
+                ("api.telegram.org", "setWebhook", {"url": endpoint}),
+                ("api.telegram.org", "setWebhook", {"url": endpoint, "secret_token": secret}),
+                ("api.telegram.org", "setWebhook", {"url": endpoint, "secret_token": "a"}),
+                ("api.telegram.org", "setWebhook", {"url": endpoint, "secret_token": "a" * 256}),
+                ("api.telegram.org", "setWebhook", {"url": ""}),
+            ])
+            with self.assertRaisesRegex(ValueError, "only for Telegram"):
+                await bale.set_webhook(endpoint, secret_token=secret)
+            with self.assertRaisesRegex(ValueError, "nonempty endpoint"):
+                await telegram.set_webhook("", secret_token=secret)
+
+            class CustomStr(str):
+                pass
+
+            for invalid in ("", "b" * 257, " PRIVATE", "PRIVATE!", "PRIVATE\n", "PRIVATEé", "PRIVATE\ud800",
+                            CustomStr("PRIVATE"), 42, True):
+                with self.subTest(value_type=type(invalid)):
+                    with self.assertRaises((ValueError, TypeError)) as caught:
+                        await telegram.set_webhook(endpoint, secret_token=invalid)
+                    self.assertNotIn("PRIVATE", str(caught.exception))
+                    self.assertIsNone(caught.exception.__context__)
+            self.assertEqual(len(requests), 6)
+
+            response["mode"] = "error"
+            with self.assertRaises(bt.APIError) as failed:
+                await telegram.set_webhook(endpoint, secret_token=secret)
+            self.assertNotIn(secret, str(failed.exception))
+            self.assertNotIn(secret, failed.exception.description)
+            self.assertIsNone(failed.exception.__context__)
+            response["mode"] = "redirect"
+            with self.assertRaisesRegex(bt.ResponseError, "307") as redirected:
+                await telegram.set_webhook(endpoint, secret_token=secret)
+            self.assertNotIn(secret, str(redirected.exception))
+            self.assertTrue(http.follow_redirects)
+            self.assertEqual(len(requests), 8)
+            self.assertEqual(requests[-1], ("api.telegram.org", "setWebhook", {
+                "url": endpoint, "secret_token": secret,
+            }))

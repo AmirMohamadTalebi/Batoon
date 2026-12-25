@@ -769,13 +769,29 @@ class Bot:
         result = await self._private_request("getUpdates", params)
         return [Update.from_dict(self, item) for item in _validated_update_batch(result)]
 
-    async def set_webhook(self, url: str) -> bool:
-        """Set the webhook URL; an empty string unsets it."""
+    async def set_webhook(self, url: str, *, secret_token: str | None = None) -> bool:
+        """Set the webhook URL; an empty string unsets it.
+
+        Telegram additionally supports a secret header token. The caller must
+        authenticate inbound requests before dispatch; registration does not
+        store the secret locally or verify incoming headers.
+        """
         if not isinstance(url, str):
             raise TypeError("Webhook URL must be a string.")
         if url != "" and not _is_webhook_endpoint(url):
             raise ValueError("Webhook URL must use HTTPS on port 443 or 88, without credentials or fragments.")
-        result = await self._private_request("setWebhook", {"url": url})
+        params = {"url": url}
+        if secret_token is not None:
+            if self._platform != "telegram":
+                raise ValueError("Webhook secret_token is available only for Telegram.")
+            if url == "":
+                raise ValueError("Webhook secret_token requires a nonempty endpoint.")
+            if type(secret_token) is not str:
+                raise TypeError("Webhook secret_token must be a plain string or None.")
+            if not 1 <= len(secret_token) <= 256 or re.fullmatch(r"[A-Za-z0-9_-]+", secret_token) is None:
+                raise ValueError("Webhook secret_token must contain 1 to 256 ASCII letters, digits, underscores or hyphens.")
+            params["secret_token"] = secret_token
+        result = await self._private_request("setWebhook", params)
         if not isinstance(result, bool):
             raise ResponseError("setWebhook did not return a boolean result.")
         return result
