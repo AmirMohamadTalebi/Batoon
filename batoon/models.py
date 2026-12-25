@@ -3222,15 +3222,17 @@ class Message:
         return reply_markup
 
     async def _edit(self, method: str, **params: Any) -> dict[str, Any] | bool:
-        _check_bound_telegram_context_params(self._bot, params)
         if params.keys() & {"chat_id", "message_id", "inline_message_id"}:
             raise TypeError("Message edit helpers cannot override the bound message target.")
+        # Validate/serialize caller markup before consulting the bound adapter.
+        encoded_markup = _serialize_edit_markup(params)
+        _check_bound_telegram_context_params(self._bot, params)
         chat_id, message_id = self._numeric_chat_id(), self._numeric_message_id()
         # Record the known topic before awaiting the response. The edit uses
         # the bound chat/message address, not an outbound topic parameter.
         reported_topic = dict.get(self.raw, "message_thread_id") if isinstance(self.raw, dict) else None
         expected_topic = reported_topic if type(reported_topic) is int else None
-        _prepare_edit_markup(params, private=_is_telegram_bot(self._bot))
+        _decode_edit_markup(params, encoded_markup, private=_is_telegram_bot(self._bot))
         result = await _call_bound_edit(self._bot, method, chat_id, message_id, expected_topic, params)
         if result is not False and "reply_markup" in params:
             self.raw["reply_markup"] = params["reply_markup"]
@@ -3247,35 +3249,53 @@ async def _edit_bound_target(
     return await _call_bound_edit(bot, method, chat_id, message_id, expected_topic, params)
 
 
-def _prepare_edit_markup(params: dict[str, Any], *, private: bool = False) -> None:
+def _serialize_edit_markup(params: dict[str, Any]) -> str | None:
     markup = params.get("reply_markup")
-    if isinstance(markup, dict):
-        # Detach the JSON value sent in this request, not the caller's objects.
-        # Check before HTTPX encodes the whole request, which may contain private text.
-        if private:
-            from .client import _unique_json_object
+    if not isinstance(markup, dict):
+        return None
+    # Serialize once, before consulting the adapter. Encoder errors may retain
+    # private content, so report only a neutral diagnostic without chaining.
+    failure: type[TypeError] | type[ValueError] | None = None
+    try:
+        encoded_markup = json.dumps(markup, ensure_ascii=False, allow_nan=False)
+    except TypeError:
+        failure = TypeError
+    except (ValueError, RecursionError, OverflowError):
+        failure = ValueError
+    else:
+        _validate_wire_text(encoded_markup, "reply_markup")
+        return encoded_markup
+    if failure is not None:
+        raise failure("Typed edit markup must be valid UTF-8 JSON.")
+    raise AssertionError("unreachable")
 
-            failure: type[TypeError] | type[ValueError] | None = None
-            try:
-                encoded_markup = json.dumps(markup, ensure_ascii=False, allow_nan=False)
-                _validate_wire_text(encoded_markup, "reply_markup")
-                # Python can serialize distinct keys such as 1 and "1" to
-                # the same JSON field. Never cache or send an ambiguous edit.
-                normalized_markup = json.loads(encoded_markup, object_pairs_hook=_unique_json_object)
-            except TypeError:
-                failure = TypeError
-            except (ValueError, RecursionError, OverflowError):
-                failure = ValueError
-            else:
-                params["reply_markup"] = normalized_markup
-                return
-            # Encoder or decoder errors can retain private objects or diagnostics.
-            if failure is not None:
-                raise failure("Typed edit markup must be valid UTF-8 JSON.")
-        else:
-            encoded_markup = json.dumps(markup, ensure_ascii=False, allow_nan=False)
-            _validate_wire_text(encoded_markup, "reply_markup")
-            params["reply_markup"] = json.loads(encoded_markup)
+
+def _decode_edit_markup(params: dict[str, Any], encoded_markup: str | None, *, private: bool) -> None:
+    if encoded_markup is None:
+        return
+    if not private:
+        params["reply_markup"] = json.loads(encoded_markup)
+        return
+    from .client import _unique_json_object
+
+    # Python can serialize distinct keys such as 1 and "1" to the same
+    # JSON field. Never cache or send ambiguous Telegram edits.
+    failure: type[TypeError] | type[ValueError] | None = None
+    try:
+        normalized_markup = json.loads(encoded_markup, object_pairs_hook=_unique_json_object)
+    except TypeError:
+        failure = TypeError
+    except (ValueError, RecursionError, OverflowError):
+        failure = ValueError
+    else:
+        params["reply_markup"] = normalized_markup
+        return
+    if failure is not None:
+        raise failure("Typed edit markup must be valid UTF-8 JSON.")
+
+
+def _prepare_edit_markup(params: dict[str, Any], *, private: bool = False) -> None:
+    _decode_edit_markup(params, _serialize_edit_markup(params), private=private)
 
 
 async def _call_bound_edit(

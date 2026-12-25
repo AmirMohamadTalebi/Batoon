@@ -88,7 +88,11 @@ class TelegramEphemeralContextTests(unittest.IsolatedAsyncioTestCase):
             {"reply_parameters": '{"ephemeral_message_id":8}'},
             {"reply_parameters": []},
         ):
-            for method, args in ((message.answer, ("PRIVATE",)), (message.answer_photo, ("file",)),
+            # The fixed answer_photo signature rejects additional selectors
+            # before its body; the flexible reply_photo path validates them.
+            with self.assertRaisesRegex(TypeError, "unexpected keyword argument"):
+                await message.answer_photo("file", **override)
+            for method, args in ((message.answer, ("PRIVATE",)), (message.reply_photo, ("file",)),
                                  (message.edit_text, ("PRIVATE",)), (handle.edit_text, ("PRIVATE",))):
                 with self.assertRaisesRegex(ValueError, "ephemeral|reply_parameters"):
                     await method(*args, **override)
