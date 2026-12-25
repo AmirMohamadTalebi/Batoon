@@ -3356,7 +3356,11 @@ class CallbackQuery:
     def sender(self) -> User | None:
         telegram, raw = _telegram_identity_raw(self, CallbackQuery)
         if telegram:
-            return _telegram_entity_user(raw.get("from")) if raw is not None else None
+            # CallbackQuery has a User sender, not a sender_chat alternative.
+            # Any contradictory marker disqualifies the fallback actor.
+            if raw is None or "sender_chat" in raw:
+                return None
+            return _telegram_entity_user(raw.get("from"))
         data = _entity_data(self.raw.get("from"))
         return User.from_dict(data) if data is not None else None
 
@@ -3369,30 +3373,27 @@ class CallbackQuery:
     @property
     def message(self) -> Message | None:
         """Return a usable unambiguous attached message, not an inaccessible placeholder."""
-        telegram = _is_telegram_bot(self._bot)
+        telegram, raw = _telegram_identity_raw(self, CallbackQuery)
         if telegram:
             # Telegram supplies either an attached message or an inline ID.
             # Even malformed inline field presence cannot establish an ordinary
             # target. Validate native keys before any lookup.
-            raw = CallbackQuery.__dict__["raw"].__get__(self, CallbackQuery)
-            if (not _ordinary_telegram_context(self._bot, raw) or "inline_message_id" in raw):
+            if raw is None:
+                return None
+            bot = CallbackQuery.__dict__["_bot"].__get__(self, CallbackQuery)
+            if not _ordinary_telegram_context(bot, raw) or "inline_message_id" in raw:
                 return None
             attachment = raw.get("message")
-        else:
-            attachment = self.raw.get("message")
-        if issubclass(type(attachment), dict):
-            if telegram:
-                # Telegram Message requires a positive integer timestamp;
-                # zero is the InaccessibleMessage sentinel. Missing or
-                # malformed timestamps cannot prove a usable attachment.
-                if not _ordinary_telegram_context(self._bot, attachment):
-                    return None
-                date = dict.get(attachment, "date")
-                message_id = dict.get(attachment, "message_id")
-                if (type(date) is not int or date <= 0
-                        or type(message_id) is not int or message_id <= 0):
-                    return None
-        return Message._from_optional_dict(self._bot, attachment)
+            if type(attachment) is not dict or not _ordinary_telegram_context(bot, attachment):
+                return None
+            date = attachment.get("date")
+            message_id = attachment.get("message_id")
+            if (type(date) is not int or not 0 < date < 2**63
+                    or type(message_id) is not int or not 0 < message_id < 2**63
+                    or _telegram_entity_chat(attachment.get("chat")) is None):
+                return None
+            return Message._from_optional_dict(bot, attachment)
+        return Message._from_optional_dict(self._bot, self.raw.get("message"))
 
     @property
     def chat_id(self) -> int | None:

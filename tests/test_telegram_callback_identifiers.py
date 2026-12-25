@@ -34,7 +34,7 @@ class TelegramCallbackIdentifiersTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ValueError):
             await callback.edit_text("Synthetic")
         ordinary = self.callback(self.telegram, chat_instance="OPAQUE", message={
-            "message_id": 7, "date": 1, "chat": {"id": 42},
+            "message_id": 7, "date": 1, "chat": {"id": 42, "type": "private"},
         })
         self.assertEqual(ordinary.chat_id, 42)
         self.assertEqual(ordinary.chat_instance, "OPAQUE")

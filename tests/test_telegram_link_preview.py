@@ -25,7 +25,7 @@ class TelegramLinkPreviewTests(unittest.IsolatedAsyncioTestCase):
         self.bale = bt.Bot("BALE_SYNTHETIC", http_client=http)
 
     def message(self, bot):
-        return bt.Message.from_dict(bot, {"message_id": 25, "date": 123, "chat": {"id": 42}})
+        return bt.Message.from_dict(bot, {"message_id": 25, "date": 123, "chat": {"id": 42, "type": "private"}})
 
     async def test_native_typed_send_and_bound_text_edit_translate_boolean(self):
         message = self.message(self.telegram)
