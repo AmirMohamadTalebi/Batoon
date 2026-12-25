@@ -2563,7 +2563,9 @@ class Update:
         if type(body) is not dict or any(type(key) is not str for key in body):
             return None
         message_id, chat, text = body.get("message_id"), body.get("chat"), body.get("text")
-        if (type(message_id) is not int or message_id <= 0 or type(chat) is not dict
+        date = body.get("date")
+        if (type(message_id) is not int or message_id <= 0 or type(date) is not int or date <= 0
+                or type(chat) is not dict
                 or any(type(key) is not str for key in chat) or type(chat.get("id")) is not int
                 or type(chat.get("type")) is not str or chat["type"] != "channel"
                 or (text is not None and type(text) is not str)):

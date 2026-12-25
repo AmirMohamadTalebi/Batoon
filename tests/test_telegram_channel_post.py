@@ -9,7 +9,7 @@ import batoon as bt
 
 def post(**extra):
     return {"message_id": 25, "chat": {"id": -10042, "type": "channel"},
-            "text": "نمونه", **extra}
+            "date": 123, "text": "نمونه", **extra}
 
 
 class TelegramChannelPostTests(unittest.IsolatedAsyncioTestCase):
@@ -84,6 +84,12 @@ class TelegramChannelPostTests(unittest.IsolatedAsyncioTestCase):
             {"update_id": 1, "channel_post": []},
             {"update_id": 1, "channel_post": post(message_id=True)},
             {"update_id": 1, "channel_post": post(message_id=0)},
+            {"update_id": 1, "channel_post": {key: value for key, value in post().items() if key != "date"}},
+            {"update_id": 1, "channel_post": post(date=False)},
+            {"update_id": 1, "channel_post": post(date=0)},
+            {"update_id": 1, "channel_post": post(date=-1)},
+            {"update_id": 1, "channel_post": post(date="123")},
+            {"update_id": 1, "channel_post": post(date=123.0)},
             {"update_id": 1, "channel_post": post(chat={"id": -10042, "type": "group"})},
             {"update_id": 1, "channel_post": post(chat={"id": True, "type": "channel"})},
             {"update_id": 1, "channel_post": post(text=42)},
