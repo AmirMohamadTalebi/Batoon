@@ -174,7 +174,7 @@ class MediaGroupBuffer:
         if type(attachment) is PhotoSize:
             kind = "photo"
             photos = message.raw.get("photo")
-            if not isinstance(photos, (list, tuple)) or type(photos) not in (list, tuple) or len(photos) > 128:
+            if type(photos) not in (list, tuple) or not isinstance(photos, (list, tuple)) or len(photos) > 128:
                 raise ValueError("Invalid or oversized photo inventory.")
             belongs = any(type(item.file_id) is str and item.file_id == file_id for item in message.photo)
         else:

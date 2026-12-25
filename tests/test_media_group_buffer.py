@@ -25,6 +25,19 @@ class MediaGroupBufferTests(unittest.TestCase):
             "message_id": mid, "chat": {"id": chat}, "media_group_id": group, **fields,
         })
 
+    def test_malformed_photo_inventory_does_not_read_custom_class(self):
+        class Hostile:
+            @property
+            def __class__(self):
+                raise AssertionError('custom class property read')
+
+        buf = bt.MediaGroupBuffer()
+        msg = self.message(photo=[photo()])
+        attachment = msg.best_photo
+        msg.raw['photo'] = Hostile()
+        with self.assertRaises(ValueError):
+            buf.collect(msg, attachment=attachment)
+
     def test_selected_smaller_variant_and_first_duplicate(self):
         buf = bt.MediaGroupBuffer()
         msg = self.message(photo=[photo(), photo("LARGE", 100)], video=video())
