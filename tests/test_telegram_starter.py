@@ -69,6 +69,8 @@ class TelegramStarterTests(unittest.TestCase):
         secret = "synthetic-private-input"
         for flags in (("--platform", secret), ("--platform", "telegram", "--platform", "bale"),
                       ("--platform", "telegram", "--env", "BALE_BOT_TOKEN"),
+                      ("--env", "TELEGRAM_BOT_TOKEN"),
+                      ("--platform", "bale", "--env", "TELEGRAM_BOT_TOKEN"),
                       ("--platform",)):
             project = self.root / "must-not-exist"
             errors = io.StringIO()
@@ -78,6 +80,12 @@ class TelegramStarterTests(unittest.TestCase):
             self.assertEqual(stopped.exception.code, 2)
             self.assertFalse(project.exists())
             self.assertNotIn(secret, errors.getvalue())
+        # The internal generator's own invariant also precedes directory creation.
+        for platform, variable in (("bale", "TELEGRAM_BOT_TOKEN"), ("telegram", "BALE_BOT_TOKEN")):
+            project = self.root / "must-not-exist"
+            with contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(cli._init_project(project, platform=platform, variable=variable), 2)
+            self.assertFalse(project.exists())
 
     def test_generated_telegram_local_examples_run_without_tokens(self):
         project = self.root / "telegram-tests"

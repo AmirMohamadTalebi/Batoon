@@ -278,7 +278,7 @@ def _init_project(
     with_webhook_example: bool = False, platform: str = "bale",
 ) -> int:
     if platform not in ("bale", "telegram") or (
-        platform == "telegram" and variable == "BALE_BOT_TOKEN"
+        variable == ("BALE_BOT_TOKEN" if platform == "telegram" else "TELEGRAM_BOT_TOKEN")
     ):
         print("Invalid starter platform or token variable.", file=sys.stderr)
         return 2
@@ -723,7 +723,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         if len(platforms) > 1 or (platforms and platforms[0] not in ("bale", "telegram")):
             init.error("supply one supported starter platform")
         platform = platforms[0] if platforms else "bale"
-        if platform == "telegram" and variables and variables[0] == "BALE_BOT_TOKEN":
+        if variables and variables[0] == ("BALE_BOT_TOKEN" if platform == "telegram" else "TELEGRAM_BOT_TOKEN"):
             init.error("the token variable belongs to the other platform")
         if platform == "telegram":
             return _init_project(Path(args.directory), with_test=args.with_test,
