@@ -122,3 +122,31 @@ class TelegramUnusableMessageIdTests(unittest.IsolatedAsyncioTestCase):
         bale_batch = bt.TextSendBatch(self.bale, chat_id=42, texts=["one"], reply_to_message_id=0)
         self.assertEqual((await bale_batch.send())[0].message_id, 0)
         self.assertEqual(bale_batch.phase, "complete")
+
+    async def test_provider_lookup_never_invokes_custom_platform_descriptor(self):
+        class LegacyAdapter(bt.Bot):
+            def __init__(self):
+                self.calls = []
+
+            @property
+            def _platform(self):
+                raise AssertionError("custom platform property was read")
+
+            async def delete_message(self, chat_id, message_id):
+                self.calls.append((chat_id, message_id))
+                return True
+
+        adapter = LegacyAdapter()
+        message = self.message(adapter, 0)
+        self.assertIs(await message.delete(), True)
+        self.assertEqual(adapter.calls, [(42, 0)])
+        query = bt.CallbackQuery.from_dict(adapter, {"id": "test", "message": {
+            "message_id": 0, "date": 0, "chat": {"id": 42},
+        }})
+        self.assertIsInstance(query.message, bt.Message)
+        self.assertEqual(bt.MessageRevisionTracker().observe(message).status, "unknown")
+
+        self.telegram._platform = "invalid"
+        with self.assertRaisesRegex(ValueError, "platform"):
+            await self.message(self.telegram, 0).delete()
+        self.assertEqual(self.posts, [])

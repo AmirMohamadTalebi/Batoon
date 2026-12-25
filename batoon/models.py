@@ -18,8 +18,9 @@ if TYPE_CHECKING:
 
 
 def _is_telegram_bot(bot: object) -> bool:
-    platform = getattr(bot, "_platform", "bale")
-    return type(platform) is str and platform == "telegram"
+    from .client import _webhook_platform
+
+    return _webhook_platform(bot) == "telegram"
 
 
 _SendMarkup = InlineKeyboard | ReplyKeyboardMarkup | ReplyKeyboardRemove | dict[str, Any]
