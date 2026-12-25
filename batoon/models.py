@@ -2551,26 +2551,35 @@ class Message:
             raise ValueError("Telegram message actions require a positive message ID.")
         return self.message_id
 
+    def _contact_location_topic_params(self) -> dict[str, int]:
+        """Retain a usable Telegram topic; preserve Bale's non-topic-only contract."""
+        telegram, thread_id = Message._telegram_bound_topic(self)
+        if not telegram and self.raw.get("message_thread_id") is not None:
+            raise ValueError("This send operation cannot target the message's topic.")
+        return {"message_thread_id": thread_id} if telegram and thread_id is not None else {}
+
     async def answer_contact(
         self, phone_number: str | int, first_name: str, *, last_name: str | None = None,
         reply_markup: _SendMarkup | None = None,
     ) -> Message:
-        """Send a contact card to this non-topic chat, not as a quoted reply."""
+        """Send a contact card to this chat or supported Telegram topic, not as a quoted reply."""
         return await self._send_bound_media(
             self._bot.send_contact,
-            self._chat_id_without_topic(), phone_number, first_name,
+            self._numeric_chat_id(), phone_number, first_name,
             last_name=last_name, reply_markup=reply_markup,
+            **Message._contact_location_topic_params(self),
         )
 
     async def reply_contact(
         self, phone_number: str | int, first_name: str, *, last_name: str | None = None,
         reply_markup: _SendMarkup | None = None,
     ) -> Message:
-        """Send a contact card in reply to this non-topic message."""
+        """Send a contact card in reply to this message in its chat or supported Telegram topic."""
         return await self._send_bound_media(
             self._bot.send_contact,
-            self._chat_id_without_topic(), phone_number, first_name, last_name=last_name,
+            self._numeric_chat_id(), phone_number, first_name, last_name=last_name,
             reply_to_message_id=self._numeric_message_id(), reply_markup=reply_markup,
+            **Message._contact_location_topic_params(self),
         )
 
     async def answer_location(
@@ -2579,13 +2588,14 @@ class Message:
         live_period: int | None = None, heading: int | None = None,
         proximity_alert_radius: int | None = None,
     ) -> Message:
-        """Send a map point to this non-topic chat, not as a quoted reply."""
+        """Send a map point to this chat or supported Telegram topic, not as a quoted reply."""
         from .client import _telegram_live_location_options
 
         return await self._send_bound_media(
             self._bot.send_location,
-            self._chat_id_without_topic(), latitude, longitude,
+            self._numeric_chat_id(), latitude, longitude,
             horizontal_accuracy=horizontal_accuracy, reply_markup=reply_markup,
+            **Message._contact_location_topic_params(self),
             **_telegram_live_location_options(
                 self._bot, live_period=live_period, heading=heading, proximity_alert_radius=proximity_alert_radius,
             ),
@@ -2597,13 +2607,14 @@ class Message:
         live_period: int | None = None, heading: int | None = None,
         proximity_alert_radius: int | None = None,
     ) -> Message:
-        """Send a map point in reply to this non-topic message."""
+        """Send a map point in reply to this message in its chat or supported Telegram topic."""
         from .client import _telegram_live_location_options
 
         return await self._send_bound_media(
             self._bot.send_location,
-            self._chat_id_without_topic(), latitude, longitude, horizontal_accuracy=horizontal_accuracy,
+            self._numeric_chat_id(), latitude, longitude, horizontal_accuracy=horizontal_accuracy,
             reply_to_message_id=self._numeric_message_id(), reply_markup=reply_markup,
+            **Message._contact_location_topic_params(self),
             **_telegram_live_location_options(
                 self._bot, live_period=live_period, heading=heading, proximity_alert_radius=proximity_alert_radius,
             ),

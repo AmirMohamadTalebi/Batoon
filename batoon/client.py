@@ -99,12 +99,14 @@ def _telegram_reply_parameters(params: dict[str, Any]) -> dict[str, Any]:
     return translated
 
 
-def _transfer_topic_params(bot: object, topic: int | None) -> dict[str, int]:
-    """Validate an explicit Telegram transfer destination topic, never a source topic."""
+def _transfer_topic_params(
+    bot: object, topic: int | None, *, operation: str = "forwarding or copying",
+) -> dict[str, int]:
+    """Validate an explicit Telegram destination topic, never a source topic."""
     if topic is None:
         return {}
     if _webhook_platform(bot) != "telegram":
-        raise TypeError("message_thread_id for forwarding or copying is available only on Telegram.")
+        raise TypeError(f"message_thread_id for {operation} is available only on Telegram.")
     _check_exact_id(topic, "message_thread_id")
     if topic <= 0:
         raise ValueError("message_thread_id must be positive.")
@@ -1741,9 +1743,12 @@ class Bot:
     async def send_contact(
         self, chat_id: int | str, phone_number: str | int, first_name: str, *,
         last_name: str | None = None, reply_to_message_id: int | None = None,
-        reply_markup: _ReplyMarkup | None = None,
+        reply_markup: _ReplyMarkup | None = None, message_thread_id: int | None = None,
     ) -> Message:
-        """Send a contact card. Use a string to preserve leading zeros and a '+' prefix."""
+        """Send a contact card; destination topics are Telegram-only.
+
+        Use a string to preserve leading zeros and a '+' prefix.
+        """
         if not isinstance(phone_number, (str, int)) or isinstance(phone_number, bool):
             raise TypeError("phone_number must be a string or an integer.")
         if isinstance(phone_number, str) and not phone_number.strip():
@@ -1777,6 +1782,7 @@ class Bot:
                 raise ValueError("Integer phone_number cannot be represented as decimal text.") from None
         params: dict[str, Any] = {
             "chat_id": chat_id, "phone_number": phone_number, "first_name": first_name,
+            **_transfer_topic_params(self, message_thread_id, operation="sending a contact"),
         }
         if last_name is not None:
             params["last_name"] = last_name
@@ -1789,16 +1795,17 @@ class Bot:
         horizontal_accuracy: float | None = None, reply_to_message_id: int | None = None,
         reply_markup: _ReplyMarkup | None = None,
         live_period: int | None = None, heading: int | None = None,
-        proximity_alert_radius: int | None = None,
+        proximity_alert_radius: int | None = None, message_thread_id: int | None = None,
     ) -> Message:
-        """Send a map point; optional Telegram live-location fields start a live point.
+        """Send a map point; Telegram also permits live fields and destination topics.
 
         This sends only the supplied coordinates once, without tracking,
         automatic updates, or extending/stopping a live location.
         """
         _check_location_value("latitude", latitude, -90, 90)
         _check_location_value("longitude", longitude, -180, 180)
-        params: dict[str, Any] = {"chat_id": chat_id, "latitude": latitude, "longitude": longitude}
+        params: dict[str, Any] = {"chat_id": chat_id, "latitude": latitude, "longitude": longitude,
+                                  **_transfer_topic_params(self, message_thread_id, operation="sending a location")}
         params.update(_telegram_live_location_options(
             self, live_period=live_period, heading=heading, proximity_alert_radius=proximity_alert_radius,
         ))
@@ -1828,6 +1835,9 @@ class Bot:
             raise ResponseError(f"{method} did not return a message.")
         if not _matches_media_destination(chat_id, message.chat.id):
             raise ResponseError(f"{method} did not return a message from the requested destination.")
+        if params.get("message_thread_id") is not None and not _ordinary_telegram_context(self, message.raw):
+            raise ResponseError(f"{method} returned a message outside the ordinary chat context.")
+        _check_sent_topic(method, message.raw, params.get("message_thread_id"))
         return message
 
     async def send_photo(self, chat_id: int | str, photo: Path | str, **params: Any) -> Message:
