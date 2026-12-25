@@ -940,10 +940,14 @@ class Sticker:
 
 @dataclass(frozen=True, slots=True)
 class MessageEntity:
-    """A text span described by Bale in UTF-16 code units."""
+    """A reported UTF-16 text span, with optional Telegram metadata."""
     type: str = field(repr=False)
     offset: int
     length: int
+    url: str | None = field(default=None, kw_only=True, repr=False)
+    user: User | None = field(default=None, kw_only=True, repr=False)
+    language: str | None = field(default=None, kw_only=True, repr=False)
+    custom_emoji_id: str | None = field(default=None, kw_only=True, repr=False)
 
     def extract(self, text: str | None) -> str | None:
         """Read the span from its original, unmodified text; invalid boundaries return None."""
@@ -976,12 +980,50 @@ def _entity_source(text: str | None) -> bytes | None:
         return None
 
 
-def _message_entities(value: object) -> tuple[MessageEntity, ...]:
-    if not isinstance(value, list):
+def _telegram_entity_string(value: object) -> str | None:
+    # Metadata is copied as reported, not normalized or interpreted.
+    if type(value) is not str or not value.strip():
+        return None
+    try:
+        value.encode("utf-8")
+    except UnicodeError:
+        return None
+    return value
+
+
+def _telegram_entity_user(value: object) -> User | None:
+    if type(value) is not dict or any(type(key) is not str for key in value):
+        return None
+    user_id = value.get("id")
+    is_bot = value.get("is_bot")
+    first_name = _telegram_entity_string(value.get("first_name"))
+    if type(user_id) is not int or user_id <= 0 or type(is_bot) is not bool or first_name is None:
+        return None
+    # Keep optional malformed metadata unknown, and the original wire object
+    # available through both the entity's User.raw and Message.raw.
+    return User(
+        id=user_id,
+        is_bot=is_bot,
+        first_name=first_name,
+        last_name=_telegram_entity_string(value.get("last_name")),
+        username=_telegram_entity_string(value.get("username")),
+        language_code=_telegram_entity_string(value.get("language_code")),
+        has_main_web_app=_wire_bool(value.get("has_main_web_app")),
+        has_topics_enabled=_wire_bool(value.get("has_topics_enabled")),
+        allows_users_to_create_topics=_wire_bool(value.get("allows_users_to_create_topics")),
+        can_join_groups=_wire_bool(value.get("can_join_groups")),
+        raw=value,
+    )
+
+
+def _message_entities(value: object, *, telegram: bool = False) -> tuple[MessageEntity, ...]:
+    if not isinstance(value, list) or (telegram and type(value) is not list):
         return ()
     entities = []
     for item in value:
         if not isinstance(item, dict):
+            continue
+        if telegram and (type(item) is not dict or any(type(key) is not str for key in item)):
             continue
         kind, offset, length = item.get("type"), item.get("offset"), item.get("length")
         if (isinstance(kind, str) and str.strip(kind) and type(offset) is int and offset >= 0
@@ -992,7 +1034,18 @@ def _message_entities(value: object) -> tuple[MessageEntity, ...]:
                 str.encode(kind, "utf-8")
             except UnicodeError:
                 continue
-            entities.append(MessageEntity(kind, offset, length))
+            if telegram and type(kind) is str:
+                entities.append(MessageEntity(
+                    kind, offset, length,
+                    url=_telegram_entity_string(item.get("url")) if kind == "text_link" else None,
+                    user=_telegram_entity_user(item.get("user")) if kind == "text_mention" else None,
+                    language=_telegram_entity_string(item.get("language")) if kind == "pre" else None,
+                    custom_emoji_id=(
+                        _telegram_entity_string(item.get("custom_emoji_id")) if kind == "custom_emoji" else None
+                    ),
+                ))
+            else:
+                entities.append(MessageEntity(kind, offset, length))
     return tuple(entities)
 
 
@@ -1505,12 +1558,12 @@ class Message:
     @property
     def entities(self) -> tuple[MessageEntity, ...]:
         """Typed entities belonging to message.text (not the caption)."""
-        return _message_entities(self.raw.get("entities"))
+        return _message_entities(self.raw.get("entities"), telegram=_is_telegram_bot(self._bot))
 
     @property
     def typed_caption_entities(self) -> tuple[MessageEntity, ...]:
         """Typed counterpart to the existing raw caption_entities accessor."""
-        return _message_entities(self.raw.get("caption_entities"))
+        return _message_entities(self.raw.get("caption_entities"), telegram=_is_telegram_bot(self._bot))
 
     @property
     def caption_entities(self) -> tuple[dict[str, Any], ...]:
