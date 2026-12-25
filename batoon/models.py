@@ -3229,10 +3229,20 @@ class CallbackQuery:
 
     @property
     def message(self) -> Message | None:
-        """Return a usable attached message, not Telegram's inaccessible placeholder."""
-        attachment = self.raw.get("message")
+        """Return a usable unambiguous attached message, not an inaccessible placeholder."""
+        telegram = _is_telegram_bot(self._bot)
+        if telegram:
+            # Telegram supplies either an attached message or an inline ID.
+            # Even malformed inline field presence cannot establish an ordinary
+            # target. Validate native keys before any lookup.
+            raw = CallbackQuery.__dict__["raw"].__get__(self, CallbackQuery)
+            if (not _ordinary_telegram_context(self._bot, raw) or "inline_message_id" in raw):
+                return None
+            attachment = raw.get("message")
+        else:
+            attachment = self.raw.get("message")
         if issubclass(type(attachment), dict):
-            if _is_telegram_bot(self._bot):
+            if telegram:
                 # Telegram Message requires a positive integer timestamp;
                 # zero is the InaccessibleMessage sentinel. Missing or
                 # malformed timestamps cannot prove a usable attachment.
