@@ -81,3 +81,37 @@ class TelegramPollAnswerTests(unittest.IsolatedAsyncioTestCase):
             result = self.app.parse_update(raw).telegram_poll_answer()
             self.assertEqual(result.option_ids, (2, 0))
             self.assertIsNone(result.option_persistent_ids)
+
+    def test_one_pass_lane_selection_preserves_nulls_and_original_binding(self):
+        raw = {"update_id": 1, "poll_answer": answer(), "future": None, "inline_query": None}
+        update = self.app.parse_update(raw)
+        self.assertIsNotNone(update.telegram_poll_answer())
+        for marker in (False, 0, "", [], {}):
+            raw["future"] = marker
+            self.assertIsNone(update.telegram_poll_answer())
+            self.assertIsNone(self.app.parse_update(raw).telegram_poll_answer())
+        raw["future"] = None
+        self.assertIsNotNone(update.telegram_poll_answer())
+        raw["inline_query"] = {}
+        self.assertIsNone(update.telegram_poll_answer())
+        del raw["poll_answer"]
+        self.assertIsNone(update.telegram_inline_query())
+
+    def test_shared_bounded_actor_snapshot_preserves_minimal_data_and_limits(self):
+        actor = {"id": 71, "first_name": "Name", "is_bot": False,
+                 "username": "PRIVATE_OPTIONAL", "language_code": "fa"}
+        options = list(range(128))
+        ids = [str(index) for index in options]
+        data = answer(user=actor, option_ids=options, option_persistent_ids=ids)
+        report = self.app.parse_update({"update_id": 1, "poll_answer": data}).telegram_poll_answer()
+        self.assertEqual(len(report.option_ids), 128)
+        self.assertEqual(len(report.option_persistent_ids), 128)
+        self.assertEqual(report.user.raw, {})
+        self.assertIsNone(report.user.username)
+        self.assertIsNone(report.user.language_code)
+        actor["first_name"] = "Changed"
+        options.append(128)
+        ids.append("128")
+        self.assertEqual(report.user.first_name, "Name")
+        self.assertEqual(len(report.option_ids), 128)
+        self.assertIsNone(self.app.parse_update({"update_id": 1, "poll_answer": data}).telegram_poll_answer())
