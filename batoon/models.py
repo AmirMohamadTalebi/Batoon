@@ -2594,6 +2594,18 @@ class Message:
     async def delete(self) -> bool:
         return await self._bot.delete_message(self._numeric_chat_id(), self._numeric_message_id())
 
+    async def set_reaction(self, emoji: str | None, *, is_big: bool = False) -> bool:
+        """Set or clear the bot's reaction on this ordinary Telegram message."""
+        bot = Message.__dict__["_bot"].__get__(self, Message)
+        if not _is_telegram_bot(bot):
+            raise ValueError("Typed set_reaction is available only for Telegram.")
+        Message._require_ordinary_context(self)
+        chat_id, message_id = self._numeric_chat_id(), self._numeric_message_id()
+        raw = Message.__dict__["raw"].__get__(self, Message)
+        if _reported_receipt_identity_conflicts(raw, chat_id=chat_id, message_id=message_id):
+            raise ValueError("This message contains inconsistent Telegram identifiers.")
+        return await bot.set_message_reaction(chat_id, message_id, emoji, is_big=is_big)
+
     async def stop_poll(self) -> Poll:
         """Explicitly close this reported ordinary Telegram poll by message address."""
         from .client import ResponseError

@@ -21,7 +21,7 @@ from ._upload import _open_upload_stream
 from .keyboard import InlineKeyboard, ReplyKeyboardMarkup, ReplyKeyboardRemove
 from .models import (
     BotCommand, ChatFullInfo, ChatMember, File, ForumTopic, Message, Poll, Transaction, Update, User, WebhookInfo,
-    _TELEGRAM_DICE_MAX, _is_http_file_url, _ordinary_telegram_context, _raw_update_problem,
+    _TELEGRAM_DICE_MAX, _TELEGRAM_REACTION_EMOJI, _is_http_file_url, _ordinary_telegram_context, _raw_update_problem,
 )
 from .album import AlbumPhoto, AlbumVideo, _prepare_album
 from .invoices import LabeledPrice, _invoice_fields, _text
@@ -1824,6 +1824,41 @@ class Bot:
             raise ResponseError("sendMessage did not return a message from the requested destination.")
         _check_sent_topic("sendMessage", sent.raw, params.get("message_thread_id"))
         return sent
+
+    async def set_message_reaction(
+        self, chat_id: int | str, message_id: int, emoji: str | None, *,
+        is_big: bool = False,
+    ) -> bool:
+        """Explicitly set one built-in Telegram reaction, or clear with None."""
+        if _webhook_platform(self) != "telegram":
+            raise ValueError("Typed set_message_reaction is available only for Telegram.")
+        if type(chat_id) not in (int, str):
+            raise TypeError("chat_id must be an integer or string.")
+        self._validate_chat_id(chat_id)
+        numeric_text = chat_id[1:] if type(chat_id) is str and chat_id[:1] in ("-", "+") else chat_id
+        if chat_id == 0 or (
+            type(numeric_text) is str and numeric_text and all(char == "0" for char in numeric_text)
+        ):
+            raise ValueError("chat_id must not be zero.")
+        self._check_typed_message_id(message_id)
+        if type(is_big) is not bool:
+            raise TypeError("is_big must be a boolean.")
+        reactions: list[dict[str, str]] = []
+        if emoji is None:
+            if is_big:
+                raise ValueError("A reaction animation requires an emoji.")
+        else:
+            if type(emoji) is not str:
+                raise TypeError("emoji must be a plain string or None.")
+            if emoji not in _TELEGRAM_REACTION_EMOJI:
+                raise ValueError("emoji must be a supported built-in Telegram reaction.")
+            reactions.append({"type": "emoji", "emoji": emoji})
+        result = await self._private_request("setMessageReaction", {
+            "chat_id": chat_id, "message_id": message_id, "reaction": reactions, "is_big": is_big,
+        })
+        if type(result) is not bool:
+            raise ResponseError("setMessageReaction did not return a boolean result.")
+        return result
 
     async def send_dice(
         self, chat_id: int | str, emoji: str = "🎲", *,

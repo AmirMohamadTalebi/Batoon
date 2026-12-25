@@ -35,6 +35,7 @@ HELPERS = {
     "send_poll": "bot.send_poll",
     "stop_poll": "bot.stop_poll",
     "answer_inline_query": "bot.answer_inline_query",
+    "set_message_reaction": "bot.set_message_reaction",
     "approve_chat_join_request": "bot.approve_chat_join_request",
     "decline_chat_join_request": "bot.decline_chat_join_request",
     "download_file": "bot.download_file",
