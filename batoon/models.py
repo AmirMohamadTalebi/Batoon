@@ -676,6 +676,63 @@ class Chat:
 
 
 @dataclass(frozen=True, slots=True)
+class PollAnswer:
+    """Reported Telegram answer and actor; an empty selection reports withdrawal."""
+    poll_id: str = field(repr=False)
+    option_ids: tuple[int, ...] = field(repr=False)
+    user: User | None = field(default=None, repr=False)
+    voter_chat: Chat | None = field(default=None, repr=False)
+    option_persistent_ids: tuple[str, ...] | None = field(default=None, kw_only=True, repr=False)
+
+    @classmethod
+    def _from_optional_dict(cls, data: object) -> Self | None:
+        if type(data) is not dict or any(type(key) is not str for key in data):
+            return None
+        identifier = data.get("poll_id")
+        indices = data.get("option_ids")
+        if (type(identifier) is not str or not _valid_wire_identifier(identifier)
+                or type(indices) is not list or len(indices) > 128):
+            return None
+        snapshot = tuple(islice(indices, 129))
+        if (len(snapshot) > 128 or any(type(index) is not int or not 0 <= index < 2**63 for index in snapshot)
+                or len(set(snapshot)) != len(snapshot)):
+            return None
+        fields = data.keys() & {"user", "voter_chat"}
+        if len(fields) != 1:
+            return None
+        actor = data[next(iter(fields))]
+        if type(actor) is not dict or any(type(key) is not str for key in actor):
+            return None
+        actor_id = actor.get("id")
+        if type(actor_id) is not int or actor_id == 0 or abs(actor_id) >= 2**52:
+            return None
+        user = None
+        chat = None
+        if "user" in fields:
+            first = actor.get("first_name")
+            is_bot = actor.get("is_bot")
+            if (actor_id <= 0 or type(first) is not str or not _valid_wire_identifier(first)
+                    or type(is_bot) is not bool):
+                return None
+            # Retain only validated scalar identity metadata, not a mutable raw alias.
+            user = User(id=actor_id, first_name=first, is_bot=is_bot)
+        else:
+            kind = actor.get("type")
+            if type(kind) is not str or kind not in ("private", "group", "supergroup", "channel"):
+                return None
+            chat = Chat(id=actor_id, type=kind)
+        persistent = data.get("option_persistent_ids")
+        persistent_snapshot = None
+        if type(persistent) is list and len(persistent) == len(snapshot):
+            candidate = tuple(islice(persistent, 129))
+            if (len(candidate) == len(snapshot)
+                    and all(type(value) is str and _valid_wire_identifier(value) for value in candidate)
+                    and len(set(candidate)) == len(candidate)):
+                persistent_snapshot = candidate
+        return cls(identifier, snapshot, user, chat, option_persistent_ids=persistent_snapshot)
+
+
+@dataclass(frozen=True, slots=True)
 class ForwardOrigin:
     """Reported original-message details, not proof of the sender's identity."""
 
@@ -2971,6 +3028,7 @@ class Update:
     edited_message: Message | None = field(default=None, kw_only=True)
     _pre_checkout_bot: Bot | None = field(default=None, kw_only=True, repr=False, compare=False)
     _telegram_channel_bot: Bot | None = field(default=None, init=False, repr=False, compare=False)
+    _telegram_unknown_lane: str | None = field(default=None, init=False, repr=False, compare=False)
 
     @property
     def kind(self) -> UpdateKind:
@@ -3073,7 +3131,8 @@ class Update:
         if not _valid_update_id(raw_id) or not _valid_update_id(self.update_id) or raw_id != self.update_id:
             return None
         lane = "edited_channel_post" if edited else "channel_post"
-        if not _single_telegram_channel_lane(self.raw, lane) or self.kind != "unknown":
+        if (self._telegram_unknown_lane != lane or not _single_telegram_channel_lane(self.raw, lane)
+                or self.kind != "unknown"):
             return None
         body = self.raw.get(lane)
         if type(body) is not dict or any(type(key) is not str for key in body):
@@ -3091,6 +3150,23 @@ class Update:
         if message is None or not _valid_typed_message(message) or not Message._ordinary_context(message):
             return None
         return message
+
+    def telegram_poll_answer(self) -> PollAnswer | None:
+        """Read an explicitly bound unknown Telegram poll-answer event, without routing or I/O."""
+        from .client import Bot
+
+        if (type(self) is not Update or type(self.raw) is not dict
+                or any(type(key) is not str for key in self.raw)):
+            return None
+        bot = self._telegram_channel_bot
+        if type(bot) is not Bot or bot.platform != "telegram" or self._telegram_unknown_lane != "poll_answer":
+            return None
+        raw_id = self.raw.get("update_id")
+        if not _valid_update_id(raw_id) or not _valid_update_id(self.update_id) or raw_id != self.update_id:
+            return None
+        if not _single_telegram_channel_lane(self.raw, "poll_answer") or self.kind != "unknown":
+            return None
+        return PollAnswer._from_optional_dict(self.raw.get("poll_answer"))
 
     @property
     def pre_checkout_query(self) -> PreCheckoutQuery | None:
@@ -3117,20 +3193,23 @@ class Update:
             return cls(update_id, message, data, callback, edited_message=edited_message, _pre_checkout_bot=bot)
         if edited_message is None:
             if cls is Update and type(data) is dict:
-                if (_single_telegram_channel_lane(data, "channel_post")
-                        or _single_telegram_channel_lane(data, "edited_channel_post")):
-                    from .client import Bot
-                    if type(bot) is Bot and bot.platform == "telegram":
-                        result = cls(update_id, message, data, callback)
-                        object.__setattr__(result, "_telegram_channel_bot", bot)
-                        return result
+                for lane in ("channel_post", "edited_channel_post", "poll_answer"):
+                    if _single_telegram_channel_lane(data, lane):
+                        from .client import Bot
+                        if type(bot) is Bot and bot.platform == "telegram":
+                            result = cls(update_id, message, data, callback)
+                            # This existing owner slot is checked by the router for
+                            # all explicitly bound unknown Telegram event lanes.
+                            object.__setattr__(result, "_telegram_channel_bot", bot)
+                            object.__setattr__(result, "_telegram_unknown_lane", lane)
+                            return result
             return cls(update_id, message, data, callback)
         return cls(update_id, message, data, callback, edited_message=edited_message)
 
 
 def _single_telegram_channel_lane(data: dict[str, Any], lane: str) -> bool:
     # Telegram Update has at most one optional event field. Preserve every
-    # raw field for generic inspection but bind only an unambiguous channel event.
+    # raw field for generic inspection but bind only one unambiguous event.
     if any(type(key) is not str for key in data):
         return False
     return data.get(lane) is not None and all(
