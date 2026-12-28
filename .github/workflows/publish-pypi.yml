@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Existing release tag for the exact main commit, e.g. v1.0.0b1
+        description: Existing release tag for the exact main commit, e.g. v1.0.0b2
         required: true
         type: string
       publish:
@@ -12,7 +12,7 @@ on:
         default: false
         type: boolean
       acceptance_receipt:
-        description: JSON receipt of accepted SHA, release ID and two exact asset IDs, lengths and SHA-256 digests (upload only)
+        description: JSON receipt of accepted source SHA and two exact asset lengths and SHA-256 digests; numeric release and asset IDs may be supplied or resolved from authenticated GitHub metadata (upload only)
         required: false
         type: string
       retain_artifacts:
@@ -196,7 +196,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
           compression-level: 0
-  # First Beta upload only. This job does not check out, build, install or
+  # Exact Beta 2 upload only. This job does not check out, build, install or
   # execute Batoon. The protected environment must approve this exact run.
   publish-beta:
     if: ${{ inputs.publish }}
@@ -229,11 +229,19 @@ jobs:
 
           REPO = "AmirMohamadTalebi/Batoon"
           API = "https://api.github.com/repos/" + REPO
-          TAG = "v1.0.0b1"
+          TAG = "v1.0.0b2"
           VERSION = TAG[1:]
-          # Dec 25, 2026 18:00 in Tehran (UTC+03:30). Approval happens before
-          # this step, so a dispatch made early alone cannot admit an upload.
-          NOT_BEFORE = datetime(2026, 12, 25, 14, 30, tzinfo=timezone.utc)
+          ACCEPTED_SHA = "83fa67cc034bce77ddf71d432b2da1ac817ff850"
+          ACCEPTED_TREE = "de68dfd18f133ef18c21f27e45927ce78ab8ac52"
+          WORKFLOW_PATH = ".github/workflows/publish-pypi.yml"
+          # Dec 28, 2026 13:00 in Tehran: the explicit Beta 2 publication
+          # instruction. Approval occurs before this step; the exact
+          # accepted published prerelease is independently verified below.
+          NOT_BEFORE = datetime(2026, 12, 28, 9, 30, tzinfo=timezone.utc)
+          ACCEPTED_BYTES = {
+              "sdist": (761863, "835965637d1cd801db2fc2cedcfa3724b7e4e82fe03de58bf7cb60ddd29d6765"),
+              "wheel": (263850, "84d682ae935b61d1681a22139240d6b039aa91a5e5744035f90c9bfee57f745b"),
+          }
           MAX_BYTES = 64 * 1024 * 1024
 
           def require(condition, reason):
@@ -268,29 +276,98 @@ jobs:
                       obj[key] = value
                   return obj
               data = json.loads(text, object_pairs_hook=unique)
-              require(type(data) is dict and set(data) == {"sha", "release_id", "sdist", "wheel"},
-                      "Expected exact acceptance receipt fields.")
+              require(type(data) is dict and set(data) in (
+                  {"sha", "sdist", "wheel"}, {"sha", "release_id", "sdist", "wheel"},
+              ), "Expected exact acceptance receipt fields.")
+              supplied_ids = "release_id" in data
               require(type(data["sha"]) is str and re.fullmatch(r"[0-9a-f]{40}", data["sha"]),
                       "Expected full accepted commit SHA.")
-              require(type(data["release_id"]) is int and data["release_id"] > 0,
-                      "Invalid release ID.")
+              if supplied_ids:
+                  require(type(data["release_id"]) is int and data["release_id"] > 0,
+                          "Invalid release ID.")
               for name in ("sdist", "wheel"):
                   asset = data[name]
-                  require(type(asset) is dict and set(asset) == {"id", "size", "sha256"},
+                  fields = {"id", "size", "sha256"} if supplied_ids else {"size", "sha256"}
+                  require(type(asset) is dict and set(asset) == fields,
                           "Expected exact asset receipt fields.")
-                  require(type(asset["id"]) is int and asset["id"] > 0, "Invalid asset ID.")
+                  if supplied_ids:
+                      require(type(asset["id"]) is int and asset["id"] > 0, "Invalid asset ID.")
                   require(type(asset["size"]) is int and 0 < asset["size"] <= MAX_BYTES,
                           "Invalid asset size.")
                   require(type(asset["sha256"]) is str and re.fullmatch(r"[0-9a-f]{64}", asset["sha256"]),
                           "Invalid asset digest.")
-              require(data["sdist"]["id"] != data["wheel"]["id"], "Asset IDs must differ.")
+              if supplied_ids:
+                  require(data["sdist"]["id"] != data["wheel"]["id"], "Asset IDs must differ.")
+              require(data["sha"] == ACCEPTED_SHA, "Receipt does not identify accepted Beta 2.")
+              for name, (size, digest) in ACCEPTED_BYTES.items():
+                  require((data[name]["size"], data[name]["sha256"]) == (size, digest),
+                          "Receipt does not identify the accepted Beta 2 bytes.")
               return data
+
+          def resolve_receipt(receipt):
+              # Numeric IDs are metadata, not permission to change source or
+              # bytes. Resolve only the exact pinned prerelease and named
+              # assets; explicit supplied IDs must agree with this response.
+              release = api("/releases/tags/" + TAG)
+              release_id = release.get("id")
+              require(type(release_id) is int and release_id > 0 and release.get("tag_name") == TAG
+                      and release.get("draft") is False and release.get("prerelease") is True
+                      and type(release.get("published_at")) is str and release["published_at"],
+                      "Expected the published Beta 2 prerelease.")
+              assets = release.get("assets")
+              require(type(assets) is list, "Expected GitHub release assets.")
+              resolved = {"sha": ACCEPTED_SHA, "release_id": release_id}
+              names = {"sdist": f"batoon-{VERSION}.tar.gz",
+                       "wheel": f"batoon-{VERSION}-py3-none-any.whl"}
+              for kind, filename in names.items():
+                  matches = [asset for asset in assets if asset.get("name") == filename]
+                  require(len(matches) == 1, "Expected one exact named Beta 2 package.")
+                  asset = matches[0]
+                  size, digest = ACCEPTED_BYTES[kind]
+                  asset_id = asset.get("id")
+                  require(type(asset_id) is int and asset_id > 0
+                          and asset.get("state") == "uploaded"
+                          and type(asset.get("size")) is int and asset["size"] == size,
+                          "Expected accepted uploaded asset ID and length.")
+                  # Some GitHub API responses omit digest. The subsequent
+                  # authenticated byte download always checks the pinned SHA.
+                  if asset.get("digest") is not None:
+                      require(asset["digest"] == "sha256:" + digest,
+                              "GitHub asset digest differs.")
+                  resolved[kind] = {"id": asset_id, "size": size, "sha256": digest}
+              require(resolved["sdist"]["id"] != resolved["wheel"]["id"], "Asset IDs must differ.")
+              if "release_id" in receipt:
+                  require(receipt == resolved, "Supplied receipt IDs differ from authenticated release.")
+              return resolved
+
+          def verify_dispatch():
+              # The source release tag stays on the exact accepted tree.
+              # This one workflow-only commit is permitted after that tag;
+              # arbitrary later code changes or merge commits are not.
+              dispatch = os.environ.get("GITHUB_SHA")
+              require(type(dispatch) is str and re.fullmatch(r"[0-9a-f]{40}", dispatch)
+                      and dispatch != ACCEPTED_SHA, "Invalid Beta 2 repin dispatch commit.")
+              main = api("/git/ref/heads/main")["object"]
+              require(main.get("sha") == dispatch and main.get("type") == "commit",
+                      "Official main no longer equals the approved workflow repin.")
+              accepted = api("/git/commits/" + ACCEPTED_SHA)
+              require(accepted.get("sha") == ACCEPTED_SHA
+                      and accepted.get("tree", {}).get("sha") == ACCEPTED_TREE,
+                      "Accepted Beta 2 source tree differs.")
+              commit = api("/commits/" + dispatch)
+              parents = commit.get("parents")
+              files = commit.get("files")
+              require(commit.get("sha") == dispatch and type(parents) is list
+                      and len(parents) == 1 and parents[0].get("sha") == ACCEPTED_SHA
+                      and type(files) is list and len(files) == 1
+                      and files[0].get("filename") == WORKFLOW_PATH
+                      and files[0].get("status") == "modified",
+                      "Dispatch must be one direct workflow-only repin of the accepted Beta 2 commit.")
 
           def verify_release(receipt):
               sha = receipt["sha"]
-              main = api("/git/ref/heads/main")["object"]
-              require(main.get("sha") == sha and main.get("type") == "commit",
-                      "Official main no longer equals the accepted commit.")
+              verify_dispatch()
+              require(resolve_receipt(receipt) == receipt, "Release or asset IDs have changed.")
               obj = api("/git/ref/tags/" + TAG)["object"]
               for _ in range(5):
                   if obj.get("type") == "commit":
@@ -320,18 +397,68 @@ jobs:
                       require(digest == "sha256:" + item["sha256"], "GitHub asset digest differs.")
               return names
 
-          def require_unclaimed_public_name():
-              # This workflow provisions the first project using the pending
-              # publisher. A 404 is not a reservation or guarantee of naming
-              # eligibility. If a project appears, stop for ownership review.
+          def require_owned_project_and_unreleased_beta2():
+              # The first Beta is already published by the owner's project.
+              # Do not treat an occupied name as ours without its pinned
+              # public ownership, repository metadata and exact prior bytes.
+              headers = {"Accept": "application/json", "User-Agent": "Batoon-verified-release"}
+              project_urls = {
+                  "Repository": "https://github.com/AmirMohamadTalebi/Batoon",
+                  "Issues": "https://github.com/AmirMohamadTalebi/Batoon/issues",
+                  "Documentation": "https://mintra.ir/",
+              }
+              ownership = {"organization": None, "roles": [{"role": "Owner", "user": "AmirMTalebi"}]}
+              previous = {
+                  "batoon-1.0.0b1.tar.gz": (686189, "6debd4c8874100c6fc502d901f043a1d85be72e63e9fe845499bdbe1f42d2c78"),
+                  "batoon-1.0.0b1-py3-none-any.whl": (236484, "cec3641e1f5fd4d8192edc0d5dbd9caa711a49fd351dab20d06a4ba38f7b4595"),
+              }
+
+              def pypi_json(url):
+                  # No authorization header, no redirects and a bounded read.
+                  with get(url, headers) as response:
+                      require(response.status == 200, "Could not verify PyPI project ownership.")
+                      raw = response.read(4 * 1024 * 1024 + 1)
+                      require(len(raw) <= 4 * 1024 * 1024, "PyPI project metadata exceeds the verification limit.")
+                      return json.loads(raw)
+
+              def verify_previous_files(files):
+                  require(type(files) is list and len(files) == len(previous),
+                          "Prior PyPI release asset inventory differs.")
+                  require({item.get("filename") for item in files} == set(previous),
+                          "Prior PyPI release filenames differ.")
+                  for item in files:
+                      size, digest = previous[item["filename"]]
+                      require(type(item.get("size")) is int and item["size"] == size
+                              and item.get("digests", {}).get("sha256") == digest
+                              and item.get("yanked") is False,
+                              "Prior PyPI release bytes or status differ.")
+
+              old = pypi_json("https://pypi.org/pypi/batoon/1.0.0b1/json")
+              old_info = old.get("info", {})
+              require(old.get("ownership") == ownership and old_info.get("name") == "batoon"
+                      and old_info.get("version") == "1.0.0b1"
+                      and old_info.get("project_urls") == project_urls,
+                      "Prior PyPI project ownership or repository identity differs.")
+              verify_previous_files(old.get("urls"))
+              current = pypi_json("https://pypi.org/pypi/batoon/json")
+              info = current.get("info", {})
+              releases = current.get("releases")
+              require(info.get("name") == "batoon" and info.get("version") == "1.0.0b1"
+                      and info.get("project_urls") == project_urls
+                      and ("ownership" not in current or current["ownership"] == ownership)
+                      and type(releases) is dict and set(releases) == {"1.0.0b1"},
+                      "PyPI project release or ownership state changed; review before upload.")
+              verify_previous_files(releases["1.0.0b1"])
+
+              # Check the target version independently. A partial/existing
+              # upload must stop; skip-existing remains disabled.
               try:
-                  with get("https://pypi.org/pypi/batoon/json",
-                           {"Accept": "application/json", "User-Agent": "Batoon-verified-release"}):
-                      raise SystemExit("A public PyPI Batoon project already exists; review ownership before upload.")
+                  with get("https://pypi.org/pypi/batoon/" + VERSION + "/json", headers):
+                      raise SystemExit("Beta 2 already exists on PyPI; review before upload.")
               except HTTPError as error:
                   code = error.code
                   error.close()
-                  require(code == 404, "Could not verify the public PyPI name status.")
+                  require(code == 404, "Could not verify that Beta 2 is absent from PyPI.")
 
           def download(item, path):
               url = API + "/releases/assets/" + str(item["id"])
@@ -387,7 +514,7 @@ jobs:
                       raw = archive.read(matches[0])
               meta = BytesParser().parsebytes(raw, headersonly=True)
               require(meta.get_all("Name") == ["batoon"] and meta.get_all("Version") == [VERSION],
-                      "Package metadata does not match the first Beta.")
+                      "Package metadata does not match Beta 2.")
 
           def main():
               require(datetime.now(timezone.utc) >= NOT_BEFORE, "Outside authorized Beta publication date.")
@@ -399,11 +526,12 @@ jobs:
                       and os.environ.get("REQUESTED_PUBLISH") == "true"
                       and os.environ.get("RETAIN_ARTIFACTS") == "false"
                       and os.environ.get("RELEASE_TAG") == TAG,
-                      "Publication requires a fresh explicit dispatch on official main for the first Beta.")
-              receipt = parse_receipt(os.environ["ACCEPTANCE_RECEIPT"])
-              require(receipt["sha"] == os.environ.get("GITHUB_SHA"), "Dispatch is not the accepted commit.")
+                      "Publication requires a fresh explicit dispatch on official main for Beta 2.")
+              accepted = parse_receipt(os.environ["ACCEPTANCE_RECEIPT"])
+              verify_dispatch()
+              receipt = resolve_receipt(accepted)
               names = verify_release(receipt)
-              require_unclaimed_public_name()
+              require_owned_project_and_unreleased_beta2()
               directory = Path(os.environ["GITHUB_WORKSPACE"]) / "publish-dist"
               os.umask(0o077)
               directory.mkdir()
@@ -414,7 +542,7 @@ jobs:
               # Last-minute checks: a changed ref, release, or existing project
               # since staging requires a new owner-reviewed publication decision.
               verify_release(receipt)
-              require_unclaimed_public_name()
+              require_owned_project_and_unreleased_beta2()
               require({path.name for path in directory.iterdir()} == set(names.values()),
                       "Unexpected staging contents.")
               for kind, filename in names.items():
@@ -423,9 +551,10 @@ jobs:
                   require(stat.S_ISREG(info.st_mode) and info.st_size == receipt[kind]["size"]
                           and hashlib.sha256(path.read_bytes()).hexdigest() == receipt[kind]["sha256"],
                           "Staged file no longer equals the accepted bytes.")
-              print("Approved commit and exactly two retained first Beta packages verified.")
+              print("Approved Beta 2 source, workflow-only repin, and exactly two retained packages verified.")
               with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
-                  summary.write(f"Accepted commit: {receipt['sha']}\n")
+                  summary.write(f"Accepted source commit: {receipt['sha']}\n")
+                  summary.write(f"Workflow repin commit: {os.environ['GITHUB_SHA']}\n")
                   for kind, filename in names.items():
                       summary.write(f"- {filename}: {receipt[kind]['size']} bytes; SHA-256 {receipt[kind]['sha256']}\n")
 
