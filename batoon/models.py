@@ -31,6 +31,33 @@ _TELEGRAM_SPECIAL_CONTEXT_FIELDS = frozenset((
     "receiver_user_id", "callback_query_id",
 ))
 
+# Telegram Bot API Message fields compatible with an ordinary animation.
+# Text-only, special-context and other primary/service-content fields are
+# intentionally excluded. Unknown future fields also keep the generic
+# compatibility pair ambiguous until their meaning is established.
+_TELEGRAM_ANIMATION_ALIAS_FIELDS = frozenset((
+    "message_id", "message_thread_id", "from", "sender_chat", "sender_boost_count",
+    "sender_tag", "date", "chat", "forward_origin", "is_topic_message",
+    "is_automatic_forward", "reply_to_message", "external_reply", "quote",
+    "reply_to_story", "reply_to_checklist_task_id", "reply_to_poll_option_id",
+    "via_bot", "edit_date", "has_protected_content", "is_from_offline",
+    "is_paid_post", "media_group_id", "author_signature", "paid_star_count",
+    "effect_id", "animation", "document", "caption", "caption_entities",
+    "show_caption_above_media", "has_media_spoiler", "reply_markup",
+))
+
+# Bale's official Message schema also reports a compatibility document
+# for an animation. Its ordinary metadata differs from Telegram's
+# (e.g. legacy forward fields); do not infer one provider's wire schema.
+_BALE_ANIMATION_ALIAS_FIELDS = frozenset((
+    "message_id", "message_thread_id", "from", "date", "chat", "sender_chat",
+    "forward_from", "forward_from_chat", "forward_from_message_id", "forward_date",
+    "reply_to_message", "edit_date", "media_group_id", "animation", "document",
+    "caption", "caption_entities", "reply_markup",
+))
+_BALE_ANIMATION_CHAT_FIELDS = frozenset(("id", "type", "title", "username", "first_name", "last_name"))
+
+
 
 def _ordinary_telegram_context(bot: object, raw: object) -> bool:
     """Whether a chat/message address may be used in the ordinary bot namespace."""
@@ -861,6 +888,33 @@ class ChatJoinRequest:
 
 
 @dataclass(frozen=True, slots=True)
+class MessageGenerationStopped:
+    """Reported Telegram preview stop request; no cancellation or authorization occurs."""
+    chat_id: int = field(repr=False)
+    draft_id: int = field(repr=False)
+    message_thread_id: int | None = field(default=None, kw_only=True, repr=False)
+
+    @classmethod
+    def _from_optional_dict(cls, data: object) -> Self | None:
+        # This event can select live application work. Refuse an unfamiliar
+        # body scope rather than guessing that it refers to an ordinary draft.
+        if (type(data) is not dict or not _ordinary_telegram_raw(data)
+                or any(key not in ("chat", "draft_id", "message_thread_id") for key in data)):
+            return None
+        chat = _telegram_event_chat(data.get("chat"))
+        draft_id = data.get("draft_id")
+        if (chat is None or chat[1] != "private" or chat[0] <= 0
+                or type(draft_id) is not int or draft_id == 0
+                or not -(2**63) <= draft_id < 2**63):
+            return None
+        thread_id = data.get("message_thread_id")
+        if ("message_thread_id" in data
+                and (type(thread_id) is not int or not 0 < thread_id < 2**31)):
+            return None
+        return cls(chat[0], draft_id, message_thread_id=thread_id)
+
+
+@dataclass(frozen=True, slots=True)
 class InlineQuery:
     """Reported Telegram inline search, not an attached chat, authorization or response."""
     query_id: str = field(repr=False)
@@ -1450,6 +1504,20 @@ class Sticker:
     def from_dict(cls, data: dict[str, Any]) -> Self:
         return cls(data["file_id"], data["file_unique_id"], data["type"], data["width"],
                    data["height"], _media_size(data))
+
+
+@dataclass(frozen=True, slots=True)
+class ReplyQuoteInfo:
+    """Reported ordinary Telegram selected text and its approximate UTF-16 position.
+
+    This is detached inspection metadata, not proof of an authentic, current
+    message or permission to act on the quoted text.
+    """
+    text: str = field(repr=False)
+    position_utf16: int
+    is_manual: bool
+    original_message_id: int = field(repr=False)
+    matches_reported_original: bool | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -2240,9 +2308,27 @@ class Message:
     async def download_photo(
         self, destination: Path | str, *, max_size: int | None = None,
         max_width: int | None = None, max_height: int | None = None,
+        fit_max_size: bool = False,
     ) -> Path:
-        """Download the largest supplied photo variant within optional pixel bounds."""
-        if max_width is None and max_height is None:
+        """Download the largest supplied photo variant within optional pixel bounds.
+
+        With fit_max_size=True, require an explicit max_size and select the
+        largest eligible variant with a known reported byte size within it.
+        Unknown sizes do not qualify. The actual download still enforces the
+        same max_size; reported metadata is not proof of transfer size.
+        No other variant is attempted after a failure. The default retains
+        the original dimension-only selection and independent transfer cap.
+        """
+        if type(fit_max_size) is not bool:
+            raise TypeError("fit_max_size must be a boolean.")
+        if fit_max_size:
+            if type(max_size) is not int or max_size < 0:
+                raise ValueError("fit_max_size requires a non-negative integer max_size.")
+            photo = self.choose_photo(max_width=max_width, max_height=max_height, max_size=max_size)
+            if (photo is None or type(photo.file_size) is not int
+                    or not 0 <= photo.file_size <= max_size):
+                raise ValueError("This message has no photo with a known size within the requested limits.")
+        elif max_width is None and max_height is None:
             photo = self.best_photo
         else:
             photo = self.choose_photo(max_width=max_width, max_height=max_height)
@@ -2320,6 +2406,95 @@ class Message:
         for kind, item in Message._media_attachments(self):
             yield kind, item.file_id
 
+    def _animation_compatibility_alias(
+        self, candidates: tuple[tuple[_MediaKind, str], ...],
+    ) -> MediaAttachmentInfo | None:
+        """Resolve only a native provider's documented compatibility pair, not general duplicates."""
+        # Keep the old selection for native single attachments, custom
+        # adapters and unrelated/mixed media. Never compare arbitrary value
+        # subclasses to resolve previously ambiguous generic media.
+        if (type(self) is not Message or len(candidates) != 2
+                or any(type(kind) is not str or type(file_id) is not str
+                       for kind, file_id in candidates)
+                or candidates[0][0] != "document" or candidates[1][0] != "animation"
+                or candidates[0][1] != candidates[1][1]):
+            return None
+        from .client import Bot
+        if type(getattr(self, "_bot", None)) is not Bot:
+            return None
+        telegram, telegram_raw = _telegram_identity_raw(self, Message)
+        if telegram:
+            raw = telegram_raw
+            allowed = _TELEGRAM_ANIMATION_ALIAS_FIELDS
+            if raw is None or _context_message_coordinates(self) is None:
+                return None
+        else:
+            platform = getattr(self._bot, "_platform", None)
+            if type(platform) is not str or platform != "bale":
+                return None
+            raw = self.raw
+            allowed = _BALE_ANIMATION_ALIAS_FIELDS
+            if type(raw) is not dict or any(type(key) is not str for key in raw):
+                return None
+            # Validate the explicitly reported native Bale coordinates,
+            # without interpreting Telegram-specific chat/topic markers.
+            chat = raw.get("chat")
+            message_id = raw.get("message_id")
+            if (type(chat) is not dict
+                    or any(type(key) is not str or key not in _BALE_ANIMATION_CHAT_FIELDS for key in chat)
+                    or type(self.chat) is not Chat or type(message_id) is not int
+                    or not 0 < message_id < 2**63 or type(self.message_id) is not int
+                    or self.message_id != message_id):
+                return None
+            chat_id, chat_type = chat.get("id"), chat.get("type")
+            if (type(chat_id) is not int or not 0 < abs(chat_id) < 2**52
+                    or type(self.chat.id) is not int or self.chat.id != chat_id
+                    or type(chat_type) is not str or chat_type not in ("private", "group", "channel")
+                    or type(self.chat.type) is not str or self.chat.type != chat_type):
+                return None
+            if "message_thread_id" in raw:
+                thread = raw["message_thread_id"]
+                if type(thread) is not int or not 0 < thread < 2**63:
+                    return None
+        # Both providers' new generic shortcut requires an ordinary,
+        # consistent message and no unknown or contradictory content.
+        if ("chat" not in raw or "message_id" not in raw
+                or type(raw.get("date")) is not int or not 0 < raw["date"] < 2**63
+                or self.text is not None
+                or any(type(key) is not str or key not in allowed for key in raw)):
+            return None
+        if "caption" in raw:
+            caption = raw["caption"]
+            if type(caption) is not str or any(0xD800 <= ord(char) <= 0xDFFF for char in caption):
+                return None
+        document, animation = raw.get("document"), raw.get("animation")
+        if (type(document) is not dict or type(animation) is not dict
+                or any(type(key) is not str for key in document)
+                or any(type(key) is not str for key in animation)
+                or _media_item(document) is None
+                or _media_item(animation, ints=("width", "height", "duration")) is None):
+            return None
+        for key in ("file_id", "file_unique_id"):
+            doc_id, anim_id = document[key], animation[key]
+            if type(doc_id) is not str or type(anim_id) is not str or doc_id != anim_id:
+                return None
+        if animation["file_id"] != candidates[1][1]:
+            return None
+        sizes = []
+        for record in (document, animation):
+            if "file_size" in record:
+                size = record["file_size"]
+                if type(size) is not int or size < 0 or (not telegram and size >= 2**52):
+                    return None
+                sizes.append(size)
+        if len(sizes) == 2 and sizes[0] != sizes[1]:
+            return None
+        # Prefer the actual animation field; do not infer missing metadata
+        # from its compatibility document or assert equal file contents.
+        return MediaAttachmentInfo._create(
+            "animation", animation["file_id"], animation["file_unique_id"], _media_size(animation),
+        )
+
     @property
     def media_types(self) -> tuple[_MediaKind, ...]:
         """List locally recognized downloadable attachment types, without I/O.
@@ -2332,10 +2507,12 @@ class Message:
     def media_file_id(self, kind: _MediaKind | None = None) -> str | None:
         """Return a locally reported reusable media ID, without any I/O.
 
-        Choose one supported media kind explicitly, or omit it when exactly
-        one kind is present. Photo uses the existing best-photo selection.
-        Missing or ambiguous media returns None; this does not verify remote
-        availability, reuse permission, file contents or identity.
+        Choose one supported media kind explicitly, or omit it for the sole
+        usable attachment (including an exact native Bale or Telegram animation
+        and its matching compatibility document). Photo uses the existing
+        best-photo selection. Missing or ambiguous media returns None; this
+        does not verify remote availability, reuse permission, file contents
+        or identity.
         """
         if kind is not None:
             if type(kind) is not str:
@@ -2347,12 +2524,16 @@ class Message:
                     return file_id
             return None
         candidates = tuple(self._media_candidates())
-        return candidates[0][1] if len(candidates) == 1 else None
+        if len(candidates) == 1:
+            return candidates[0][1]
+        alias = Message._animation_compatibility_alias(self, candidates)
+        return None if alias is None else alias.file_id
 
     def media_unique_id(self, kind: _MediaKind | None = None) -> str | None:
         """Return the reported unique identifier of a selected native attachment.
 
-        Use the same typed inventory and best-photo selection as media_file_id.
+        Use the same typed inventory, including the narrow matching native
+        animation compatibility alias, and best-photo selection as media_file_id.
         Without a kind, missing or ambiguous media returns None. This is not a
         reusable file_id, content hash, deduplication proof or permission.
         """
@@ -2368,7 +2549,10 @@ class Message:
             return None
         candidates = tuple(Message._media_attachments(self))
         if len(candidates) != 1:
-            return None
+            if type(self) is not Message or len(candidates) != 2:
+                return None
+            alias = Message._animation_compatibility_alias(self, tuple((kind, item.file_id) for kind, item in candidates))
+            return None if alias is None else alias.file_unique_id
         value = candidates[0][1].file_unique_id
         return value if _valid_wire_identifier(value) else None
 
@@ -2388,7 +2572,12 @@ class Message:
             item = next((item for candidate, item in Message._media_attachments(self) if candidate == kind), None)
         else:
             candidates = tuple(Message._media_attachments(self))
-            item = candidates[0][1] if len(candidates) == 1 else None
+            if len(candidates) != 1:
+                if type(self) is not Message or len(candidates) != 2:
+                    return None
+                alias = Message._animation_compatibility_alias(self, tuple((kind, item.file_id) for kind, item in candidates))
+                return None if alias is None else alias.file_size
+            item = candidates[0][1]
         if item is None or isinstance(item, Voice):
             return None
         size = item.file_size
@@ -2449,7 +2638,7 @@ class Message:
         self, destination: Path | str, *, max_size: int | None = None,
         kind: _MediaKind | None = None,
     ) -> Path:
-        """Download the selected media type, or the sole attachment when omitted."""
+        """Download a selected type, sole attachment or matching native animation alias."""
         if kind is not None:
             if type(kind) is not str:
                 raise TypeError("kind must be a media type string or None.")
@@ -2463,9 +2652,13 @@ class Message:
         candidates = tuple(self._media_candidates())
         if not candidates:
             raise ValueError("This message has no downloadable media.")
-        if len(candidates) != 1:
-            raise ValueError("This message has multiple media types. Choose a specific download method.")
-        candidate, file_id = candidates[0]
+        if len(candidates) == 1:
+            candidate, file_id = candidates[0]
+        else:
+            alias = Message._animation_compatibility_alias(self, candidates)
+            if alias is None:
+                raise ValueError("This message has multiple media types. Choose a specific download method.")
+            candidate, file_id = "animation", alias.file_id
         return await self._download_attachment(file_id, candidate, destination, max_size)
 
     async def _download_attachment(
@@ -2560,6 +2753,48 @@ class Message:
             return None
         original = Message._from_optional_dict(bot, item)
         return original if original is not None and Message._telegram_same_reply_scope(self, original) else None
+
+    @property
+    def reply_quote_info(self) -> ReplyQuoteInfo | None:
+        """Read a reported ordinary Telegram same-scope quote without requests.
+
+        The sender/server-reported position is approximate. A separate local
+        match describes whether the selected text agrees at that position in
+        the attached original text/caption, when available. Formatting remains
+        in raw; rich/external/ambiguous or malformed quotes return None.
+        """
+        from ._reply_quote import inspect_quote_record, valid_quote_message_date
+
+        if type(self) is not Message or not _is_telegram_bot(self._bot):
+            return None
+        try:
+            raw = _bound_telegram_raw(self)
+            if (raw is None or "chat" not in raw or "message_id" not in raw
+                    or not valid_quote_message_date(raw)):
+                return None
+            _checked_telegram_chat_id(self, raw)
+            _checked_telegram_message_id(self, raw)
+            _checked_telegram_topic(raw)
+        except (ValueError, TypeError):
+            return None
+        if any(key in raw for key in ("external_reply", "reply_to_story",
+                                      "reply_to_checklist_task_id", "reply_to_poll_option_id")):
+            return None
+        original = self.reply_to_message
+        if original is None or original.chat.type != self.chat.type:
+            return None
+        original_raw = original.raw
+        # The existing same-chat reply inspector preserves legacy partial
+        # receipt behavior. Quote metadata is narrower: a contradictory type
+        # or two incompatible content sources cannot establish a quote scope.
+        if ("rich_message" in original_raw or "rich_texts" in original_raw
+                or ("text" in original_raw and "caption" in original_raw)):
+            return None
+        inspected = inspect_quote_record(raw.get("quote"), original_raw)
+        if inspected is None:
+            return None
+        text, position, manual, matches = inspected
+        return ReplyQuoteInfo(text, position, manual, original.message_id, matches)
 
     @property
     def reply_id(self) -> int | None:
@@ -2693,6 +2928,39 @@ class Message:
         # Preserve the old non-topic positional call signature for adapters.
         return await self._bot.send_chat_action(self._chat_id_without_topic(), action)
 
+    async def show_draft(
+        self, draft_id: int, text: str, *, can_stop: bool | None = None,
+        keep_on_stop: bool | None = None,
+    ) -> bool:
+        """Show a temporary plain-text Telegram draft in this private chat/topic.
+
+        The preview is ephemeral; call answer separately to send final text.
+        Stop requests are reported to the caller, not acted on by the SDK.
+        """
+        raw = _bound_telegram_raw(self)
+        if raw is None:
+            raise ValueError("Bound draft previews are available only for Telegram.")
+        reported_chat = raw.get("chat")
+        chat = Message.__dict__["chat"].__get__(self, Message)
+        if type(reported_chat) is not dict or type(chat) is not Chat:
+            raise ValueError("Draft previews require an explicitly private Telegram chat.")
+        reported_type = reported_chat.get("type")
+        typed_chat_type = Chat.__dict__["type"].__get__(chat, Chat)
+        if (type(reported_type) is not str or reported_type != "private"
+                or type(typed_chat_type) is not str or typed_chat_type != "private"):
+            raise ValueError("Draft previews require an explicitly private Telegram chat.")
+        chat_id = _checked_telegram_chat_id(self, raw)
+        if chat_id <= 0:
+            raise ValueError("Draft previews require a positive private chat ID.")
+        _checked_telegram_message_id(self, raw)
+        thread_id = _checked_telegram_topic(raw)
+        if thread_id is not None and thread_id >= 2**31:
+            raise ValueError("Draft topic ID must fit a positive signed 32-bit integer.")
+        bot = Message.__dict__["_bot"].__get__(self, Message)
+        from .client import _draft_stop_options
+        options = _draft_stop_options(can_stop, keep_on_stop)
+        return await bot.send_message_draft(chat_id, draft_id, text, message_thread_id=thread_id, **options)
+
     async def typing(self) -> bool:
         """Show a one-shot typing indicator without scheduling any repeated sends."""
         return await self.send_chat_action("typing")
@@ -2765,6 +3033,67 @@ class Message:
         """Send text to this chat/topic, quoting the incoming message by default."""
         self._set_reply_defaults(params)
         return await self._send_text(text, params)
+
+    async def reply_quote(self, text: str, *, quote: str, start: int | None = None,
+                          **params: Any) -> Self:
+        """Reply to an exact plain-text selection in this ordinary Telegram message.
+
+        The quote must match the reported text or caption verbatim. If it
+        occurs more than once, supply its Python character index as start.
+        Formatting overlaps, malformed source metadata, other platforms and
+        destination overrides are rejected before sending. The helper computes
+        Telegram's UTF-16 quote position and does not fall back to an unquoted
+        message. Explicit raw reply_parameters remains available for other
+        Telegram quote forms.
+        """
+        from ._reply_quote import plain_quote_position, valid_quote_message_date
+
+        if type(self) is not Message:
+            raise TypeError("Typed reply_quote requires a native Message instance.")
+        bot = self._bot
+        if not _is_telegram_bot(bot):
+            raise ValueError("Typed reply_quote is available only for Telegram.")
+        raw = _bound_telegram_raw(self)
+        if (raw is None or "chat" not in raw or "message_id" not in raw
+                or not valid_quote_message_date(raw)):
+            raise ValueError("A quote requires the original reported Telegram message address.")
+        if {"chat_id", "message_thread_id", "reply_to_message_id", "reply_parameters",
+                "allow_sending_without_reply", "quote_position", "quote_entities",
+                "quote_parse_mode", "quote_rich_texts"} & params.keys():
+            raise TypeError("reply_quote does not permit overriding the quote or destination.")
+        # Establish native ordinary identifiers and topic before any request.
+        _checked_telegram_chat_id(self, raw)
+        message_id = _checked_telegram_message_id(self, raw)
+        topic = _checked_telegram_topic(raw)
+        if "rich_message" in raw or "rich_texts" in raw:
+            raise ValueError("Typed reply_quote does not support rich messages.")
+        if "text" in raw and "caption" in raw:
+            raise ValueError("The original message contains ambiguous quote sources.")
+        if "text" in raw:
+            if "caption_entities" in raw:
+                raise ValueError("The original message contains ambiguous entity metadata.")
+            source = raw["text"]
+            typed_text = Message.__dict__["text"].__get__(self, Message)
+            if type(source) is not str or type(typed_text) is not str or source != typed_text:
+                raise ValueError("The reported and typed original message text disagree.")
+            entities = raw.get("entities", [])
+        elif "caption" in raw:
+            if "entities" in raw:
+                raise ValueError("The original message contains ambiguous entity metadata.")
+            if Message.__dict__["text"].__get__(self, Message) is not None:
+                raise ValueError("The reported and typed original message text disagree.")
+            source = raw["caption"]
+            entities = raw.get("caption_entities", [])
+        else:
+            raise ValueError("The original message has no text or caption to quote.")
+        position = plain_quote_position(source, entities, quote, start)
+        params["reply_parameters"] = {
+            "message_id": message_id, "quote": quote, "quote_position": position,
+            "allow_sending_without_reply": False,
+        }
+        if topic is not None:
+            params["message_thread_id"] = topic
+        return await Message._send_text(self, text, params)
 
     async def _send_text(self, text: str, params: dict[str, Any]) -> Self:
         from .client import ResponseError, _check_sent_topic
@@ -3584,7 +3913,18 @@ class CallbackQuery:
         return cls(data["id"], data.get("data"), data, bot, update_id=update_id)
 
     async def answer(self, text: str | None = None, *, show_alert: bool = False) -> bool:
+        """Acknowledge this click without inferring an attached-message target.
+
+        For a native callback with plain raw data, an explicitly reported ID
+        must agree with the typed ID. This is a local consistency check, not
+        authorization or deduplication; no retry is attempted.
+        """
         params = _callback_answer_params(self.id, text, show_alert)
+        if type(self) is CallbackQuery and type(self.raw) is dict and "id" in self.raw:
+            reported_id = self.raw["id"]
+            if (type(reported_id) is not str
+                    or reported_id != str.__str__(params["callback_query_id"])):
+                raise ValueError("This callback has inconsistent identifier metadata.")
         return await _answer_callback(self._bot, params)
 
 
@@ -3890,7 +4230,7 @@ class Update:
             return None
         return message
 
-    def _telegram_unknown_event_body(self, lane: Literal["poll", "poll_answer", "chat_member", "my_chat_member", "chat_join_request", "inline_query", "chosen_inline_result", "message_reaction", "message_reaction_count"]) -> object:
+    def _telegram_unknown_event_body(self, lane: Literal["poll", "poll_answer", "chat_member", "my_chat_member", "chat_join_request", "inline_query", "chosen_inline_result", "message_reaction", "message_reaction_count", "stopped_message_generation"]) -> object:
         from .client import Bot
 
         if type(self) is not Update:
@@ -3940,6 +4280,12 @@ class Update:
         """Read an explicitly bound Telegram aggregate reaction snapshot; no actors inferred."""
         return MessageReactionCounts._from_optional_dict(Update._telegram_unknown_event_body(self, "message_reaction_count"))
 
+    def telegram_message_generation_stopped(self) -> MessageGenerationStopped | None:
+        """Read a bound private Telegram draft stop request; never cancel or send anything."""
+        return MessageGenerationStopped._from_optional_dict(
+            Update._telegram_unknown_event_body(self, "stopped_message_generation"),
+        )
+
     @property
     def pre_checkout_query(self) -> PreCheckoutQuery | None:
         """Read a pre-checkout event; this neither approves nor rejects it."""
@@ -3982,7 +4328,7 @@ class Update:
 _TELEGRAM_UNKNOWN_EVENT_LANES = frozenset((
     "channel_post", "edited_channel_post", "poll_answer", "poll", "chat_member",
     "my_chat_member", "chat_join_request", "inline_query", "chosen_inline_result",
-    "message_reaction", "message_reaction_count",
+    "message_reaction", "message_reaction_count", "stopped_message_generation",
 ))
 
 

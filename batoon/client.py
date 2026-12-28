@@ -158,6 +158,18 @@ def _check_native_positive_id(value: object, field: str) -> None:
         raise ValueError(f"{field} must be positive and fit a signed 64-bit integer.")
 
 
+def _draft_stop_options(can_stop: bool | None, keep_on_stop: bool | None) -> dict[str, bool]:
+    result: dict[str, bool] = {}
+    for name, value in (("can_stop", can_stop), ("keep_on_stop", keep_on_stop)):
+        if value is not None:
+            if type(value) is not bool:
+                raise TypeError(f"{name} must be a boolean or None.")
+            result[name] = value
+    if keep_on_stop is True and can_stop is not True:
+        raise ValueError("keep_on_stop requires can_stop=True.")
+    return result
+
+
 def _wire_unicode(value: str) -> bool:
     if type(value) is str:
         # Exact ASCII strings cannot contain a surrogate. Scan other ordinary
@@ -471,6 +483,18 @@ def _check_admin_text(value: object, field: str, max_chars: int, *, empty: bool,
     _check_wire_unicode(value, field)
 
 
+def _validate_profile_value(
+    value: object, field: Literal["name", "description", "short_description"], *, telegram: bool,
+) -> None:
+    """Shared local profile limits; no language lookup or remote state check."""
+    if field == "name":
+        _check_admin_text(value, field, 64, empty=telegram, nonblank=True)
+    elif field == "description":
+        _check_admin_text(value, field, 512, empty=True, nonblank=False)
+    else:
+        _check_admin_text(value, field, 120 if telegram else 255, empty=True, nonblank=False)
+
+
 def _add_cleanup_note(error: BaseException, note: str) -> None:
     # A custom exception may reject notes; annotation must never obscure it.
     try:
@@ -666,6 +690,23 @@ def _webhook_platform(bot: object) -> Literal["bale", "telegram"]:
             _validate_bot_platform(value)
             return "telegram" if value == "telegram" else "bale"
     return "bale"
+
+
+_TELEGRAM_COMMAND_MENU_MAX = 100
+
+
+def _validate_command_menu_entry(name: str, description: str, *, telegram: bool) -> None:
+    """Shared local entry validation for publication and exact menu comparison."""
+    if telegram:
+        if re.fullmatch(r"[a-z0-9_]{1,32}", name) is None:
+            raise ValueError("Telegram command names must contain 1–32 lowercase ASCII letters, digits, or underscores.")
+    elif (not 2 <= len(name) <= 32 or not name.isascii()
+          or not all(char.isalnum() or char == "_" for char in name)):
+        raise ValueError("Command names must contain 2–32 ASCII letters, digits, or underscores.")
+    if not 1 <= len(description) <= 256 or not description.strip():
+        raise ValueError("Command descriptions must contain 1–256 characters and not be blank.")
+    if any(0xD800 <= ord(char) <= 0xDFFF for char in description):
+        raise ValueError("Command descriptions must contain valid Unicode.")
 
 
 def _telegram_language_options(bot: object, language_code: str | None) -> dict[str, str]:
@@ -1198,7 +1239,7 @@ class Bot:
 
     async def set_my_name(self, name: str, *, language_code: str | None = None) -> bool:
         options = _telegram_language_options(self, language_code)
-        _check_admin_text(name, "name", 64, empty=_webhook_platform(self) == "telegram", nonblank=True)
+        _validate_profile_value(name, "name", telegram=_webhook_platform(self) == "telegram")
         result = await self._administrative_change("setMyName", name=name, **options)
         if not isinstance(result, bool):
             raise ResponseError("setMyName did not return a boolean result.")
@@ -1233,7 +1274,7 @@ class Bot:
 
     async def set_my_description(self, description: str, *, language_code: str | None = None) -> bool:
         options = _telegram_language_options(self, language_code)
-        _check_admin_text(description, "description", 512, empty=True, nonblank=False)
+        _validate_profile_value(description, "description", telegram=False)
         result = await self._administrative_change("setMyDescription", description=description, **options)
         if not isinstance(result, bool):
             raise ResponseError("setMyDescription did not return a boolean result.")
@@ -1249,8 +1290,7 @@ class Bot:
 
     async def set_my_short_description(self, short_description: str, *, language_code: str | None = None) -> bool:
         options = _telegram_language_options(self, language_code)
-        limit = 120 if _webhook_platform(self) == "telegram" else 255
-        _check_admin_text(short_description, "short_description", limit, empty=True, nonblank=False)
+        _validate_profile_value(short_description, "short_description", telegram=_webhook_platform(self) == "telegram")
         result = await self._administrative_change("setMyShortDescription", short_description=short_description, **options)
         if not isinstance(result, bool):
             raise ResponseError("setMyShortDescription did not return a boolean result.")
@@ -1276,7 +1316,7 @@ class Bot:
             raise TypeError("commands must be a sequence of BotCommand or command mappings.")
         payload: list[dict[str, str]] = []
         for item in commands:
-            if telegram and len(payload) == 100:
+            if telegram and len(payload) == _TELEGRAM_COMMAND_MENU_MAX:
                 raise ValueError("Telegram command menus accept at most 100 commands.")
             if isinstance(item, BotCommand):
                 name, description = item.command, item.description
@@ -1288,16 +1328,7 @@ class Bot:
                 raise TypeError("Each command must be a BotCommand or a mapping.")
             if not isinstance(name, str) or not isinstance(description, str):
                 raise TypeError("Command names and descriptions must be strings.")
-            if telegram:
-                if re.fullmatch(r"[a-z0-9_]{1,32}", name) is None:
-                    raise ValueError("Telegram command names must contain 1–32 lowercase ASCII letters, digits, or underscores.")
-            elif (not 2 <= len(name) <= 32 or not name.isascii()
-                  or not all(char.isalnum() or char == "_" for char in name)):
-                raise ValueError("Command names must contain 2–32 ASCII letters, digits, or underscores.")
-            if not 1 <= len(description) <= 256 or not description.strip():
-                raise ValueError("Command descriptions must contain 1–256 characters and not be blank.")
-            if any(0xD800 <= ord(char) <= 0xDFFF for char in description):
-                raise ValueError("Command descriptions must contain valid Unicode.")
+            _validate_command_menu_entry(name, description, telegram=telegram)
             payload.append({"command": name, "description": description})
         result = await self.call("setMyCommands", commands=payload, **options)
         if not isinstance(result, bool):
@@ -1323,7 +1354,7 @@ class Bot:
         if not isinstance(result, list):
             raise ResponseError("getMyCommands did not return a list of commands.")
         telegram = _webhook_platform(self) == "telegram"
-        if telegram and len(result) > 100:
+        if telegram and len(result) > _TELEGRAM_COMMAND_MENU_MAX:
             raise ResponseError("getMyCommands returned too many commands.")
         commands = []
         for item in result:
@@ -2118,6 +2149,41 @@ class Bot:
         result = await self._private_request("sendChatAction", params)
         if not isinstance(result, bool):
             raise ResponseError("sendChatAction did not return a boolean result.")
+        return result
+
+    async def send_message_draft(
+        self, chat_id: int, draft_id: int, text: str, *, message_thread_id: int | None = None,
+        can_stop: bool | None = None, keep_on_stop: bool | None = None,
+    ) -> bool:
+        """Show one temporary plain-text preview in a Telegram private chat.
+
+        Reuse a caller-owned nonzero draft ID for animated updates. This is
+        not a sent message; explicitly send the final response separately.
+        Stop requests are reported to the caller, not acted on by the SDK.
+        """
+        if _webhook_platform(self) != "telegram":
+            raise ValueError("Typed send_message_draft is available only for Telegram.")
+        _check_exact_id(chat_id, "chat_id")
+        if not 0 < chat_id < 2**52:
+            raise ValueError("A draft requires a positive bounded private chat ID.")
+        _check_exact_id(draft_id, "draft_id")
+        if draft_id == 0 or not -(2**63) <= draft_id < 2**63:
+            raise ValueError("draft_id must be nonzero and fit a signed 64-bit integer.")
+        if type(text) is not str:
+            raise TypeError("Draft text must be a plain string.")
+        _check_admin_text(text, "draft text", 4096, empty=True, nonblank=False)
+        params: dict[str, Any] = {"chat_id": chat_id, "draft_id": draft_id, "text": text}
+        if message_thread_id is not None:
+            _check_native_positive_id(message_thread_id, "message_thread_id")
+            # The upstream forum-topic parser uses a signed 32-bit value.
+            # Do not let an oversized ID truncate into another destination.
+            if message_thread_id >= 2**31:
+                raise ValueError("Draft topic ID must fit a positive signed 32-bit integer.")
+            params["message_thread_id"] = message_thread_id
+        params.update(_draft_stop_options(can_stop, keep_on_stop))
+        result = await self._private_request("sendMessageDraft", params)
+        if type(result) is not bool:
+            raise ResponseError("sendMessageDraft did not return a boolean result.")
         return result
 
     async def send_message(

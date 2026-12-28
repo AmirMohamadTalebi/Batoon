@@ -10,10 +10,15 @@ from pathlib import Path
 from .offset_store import _sqlite_file_path
 from .state import (
     ConditionalClearStateStore, ConversationState, InspectingStateStore, MergingTransitionStateStore,
+    MatchingTransitionStateStore, MatchingUpdateStateStore, MatchingClearStateStore,
+    RevisionedDraft, RevisionedDraftStateStore, RevisingDraftStateStore,
     PruningTransitionStateStore, RemovingStateStore, TakenStateData, TakingTransitionStateStore,
     TransitionStateStore, UpdatingStateStore, _encode_data,
     _encode_state, _merge_transition_data, _prepare_prune_transition, _prepare_removal, _prepare_update,
+    _GuardData, _matches_expected_data, _prepare_matching_transition, _prepare_matching_update, _prepare_expected_data,
     _prune_transition_record, _take_transition_record,
+    _prepare_revisioned_open, _create_revisioned_draft, _resume_revisioned_draft,
+    _prepare_revisioned_edit, _edit_revisioned_draft,
     _remove_keys, _state_key, _StateData, _transition_data, _validate_json, _validate_state_name,
 )
 
@@ -47,6 +52,8 @@ def _decode_object(items: list[tuple[str, object]]) -> dict[str, object]:
 class SQLiteStateStore(
     InspectingStateStore, TransitionStateStore, MergingTransitionStateStore, UpdatingStateStore,
     RemovingStateStore, ConditionalClearStateStore, PruningTransitionStateStore, TakingTransitionStateStore,
+    MatchingTransitionStateStore, MatchingUpdateStateStore, MatchingClearStateStore, RevisionedDraftStateStore,
+    RevisingDraftStateStore,
 ):
     """Persist one project's conversation state in an explicit local SQLite file."""
 
@@ -81,6 +88,14 @@ class SQLiteStateStore(
         _validate_state_name(expected)
         return await asyncio.to_thread(self._clear_if, key, expected)
 
+    async def clear_match(
+        self, chat_id: int, user_id: int, expected: str, *, expected_data: _GuardData,
+    ) -> bool:
+        key = self._key(chat_id, user_id)
+        _validate_state_name(expected)
+        guard = _prepare_expected_data(expected_data)
+        return await asyncio.to_thread(self._clear_match, key, expected, guard)
+
     async def transition(
         self, chat_id: int, user_id: int, expected: str | None, new_state: str, *,
         data: _StateData | None = None,
@@ -89,6 +104,22 @@ class SQLiteStateStore(
         name, encoded = _transition_data(expected, new_state, data)
         return await asyncio.to_thread(self._transition, key, expected, name, encoded)
 
+    async def open_revisioned(
+        self, chat_id: int, user_id: int, stage: str, *, revision_key: str = "revision",
+        data: _StateData | None = None,
+    ) -> RevisionedDraft | None:
+        key = self._key(chat_id, user_id)
+        initial = _prepare_revisioned_open(stage, revision_key, data)
+        return await asyncio.to_thread(self._open_revisioned, key, stage, revision_key, initial)
+
+    async def revise_draft(
+        self, chat_id: int, user_id: int, stage: str, *, revision: int,
+        data: _StateData, revision_key: str = "revision",
+    ) -> RevisionedDraft | None:
+        key = self._key(chat_id, user_id)
+        edit = _prepare_revisioned_edit(stage, revision, revision_key, data)
+        return await asyncio.to_thread(self._revise_draft, key, stage, revision, revision_key, edit)
+
     async def transition_merge(
         self, chat_id: int, user_id: int, expected: str | None, new_state: str, *,
         data: _StateData | None = None,
@@ -96,6 +127,14 @@ class SQLiteStateStore(
         key = self._key(chat_id, user_id)
         name, encoded = _transition_data(expected, new_state, data)
         return await asyncio.to_thread(self._transition, key, expected, name, encoded, merge=True)
+
+    async def transition_match(
+        self, chat_id: int, user_id: int, expected: str, new_state: str, *,
+        expected_data: _GuardData, data: _StateData | None = None,
+    ) -> ConversationState | None:
+        key = self._key(chat_id, user_id)
+        name, guard, encoded = _prepare_matching_transition(expected, new_state, expected_data, data)
+        return await asyncio.to_thread(self._transition_match, key, expected, name, guard, encoded)
 
     async def transition_prune(
         self, chat_id: int, user_id: int, expected: str, new_state: str, *,
@@ -119,6 +158,14 @@ class SQLiteStateStore(
         key = self._key(chat_id, user_id)
         patch = _prepare_update(data, expected)
         return await asyncio.to_thread(self._update_data, key, patch, expected)
+
+    async def update_match(
+        self, chat_id: int, user_id: int, expected: str, *,
+        expected_data: _GuardData, data: _StateData,
+    ) -> ConversationState | None:
+        key = self._key(chat_id, user_id)
+        guard, patch = _prepare_matching_update(expected, expected_data, data)
+        return await asyncio.to_thread(self._update_match, key, expected, guard, patch)
 
     async def remove_data(
         self, chat_id: int, user_id: int, *keys: str, expected: str | None = None,
@@ -229,6 +276,39 @@ class SQLiteStateStore(
             DO UPDATE SET state = excluded.state, data = excluded.data
         """, (*key, state, encoded))
 
+    def _open_revisioned(
+        self, key: _RecordKey, stage: str, revision_key: str, initial: _StateData,
+    ) -> RevisionedDraft | None:
+        # Resume is a read of one transactionally validated existing snapshot.
+        # It does not need to reserve SQLite's single writer. _peek starts a
+        # read transaction and validates the same schema and triggers before
+        # reading. A missing record is NOT permission to create: the writer
+        # path rechecks under BEGIN IMMEDIATE before drawing a revision.
+        existing = self._peek(key)
+        if existing is not None:
+            return _resume_revisioned_draft(existing, stage, revision_key)
+        with self._connect(write=True) as db:
+            current = self._read(db, key)
+            if current is not None:
+                return _resume_revisioned_draft(current, stage, revision_key)
+            encoded, receipt = _create_revisioned_draft(stage, revision_key, initial)
+            self._write(db, key, stage, encoded)
+            return receipt
+
+    def _revise_draft(
+        self, key: _RecordKey, stage: str, revision: int, revision_key: str, edit: _StateData,
+    ) -> RevisionedDraft | None:
+        with self._connect(write=True) as db:
+            current = self._read(db, key)
+            if current is None:
+                return None
+            revised = _edit_revisioned_draft(current, stage, revision, revision_key, edit)
+            if revised is None:
+                return None
+            encoded, receipt = revised
+            self._write(db, key, stage, encoded)
+            return receipt
+
     def _transition(
         self, key: _RecordKey, expected: str | None, state: str, encoded: str, *, merge: bool = False,
     ) -> bool:
@@ -240,6 +320,20 @@ class SQLiteStateStore(
                 encoded = _merge_transition_data(current.data, encoded)
             self._write(db, key, state, encoded)
             return True
+
+    def _transition_match(
+        self, key: _RecordKey, expected: str, state: str, guard: _GuardData, encoded: str,
+    ) -> ConversationState | None:
+        # Keep the stage/data comparison and replacement under the existing
+        # SQLite writer reservation. No schema migration or external side effect.
+        with self._connect(write=True) as db:
+            current = self._read(db, key)
+            if (current is None or current.state != expected
+                    or not _matches_expected_data(current.data, guard)):
+                return None
+            merged = _merge_transition_data(current.data, encoded)
+            self._write(db, key, state, merged)
+            return ConversationState(state, json.loads(merged))
 
     def _transition_prune(
         self, key: _RecordKey, expected: str, state: str, patch: _StateData, removal: frozenset[str],
@@ -278,6 +372,18 @@ class SQLiteStateStore(
             self._write(db, key, current.state, _encode_data(merged))
             return ConversationState(current.state, merged)
 
+    def _update_match(
+        self, key: _RecordKey, expected: str, guard: _GuardData, patch: _StateData,
+    ) -> ConversationState | None:
+        with self._connect(write=True) as db:
+            current = self._read(db, key)
+            if (current is None or current.state != expected
+                    or not _matches_expected_data(current.data, guard)):
+                return None
+            merged = {**current.data, **patch}
+            self._write(db, key, expected, _encode_data(merged))
+            return ConversationState(expected, merged)
+
     def _remove_data(
         self, key: _RecordKey, removal: frozenset[str], expected: str | None,
     ) -> ConversationState | None:
@@ -308,5 +414,14 @@ class SQLiteStateStore(
         with self._connect(write=True) as db:
             current = self._read(db, key)
             if current is None or current.state != expected:
+                return False
+            return self._delete(db, key)
+
+
+    def _clear_match(self, key: _RecordKey, expected: str, guard: _GuardData) -> bool:
+        with self._connect(write=True) as db:
+            current = self._read(db, key)
+            if (current is None or current.state != expected
+                    or not _matches_expected_data(current.data, guard)):
                 return False
             return self._delete(db, key)

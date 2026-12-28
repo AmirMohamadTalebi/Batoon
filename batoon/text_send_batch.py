@@ -1,6 +1,7 @@
 """Explicit, local progress for one sequential text-send attempt."""
 from __future__ import annotations
 
+from collections import deque
 from dataclasses import dataclass, field
 from threading import Lock
 from typing import Literal, NoReturn, Self
@@ -14,6 +15,72 @@ TextSendBatchPhase = Literal["idle", "sending", "complete", "uncertain"]
 _MAX_PARTS = 64
 _MAX_CODEPOINTS = 65536
 _MAX_UTF8_BYTES = 256 * 1024
+
+
+def _nonblank_partition(
+    text: str, *, max_chars: int, max_utf8_bytes: int | None, max_utf16_units: int | None,
+) -> tuple[str, ...] | None:
+    """Find a bounded lossless sendable partition of already validated text.
+
+    For each end, a sliding window gives the smallest feasible start under
+    every Unicode budget. The most recent non-whitespace character gives
+    the largest start that makes the part nonblank. Both bounds move only
+    forward. A monotonic deque keeps the least number of prior parts in
+    that interval, yielding a minimum-count partition in O(n) time and
+    O(n) storage, capped at the existing 65,536-character input limit.
+    """
+    if not text.strip():
+        return None
+
+    def widths(char: str) -> tuple[int, int]:
+        scalar = ord(char)
+        return (1 if scalar <= 0x7F else 2 if scalar <= 0x7FF else 3 if scalar <= 0xFFFF else 4,
+                1 if scalar <= 0xFFFF else 2)
+
+    length = len(text)
+    unreachable = _MAX_PARTS + 1
+    counts = [unreachable] * (length + 1)
+    previous = [-1] * (length + 1)
+    counts[0] = 0
+    eligible: deque[int] = deque()
+    left = next_candidate = used_bytes = used_units = 0
+    for end, char in enumerate(text, 1):
+        byte_width, unit_width = widths(char)
+        used_bytes += byte_width
+        used_units += unit_width
+        while (end - left > max_chars
+               or (max_utf8_bytes is not None and used_bytes > max_utf8_bytes)
+               or (max_utf16_units is not None and used_units > max_utf16_units)):
+            byte_width, unit_width = widths(text[left])
+            used_bytes -= byte_width
+            used_units -= unit_width
+            left += 1
+        # Each possible start is added once when a new nonblank character
+        # makes it eligible. Equal-cost ties use the later cut.
+        if not char.isspace():
+            while next_candidate < end:
+                candidate = next_candidate
+                next_candidate += 1
+                if candidate < left or counts[candidate] >= _MAX_PARTS:
+                    continue
+                while eligible and counts[eligible[-1]] >= counts[candidate]:
+                    eligible.pop()
+                eligible.append(candidate)
+        while eligible and eligible[0] < left:
+            eligible.popleft()
+        if eligible:
+            start = eligible[0]
+            counts[end] = counts[start] + 1
+            previous[end] = start
+    if counts[length] > _MAX_PARTS:
+        return None
+    parts: list[str] = []
+    end = length
+    while end:
+        start = previous[end]
+        parts.append(text[start:end])
+        end = start
+    return tuple(reversed(parts))
 
 
 def _address_id(value: object) -> int:
@@ -172,9 +239,12 @@ class TextSendBatch:
         """Prepare losslessly split text for a later explicit send attempt.
 
         Use caller-chosen Unicode budgets, not service-size limits. The
-        existing batch requires 1..64 nonblank chunks: empty input, too many
-        parts or any whitespace-only chunk rejects the whole plan. Nothing
-        is trimmed or discarded, and no markup or grapheme guarantee is made.
+        batch requires 1..64 nonblank chunks. When the ordinary native
+        split creates whitespace-only parts, try a bounded, lossless
+        nonblank partition under those same limits. Existing accepted
+        splits remain unchanged. Reject if no sendable partition exists;
+        nothing is trimmed or discarded, and no markup or grapheme
+        guarantee is made.
         """
         if type(bot) is not Bot:
             raise TypeError("TextSendBatch requires a native Bot.")
@@ -185,6 +255,15 @@ class TextSendBatch:
             raise ValueError("Telegram text send batch reply_to_message_id must be positive.")
         parts = split_text(text, max_chars=max_chars, max_utf8_bytes=max_utf8_bytes,
                            max_utf16_units=max_utf16_units)
+        # Preserve ordinary accepted plans, existing rejection order when
+        # no fallback exists, and the legacy subclass construction seam.
+        if cls is TextSendBatch and any(not part.strip() for part in parts):
+            balanced = _nonblank_partition(
+                text, max_chars=max_chars, max_utf8_bytes=max_utf8_bytes,
+                max_utf16_units=max_utf16_units,
+            )
+            if balanced is not None:
+                parts = balanced
         if reply is None:
             return cls(bot, chat_id=chat, texts=parts, thread_id=topic)
         return cls(bot, chat_id=chat, texts=parts, thread_id=topic, reply_to_message_id=reply)

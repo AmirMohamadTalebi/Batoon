@@ -9,6 +9,7 @@ from typing import Literal, NoReturn
 from .models import CallbackQuery, Chat, Message, Update, _context_message_coordinates, _telegram_identity_raw
 
 _AdmissionStatus = Literal["permitted", "limited", "no_current_actor", "capacity"]
+_BudgetStatus = Literal["permitted", "limited", "capacity"]
 _SECOND = 1_000_000_000
 
 
@@ -65,6 +66,17 @@ class MessageRateDecision:
 
     def __setstate__(self, state: object) -> None:
         raise TypeError("Rate gate decisions cannot be restored.")
+
+
+@dataclass(frozen=True, slots=True)
+class MessageRateBudget:
+    """Detached local rate budget; never a reservation, service quota or permission."""
+
+    status: _BudgetStatus
+    limit: int
+    used: int | None
+    remaining: int | None
+    next_expiry_after_seconds: int | None
 
 
 class MessageRateGate:
@@ -267,6 +279,19 @@ class MessageRateGate:
                 return MessageRateDecision._create("capacity")
             return MessageRateDecision._create("permitted")
         cutoff = now - self._window_ns
+        # The public writer only appends in monotonic order after expiring
+        # old entries and checking the cap. A full deque is limited only if
+        # its oldest entry is still live; any expiry frees at least one slot.
+        if type(events) is deque:
+            count = len(events)
+            if count <= self._max_events:
+                if count == self._max_events and events[0] > cutoff:
+                    remaining = events[0] + self._window_ns - now
+                    return MessageRateDecision._create("limited", (remaining + _SECOND - 1) // _SECOND)
+                return MessageRateDecision._create("permitted")
+        # Defensive compatibility for an overlength or custom private
+        # replacement. Preserve the old traversal rather than infer its
+        # ordering or invoke its length/index hooks.
         live = 0
         oldest: int | None = None
         for stamp in events:
@@ -278,6 +303,48 @@ class MessageRateGate:
             remaining = oldest + self._window_ns - now
             return MessageRateDecision._create("limited", (remaining + _SECOND - 1) // _SECOND)
         return MessageRateDecision._create("permitted")
+
+    def inspect_budget(self, *, chat_id: int, user_id: int) -> MessageRateBudget:
+        """Read counts and the earliest live admission's local expiry estimate.
+
+        Does not allocate a key, prune, consume, or advance the clock watermark.
+        Expiry is rounded up; a permitted snapshot can still admit now. For a
+        missing key blocked by capacity, counts/expiry are unknown, not zero
+        quota. Caller-known identifiers do not authenticate the actor.
+        """
+        key = (_identifier(chat_id), _identifier(user_id))
+        now = _read_clock(self._watermark)
+        events = self._events.get(key)
+        limit = self._max_events
+        if events is None:
+            if len(self._events) >= self._max_keys:
+                return MessageRateBudget("capacity", limit, None, None, None)
+            return MessageRateBudget("permitted", limit, 0, limit, None)
+        cutoff = now - self._window_ns
+        live = 0
+        oldest: int | None = None
+        if type(events) is not deque or len(events) > limit:
+            # Defensive private replacement: match inspect's old traversal;
+            # public writes cannot produce this state.
+            for stamp in events:
+                if stamp > cutoff:
+                    live += 1
+                    if oldest is None:
+                        oldest = stamp
+        elif events and events[0] > cutoff:
+            live, oldest = len(events), events[0]
+        elif events and events[-1] > cutoff:
+            # All-live/all-expired are constant time. Only a mixed window
+            # needs traversal; monotonic order lets us stop at first expiry.
+            for stamp in reversed(events):
+                if stamp <= cutoff:
+                    break
+                live += 1
+                oldest = stamp
+        remaining = max(0, limit - live)
+        expiry = ((oldest + self._window_ns - now + _SECOND - 1) // _SECOND
+                  if oldest is not None else None)
+        return MessageRateBudget("permitted" if remaining else "limited", limit, live, remaining, expiry)
 
     def prune(self) -> int:
         """Remove expired admissions and empty actor keys; return removed key count."""

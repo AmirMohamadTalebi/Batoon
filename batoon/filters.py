@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections.abc import Callable
 from inspect import CO_VARARGS, CORO_CREATED, getcoroutinestate, isawaitable
 from types import AsyncGeneratorType, CoroutineType, FunctionType, GeneratorType, MethodType
@@ -178,6 +179,39 @@ class _TextFilter(MessageFilter):
         if type(ignore_case) is not bool:
             raise TypeError("ignore_case must be a boolean.")
 
+        # Only small immutable built-in patterns can be folded eagerly. Retain
+        # the originals for custom incoming content, whose folded result may
+        # observe the identity or evaluation order of freshly folded patterns.
+        if ignore_case and all(
+            pattern is None or (type(pattern) is str and len(pattern) <= 256)
+            for pattern in (value, contains, starts_with, ends_with)
+        ):
+            folded_value = value.casefold() if value is not None else None
+            folded_contains = contains.casefold() if contains is not None else None
+            folded_start = starts_with.casefold() if starts_with is not None else None
+            folded_end = ends_with.casefold() if ends_with is not None else None
+
+            def matches_folded(message: Message) -> bool:
+                content = self._get_value(message)
+                if not isinstance(content, str):
+                    return False
+                actual = content.casefold()
+                if type(content) is not str:
+                    return (
+                        (value is None or actual == value.casefold())
+                        and (contains is None or contains.casefold() in actual)
+                        and (starts_with is None or actual.startswith(starts_with.casefold()))
+                        and (ends_with is None or actual.endswith(ends_with.casefold()))
+                    )
+                return (
+                    (folded_value is None or actual == folded_value)
+                    and (folded_contains is None or folded_contains in actual)
+                    and (folded_start is None or actual.startswith(folded_start))
+                    and (folded_end is None or actual.endswith(folded_end))
+                )
+
+            return MessageFilter(matches_folded)
+
         def normalize(text: str) -> str:
             return text.casefold() if ignore_case else text
 
@@ -198,6 +232,34 @@ class _TextFilter(MessageFilter):
 
 text = _TextFilter(lambda message: message.text)
 caption = _TextFilter(lambda message: message.caption)
+
+# This opt-in predicate deliberately uses raw field presence, not successful
+# decoding: malformed non-None media/service payloads must not trigger replies.
+# Keep the AutoBatoon standalone ordinary-text policy exactly in this SDK filter.
+_ORDINARY_TEXT_EXCLUDED = tuple((
+    "photo video document audio voice animation sticker video_note caption media_group_id "
+    "contact location venue poll dice game web_app_data invoice successful_payment "
+    "new_chat_members left_chat_member forum_topic_created new_chat_title new_chat_photo "
+    "delete_chat_photo pinned_message group_chat_created supergroup_chat_created "
+    "channel_chat_created forum_topic_closed forum_topic_reopened forum_topic_edited "
+    "migrate_to_chat_id migrate_from_chat_id"
+).split())
+
+
+def _ordinary_text_matches(message: Message) -> bool:
+    """Match bounded nonblank, non-command ordinary text only."""
+    raw = message.raw
+    if type(raw) is not dict or any(raw.get(key) is not None for key in _ORDINARY_TEXT_EXCLUDED):
+        return False
+    value = message.text
+    if not isinstance(value, str) or not value.strip() or value.startswith("/"):
+        return False
+    if any((unicodedata.category(ch) == "Cc" and ch not in "\r\n\t") or unicodedata.category(ch) == "Cs" for ch in value):
+        return False
+    return len(value.encode("utf-16-le")) <= 8192
+
+
+ordinary_text = MessageFilter(_ordinary_text_matches)
 
 
 class _TextOrCaptionFilter(MessageFilter):
@@ -256,6 +318,26 @@ def persian_text(expected: str) -> MessageFilter:
 
     def matches(message: Message) -> bool:
         return _persian_label(message.text) == normalized
+
+    return MessageFilter(matches)
+
+
+def persian_caption(expected: str) -> MessageFilter:
+    """Match a whole caption using only Arabic/Persian yeh and kaf equivalence.
+
+    The same two mappings and bounds as persian_text() apply. Do not inspect
+    ordinary message text, infer a media type, trim, fold case or rewrite the
+    caption. This is not authorization. Missing/invalid captions do not match.
+    Empty plain text is allowed.
+    """
+    if type(expected) is not str:
+        raise TypeError("persian_caption() requires a plain string.")
+    normalized = _persian_label(expected)
+    if normalized is None:
+        raise ValueError("persian_caption() requires bounded, valid UTF-8 text.")
+
+    def matches(message: Message) -> bool:
+        return _persian_label(message.caption) == normalized
 
     return MessageFilter(matches)
 
@@ -897,6 +979,41 @@ def reply_to_id(message_id: int, *, chat_id: int, thread_id: int | None = None) 
     return MessageFilter(matches)
 
 
+def reply_quote(
+    quote: str | None = None, *, manual_only: bool = False,
+    require_original_match: bool = False,
+) -> MessageFilter:
+    """Match an ordinary Telegram reply with a reported selected-text quote.
+
+    A configured quote is an exact, case-sensitive text comparison; None
+    accepts any supported quote. Optional flags require a reported manual
+    selection or an exact local match in the attached original text. Neither
+    condition proves authenticity, freshness, sender identity or permission.
+    """
+    if quote is not None:
+        if type(quote) is not str:
+            raise TypeError("reply_quote expects a string or None.")
+        if not 1 <= len(quote) <= 1024:
+            raise ValueError("reply_quote text must contain 1 to 1024 characters.")
+        try:
+            quote.encode("utf-8")
+        except UnicodeError:
+            raise ValueError("reply_quote text must be valid Unicode.") from None
+    if type(manual_only) is not bool or type(require_original_match) is not bool:
+        raise TypeError("reply_quote flags must be booleans.")
+
+    def matches(message: Message) -> bool:
+        if type(message) is not Message:
+            return False
+        info = message.reply_quote_info
+        return (info is not None
+                and (quote is None or info.text == quote)
+                and (not manual_only or info.is_manual)
+                and (not require_original_match or info.matches_reported_original is True))
+
+    return MessageFilter(matches)
+
+
 def reply_to_current_sender(*, same_thread: bool = False) -> MessageFilter:
     """Match a same-chat reply to a message with the same reported user sender.
 
@@ -975,6 +1092,7 @@ class _MediaFilter(MessageFilter):
         caption: str | None = None, title: str | None = None,
         sticker_type: str | None = None, require_typed: bool = False,
         file_name_ends_with: str | None = None, ignore_file_name_case: bool = False,
+        any_variant: bool = False,
     ) -> MessageFilter:
         """Match media metadata; optionally require the corresponding typed attachment.
 
@@ -983,6 +1101,10 @@ class _MediaFilter(MessageFilter):
         attachment model. This does not download the file, validate its contents
         or establish that the remote file is available. The existing choice of
         photo variant and animation/document arbitration still apply.
+        Only photo with any_variant=True checks all usable reported variants;
+        one variant must satisfy every supplied metadata condition. Unknown
+        size cannot satisfy size bounds. No variant is returned or downloaded;
+        a match is not proof of actual transfer size.
 
         file_name_ends_with matches a literal suffix, not a path or verified
         extension. ignore_file_name_case explicitly casefolds both the exact
@@ -991,6 +1113,10 @@ class _MediaFilter(MessageFilter):
         at 4096 code points and 16 KiB, without trimming or inspecting files.
         They do not prove a file's content, format, or safety.
         """
+        if type(any_variant) is not bool:
+            raise TypeError("Media filter any_variant must be a boolean.")
+        if any_variant and self._field != "photo":
+            raise ValueError("Media filter any_variant is only supported for photo.")
         if type(require_typed) is not bool:
             raise TypeError("Media filter require_typed must be a boolean.")
         if type(ignore_file_name_case) is not bool:
@@ -1038,15 +1164,7 @@ class _MediaFilter(MessageFilter):
             # default exact-only comparisons continue to use raw equality.
             equalities["file_name"] = None
 
-        def matches(message: Message) -> bool:
-            data = self._get_media(message)
-            if data is None or (caption is not None and message.caption != caption):
-                return False
-            # Photo selection above already uses _photo_items(), the same
-            # validated source as Message.photo; for other kinds use the typed
-            # model corresponding to the already-selected raw attachment.
-            if require_typed and self._field != "photo" and getattr(message, self._field) is None:
-                return False
+        def matches_data(data: dict[str, Any]) -> bool:
             for key, low, high in bounds:
                 if low is None and high is None:
                     continue
@@ -1066,6 +1184,23 @@ class _MediaFilter(MessageFilter):
                 if expected_suffix is not None and not actual.endswith(expected_suffix):
                     return False
             return all(data.get(key) == value for key, value in equalities.items() if value is not None)
+
+        def matches(message: Message) -> bool:
+            if any_variant:
+                candidates = iter(message._photo_items())
+                first = next(candidates, None)
+                if first is None or (caption is not None and message.caption != caption):
+                    return False
+                return matches_data(first) or any(matches_data(data) for data in candidates)
+            data = self._get_media(message)
+            if data is None or (caption is not None and message.caption != caption):
+                return False
+            # Photo selection above already uses _photo_items(), the same
+            # validated source as Message.photo; for other kinds use the typed
+            # model corresponding to the already-selected raw attachment.
+            if require_typed and self._field != "photo" and getattr(message, self._field) is None:
+                return False
+            return matches_data(data)
 
         return MessageFilter(matches)
 

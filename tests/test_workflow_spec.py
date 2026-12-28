@@ -233,7 +233,70 @@ class WorkflowSpecTests(unittest.TestCase):
                               side_effect=bt.FilterSpec.compile) as compile_rule:
                 report = spec.check_cases((sample("x"), 1, action), (sample("x"), 1, action))
             self.assertTrue(report.ok)
-            self.assertEqual(compile_rule.call_count, 2)
+            self.assertEqual(compile_rule.call_count, 1)
+
+    def test_check_cases_compiles_each_reached_rule_once_at_max_batch_size(self):
+        action = bt.ActionSpec.reply_text("x")
+        rules = [(bt.FilterSpec.text_exact(f"target-{i}"), action) for i in range(16)]
+        spec = bt.WorkflowSpec.from_rules(*rules)
+        # Distinct text, order, and expected rule prevent a cached result from
+        # passing; every case must evaluate the matching predicates afresh.
+        cases = tuple((sample(f"target-{i % 16}"), i % 16 + 1, action) for i in range(64))
+        original = bt.FilterSpec.compile
+        with patch.object(bt.FilterSpec, "compile", autospec=True, side_effect=original) as compile_rule:
+            report = spec.check_cases(*cases)
+            self.assertEqual((report.total, report.passed, report.mismatches), (64, 64, ()))
+            self.assertEqual([call.args[0] for call in compile_rule.call_args_list],
+                             [condition for condition, _ in rules])
+            # No across-call cache, even on the same immutable workflow.
+            report_again = spec.check_cases(*cases)
+            self.assertEqual(report_again, report)
+            self.assertEqual(compile_rule.call_count, 32)
+
+    def test_check_cases_caches_by_position_even_for_equal_conditions(self):
+        condition = bt.FilterSpec.text_exact("miss")
+        action = bt.ActionSpec.reply_text("x")
+        spec = bt.WorkflowSpec.from_rules(*((condition, action) for _ in range(16)))
+        original = bt.FilterSpec.compile
+        with patch.object(bt.FilterSpec, "compile", autospec=True, side_effect=original) as compile_rule:
+            # Worst-case all positions are reached for every case: at most 16
+            # compilations, not 16 * 64. Equal descriptions remain separate rules.
+            report = spec.check_cases(*((sample(None), None, None) for _ in range(64)))
+            self.assertTrue(report.ok)
+            self.assertEqual(compile_rule.call_count, 16)
+
+    def test_check_cases_failed_compile_does_not_evaluate_later_rules_or_persist_cache(self):
+        action = bt.ActionSpec.reply_text("x")
+        first = bt.FilterSpec.text_exact("first")
+        second = bt.FilterSpec.text_exact("second")
+        final = bt.FilterSpec.chat_type("private")
+        spec = bt.WorkflowSpec.from_rules((first, action), (second, action), (final, action))
+        original = bt.FilterSpec.compile
+        calls = []
+        def fail_second(condition):
+            calls.append(condition)
+            if condition == second:
+                raise RuntimeError("compile failure")
+            return original(condition)
+        with patch.object(bt.FilterSpec, "compile", autospec=True, side_effect=fail_second):
+            with self.assertRaisesRegex(RuntimeError, "compile failure"):
+                spec.check_cases((sample("first"), 1, action), (sample("second"), 2, action))
+            self.assertEqual(calls, [first, second])
+        with patch.object(bt.FilterSpec, "compile", autospec=True, side_effect=original) as compile_rule:
+            self.assertTrue(spec.check_cases((sample("unknown"), 3, action)).ok)
+            self.assertEqual([call.args[0] for call in compile_rule.call_args_list], [first, second, final])
+
+    def test_check_cases_does_not_share_cache_with_single_sample_methods(self):
+        condition = bt.FilterSpec.text_exact("x")
+        action = bt.ActionSpec.reply_text("x")
+        spec = bt.WorkflowSpec.from_rules((condition, action))
+        original = bt.FilterSpec.compile
+        with patch.object(bt.FilterSpec, "compile", autospec=True, side_effect=original) as compile_rule:
+            self.assertTrue(spec.check_cases((sample("x"), 1, action), (sample(None), None, None)).ok)
+            self.assertEqual(compile_rule.call_count, 1)
+            self.assertEqual(spec.preview(sample("x"))["matched_rule"], 1)
+            self.assertEqual(spec.matching_rules(sample("x")), (1,))
+            self.assertEqual(compile_rule.call_count, 3)
 
     def test_check_case_report_immutable_and_detached(self):
         action = bt.ActionSpec.reply_text("expected")

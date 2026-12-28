@@ -8,7 +8,8 @@ from pathlib import Path
 import re
 import stat
 import sys
-from typing import NoReturn, TypedDict
+import warnings
+from typing import Literal, NoReturn, TypedDict
 
 
 _STARTER_TOKEN_VARIABLE = re.compile(r"[A-Z][A-Z0-9_]{0,53}_BOT_TOKEN")
@@ -188,6 +189,7 @@ _PROJECT_CHECK_GUIDE = """\
 - لینوکس و macOS، Bash: `'../.venv/bin/python' -I -m batoon project-check{options}`
 
 اگر محیط مجازی جای دیگری است، مسیر پایتون را مثل فرمان‌های بالا اصلاح کنید. نتیجهٔ سالم فقط چیدمان فایل‌ها را تأیید می‌کند، نه صحت کد یا توکن.
+اگر هنگام import خطا می‌گیرید، به همان فرمان‌های بالا گزینه‌های `--check-import-shadowing --check-httpx-shadowing` را اضافه کنید. فقط نام‌های ثابت `batoon.py`، `batoon/__init__.py`، `httpx.py` و `httpx/__init__.py` در پوشهٔ پروژه از نظر احتمال تداخل یا وضعیت نامطمئن بررسی می‌شوند؛ هیچ ماژول محلی import نمی‌شود و نتیجهٔ سالم، مسیر واقعی import را تضمین نمی‌کند.
 """
 
 _SQLITE_GUIDE = """\
@@ -339,6 +341,15 @@ def _init_project(
             "از توکن بله استفاده نکنید. Batoon وب‌هوک یا ربات تلگرام را خودکار ایجاد نمی‌کند.\n\n## چه فایل‌هایی داریم؟",
             1,
         )
+        doctor_options = " --platform telegram" + (f" --env {variable}" if variable is not None else "")
+        readme += (
+            "\n## بررسی آفلاین تنظیم توکن تلگرام\n\n"
+            "اگر ربات اجرا نشد، در همان ترمینال و با همان پایتونی که Batoon روی آن نصب است، "
+            f"به‌جای اجرای bot.py فرمان `python -I -m batoon doctor{doctor_options} --check-token-format` را اجرا کنید. "
+            "اگر مسیر پایتون شما متفاوت است، python را با مسیر همان مفسر جایگزین کنید. "
+            "فقط متغیر توکن انتخاب‌شده و قالب محلی آن بررسی می‌شود؛ "
+            "توکن نمایش داده نمی‌شود و هیچ درخواست شبکه‌ای انجام نمی‌شود. معتبر بودن توکن یا تعلق آن به تلگرام را ثابت نمی‌کند.\n"
+        )
         bot_test = bot_test.replace(
             'bt.Bot("synthetic-starter-test-token", http_client=http)',
             'bt.Bot("synthetic-starter-test-token", http_client=http, platform="telegram")',
@@ -422,29 +433,236 @@ def _shadow_candidate(path: Path) -> str:
     return "potential" if status in {"present", "empty"} else status
 
 
-def _import_shadowing(path: Path, directory: str) -> _ShadowReport:
+def _import_shadowing(
+    path: Path, directory: str, *, name: Literal["batoon", "httpx"] = "batoon",
+) -> _ShadowReport:
     package_directory = "not_checked"
     module = package = "not_checked"
     if directory == "present":
-        module = _shadow_candidate(path / "batoon.py")
-        package_directory = _layout_status(path / "batoon", directory=True)
+        module = _shadow_candidate(path / f"{name}.py")
+        package_directory = _layout_status(path / name, directory=True)
         if package_directory == "present":
             # Never inspect the child through an observed symlink, junction,
             # unknown or non-directory parent.
-            package = _shadow_candidate(path / "batoon" / "__init__.py")
+            package = _shadow_candidate(path / name / "__init__.py")
         elif package_directory == "missing":
             package = "missing"
     return {
         "ok": module == package == "missing",
         "package_directory": package_directory,
-        "candidates": {"batoon.py": module, "batoon/__init__.py": package},
+        "candidates": {f"{name}.py": module, f"{name}/__init__.py": package},
+    }
+
+
+# Opt-in starter syntax inspection. Keep the default layout check metadata-only.
+_STARTER_SOURCE_MAX_BYTES = 256 * 1024
+_STARTER_CODING_COOKIE = re.compile(br"^[ \t\f]*#.*?coding[:=][ \t]*([-\w.]+)")
+_STARTER_BLANK_LINE = re.compile(br"^[ \t\f]*(?:[#\r\n]|$)")
+
+
+class _SyntaxFileReport(TypedDict):
+    status: str
+    line: int | None
+    column: int | None
+
+
+class _SyntaxReport(TypedDict):
+    ok: bool
+    files: dict[str, _SyntaxFileReport]
+
+
+def _syntax_status(status: str, line: int | None = None, column: int | None = None) -> _SyntaxFileReport:
+    return {"status": status, "line": line, "column": column}
+
+
+def _ordinary_entry(entry: os.stat_result, *, directory: bool = False) -> bool:
+    attributes = getattr(entry, "st_file_attributes", 0)
+    return not (attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT or stat.S_ISLNK(entry.st_mode)) and (
+        stat.S_ISDIR(entry.st_mode) if directory else stat.S_ISREG(entry.st_mode)
+    )
+
+
+def _same_entry(left: os.stat_result, right: os.stat_result, *, directory: bool = False) -> bool:
+    # Do not assume a zero/unknown file identifier can prove identity.
+    return (
+        _ordinary_entry(left, directory=directory) and _ordinary_entry(right, directory=directory)
+        and left.st_ino > 0 and left.st_ino == right.st_ino and left.st_dev == right.st_dev
+    )
+
+
+def _same_source(left: os.stat_result, right: os.stat_result) -> bool:
+    return _same_entry(left, right) and (
+        left.st_size, left.st_mtime_ns, left.st_ctime_ns
+    ) == (right.st_size, right.st_mtime_ns, right.st_ctime_ns)
+
+
+def _starter_source_snapshot(
+    root: Path, name: str, expected_root: os.stat_result, root_fd: int | None,
+) -> tuple[bytes | None, str]:
+    """Read one bounded, fixed child; never read observed links or nonregular files.
+
+    Where the platform supports directory-relative nofollow access, use the
+    opened directory as the anchor. Otherwise verify native metadata before
+    and after opening/reading. This is not a filesystem security sandbox.
+    """
+    child = root / name
+    flags = (os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
+             | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_CLOEXEC", 0)
+             | getattr(os, "O_NOINHERIT", 0))
+
+    def entry() -> os.stat_result:
+        return (os.stat(name, dir_fd=root_fd, follow_symlinks=False)
+                if root_fd is not None else child.lstat())
+
+    def root_unchanged() -> bool:
+        return _same_entry(expected_root, root.lstat(), directory=True)
+
+    try:
+        if not root_unchanged():
+            return None, "changed"
+        before = entry()
+        if not _ordinary_entry(before):
+            return None, "not_regular"
+        if before.st_ino <= 0:
+            return None, "unavailable"
+        if before.st_size <= 0:
+            return None, "empty"
+        if before.st_size > _STARTER_SOURCE_MAX_BYTES:
+            return None, "too_large"
+        fd = os.open(name, flags, dir_fd=root_fd) if root_fd is not None else os.open(child, flags)
+        try:
+            opened = os.fstat(fd)
+            if not _ordinary_entry(opened):
+                return None, "not_regular"
+            # Check the directory and actual file identity before reading
+            # any bytes, including on platforms without O_NOFOLLOW.
+            if not (_same_source(before, opened) and root_unchanged()
+                    and _same_source(opened, entry())):
+                return None, "changed"
+            data = bytearray()
+            while len(data) <= _STARTER_SOURCE_MAX_BYTES:
+                size = min(65536, _STARTER_SOURCE_MAX_BYTES + 1 - len(data))
+                chunk = os.read(fd, size)
+                if type(chunk) is not bytes or len(chunk) > size:
+                    return None, "unavailable"
+                if not chunk:
+                    break
+                data.extend(chunk)
+            if len(data) > _STARTER_SOURCE_MAX_BYTES:
+                return None, "too_large"
+            if (len(data) != opened.st_size or not _same_source(opened, os.fstat(fd))
+                    or not root_unchanged() or not _same_source(opened, entry())):
+                return None, "changed"
+            return bytes(data), "present"
+        finally:
+            os.close(fd)
+    except FileNotFoundError:
+        # The layout stage already saw this entry. Its disappearance is a
+        # change, not a clean missing optional test.
+        return None, "changed"
+    except (OSError, ValueError):
+        return None, "unavailable"
+
+
+def _starter_source_syntax(source: bytes) -> _SyntaxFileReport:
+    # Starter files are UTF-8. Never resolve a source-controlled codec name;
+    # reject unfamiliar coding declarations before calling the compiler.
+    bom = source.startswith(b"\xef\xbb\xbf")
+    body = source[3:] if bom else source
+    lines = re.split(br"\r\n|\r|\n", body, maxsplit=2)
+    cookie = _STARTER_CODING_COOKIE.match(lines[0])
+    if cookie is None and len(lines) > 1 and _STARTER_BLANK_LINE.match(lines[0]):
+        cookie = _STARTER_CODING_COOKIE.match(lines[1])
+    if cookie is not None:
+        encoding = cookie.group(1).lower().replace(b"_", b"-")
+        allowed = {b"utf-8", b"utf-8-sig"} if bom else {b"utf-8", b"utf8", b"utf-8-sig"}
+        if encoding not in allowed:
+            return _syntax_status("invalid_encoding")
+    try:
+        text = source.decode("utf-8-sig")
+    except UnicodeError:
+        return _syntax_status("invalid_encoding")
+    if not text.strip():
+        return _syntax_status("empty")
+    try:
+        # Use decoded text, a fixed synthetic filename and no warning
+        # output. Exceptions may carry a private source line: never print
+        # the exception, message, original path or source.
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            compile(text, "<batoon-starter>", "exec", dont_inherit=True, optimize=0)
+    except SyntaxError as error:
+        def coordinate(value: object) -> int | None:
+            return value if type(value) is int and 0 < value <= _STARTER_SOURCE_MAX_BYTES + 1 else None
+        return _syntax_status(
+            "indentation_error" if isinstance(error, IndentationError) else "syntax_error",
+            coordinate(error.lineno), coordinate(error.offset),
+        )
+    except (ValueError, OverflowError, RecursionError, MemoryError, SystemError):
+        return _syntax_status("unavailable")
+    return _syntax_status("ok")
+
+
+def _starter_syntax_report(
+    path: Path, directory: str, files: dict[str, str], required: tuple[str, ...],
+    expected_root: os.stat_result | None,
+) -> _SyntaxReport:
+    names = tuple(name for name in files if name.endswith(".py"))
+    reports = {name: _syntax_status(files[name]) for name in names}
+    root_fd: int | None = None
+    if directory == "present":
+        try:
+            root_entry = path.lstat()
+            if expected_root is None or not _same_entry(expected_root, root_entry, directory=True):
+                raise OSError
+            # POSIX directory anchoring/final nofollow: a directory or child
+            # replacement must not redirect a read. Windows falls back to
+            # the explicit reparse/identity checks in the snapshot helper.
+            if (os.open in os.supports_dir_fd and os.stat in os.supports_dir_fd
+                    and os.stat in os.supports_follow_symlinks
+                    and hasattr(os, "O_DIRECTORY") and hasattr(os, "O_NOFOLLOW")):
+                root_fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+                                  | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NONBLOCK", 0))
+                if not _same_entry(root_entry, os.fstat(root_fd), directory=True):
+                    raise OSError
+            for name in names:
+                if files[name] != "present":
+                    continue
+                source, status = _starter_source_snapshot(path, name, root_entry, root_fd)
+                reports[name] = _starter_source_syntax(source) if source is not None else _syntax_status(status)
+        except (OSError, ValueError):
+            for name in names:
+                if files[name] == "present":
+                    reports[name] = _syntax_status("unavailable")
+        finally:
+            if root_fd is not None:
+                try:
+                    os.close(root_fd)
+                except OSError:
+                    for name in names:
+                        if files[name] == "present":
+                            reports[name] = _syntax_status("unavailable")
+    return {
+        "ok": directory == "present" and all(
+            item["status"] == "ok" or (name not in required and item["status"] == "missing")
+            for name, item in reports.items()
+        ),
+        "files": reports,
     }
 
 
 def _project_check(
     path: Path, *, require_test: bool, as_json: bool, check_import_shadowing: bool = False,
-    require_webhook_example: bool = False,
+    require_webhook_example: bool = False, check_syntax: bool = False,
+    check_httpx_shadowing: bool = False,
 ) -> int:
+    # Only the opt-in source mode captures the original directory identity.
+    expected_root: os.stat_result | None = None
+    if check_syntax:
+        try:
+            expected_root = path.lstat()
+        except (OSError, ValueError):
+            pass
     directory = _layout_status(path, directory=True)
     names: tuple[str, ...] = ("bot.py", "README.md", ".gitignore", "test_bot.py")
     required: tuple[str, ...] = names if require_test else names[:-1]
@@ -463,6 +681,8 @@ def _project_check(
     if require_webhook_example:
         layout_ok = layout_ok and files["test_webhook_example.py"] in {"present", "missing"}
     shadow = _import_shadowing(path, directory) if check_import_shadowing else None
+    httpx_shadow = _import_shadowing(path, directory, name="httpx") if check_httpx_shadowing else None
+    syntax = _starter_syntax_report(path, directory, files, required, expected_root) if check_syntax else None
     if as_json:
         report: dict[str, object] = {
             "schema_version": 1,
@@ -473,6 +693,10 @@ def _project_check(
         }
         if shadow is not None:
             report["import_shadowing"] = shadow
+        if httpx_shadow is not None:
+            report["httpx_shadowing"] = httpx_shadow
+        if syntax is not None:
+            report["syntax_check"] = syntax
         print(json.dumps(report))
     else:
         print("Starter layout: " + ("ok" if layout_ok else "needs attention"))
@@ -480,7 +704,16 @@ def _project_check(
         for name, status in files.items():
             label = " (optional)" if name not in required else ""
             print(f"{name}{label}: {status}")
-        print("File layout only. No file contents or credentials were read; no project code was executed.")
+        if syntax is None:
+            print("File layout only. No file contents or credentials were read; no project code was executed.")
+        else:
+            print("Syntax check: " + ("ok" if syntax["ok"] else "needs attention"))
+            for name, item in syntax["files"].items():
+                position = (f" (line {item['line']}" + (f", column {item['column']}" if item["column"] is not None else "") + ")"
+                            if item["line"] is not None else "")
+                print(f"{name}: {item['status']}{position}")
+            print("Only bounded UTF-8 starter Python sources were checked in memory; no project code was executed.")
+            print("No token environment lookup or credential-file inspection. Output omits source text, private paths and parser messages.")
         if shadow is not None:
             print("Import shadowing: " + ("no checked candidate found" if shadow["ok"] else "needs attention"))
             print(f"batoon directory: {shadow['package_directory']}")
@@ -490,16 +723,32 @@ def _project_check(
             print("Use isolated Python (-I) to run this check without relying on local imports.")
             if not shadow["ok"]:
                 print("Inspect potential or uncertain Batoon-named entries before running the bot.")
+        if httpx_shadow is not None:
+            print("HTTPX shadowing: " + ("no checked candidate found" if httpx_shadow["ok"] else "needs attention"))
+            print(f"httpx directory: {httpx_shadow['package_directory']}")
+            for name, status in httpx_shadow["candidates"].items():
+                print(f"{name}: {status}")
+            print("Only these two root-relative HTTPX candidates were checked; Python import resolution was not tested.")
+            print("Use isolated Python (-I) to run this check without relying on local imports.")
+            if not httpx_shadow["ok"]:
+                print("Inspect potential or uncertain HTTPX-named entries before running the bot.")
         if directory != "present":
             print("Next: open or select the actual starter directory and check its path and permissions.")
         elif not layout_ok:
             print("Next: restore missing, empty or unavailable files from your backup; check file types and permissions.")
             print("If you need a new starter, use init with a new directory rather than replacing your existing project.")
-        elif shadow is not None and not shadow["ok"]:
+        elif ((shadow is not None and not shadow["ok"])
+              or (httpx_shadow is not None and not httpx_shadow["ok"])):
             print("Next: resolve the possible local import collision or check unavailable entry types and permissions.")
+        elif syntax is not None and not syntax["ok"]:
+            print("Next: inspect the reported source position or file status in your editor. Syntax checking does not validate bot behavior or credentials.")
+        elif syntax is not None:
+            print("Next: follow README.md for offline testing or setup. Syntax status does not validate bot behavior or credentials.")
         else:
             print("Next: follow README.md for offline testing or setup. Layout status does not validate bot code.")
-    return 0 if layout_ok and (shadow is None or shadow["ok"]) else 1
+    return 0 if (layout_ok and (shadow is None or shadow["ok"])
+                 and (httpx_shadow is None or httpx_shadow["ok"])
+                 and (syntax is None or syntax["ok"])) else 1
 
 
 class _CLIParser(argparse.ArgumentParser):
@@ -564,8 +813,15 @@ def _environment_doctor(*, as_json: bool) -> int:
     return 0 if python_meets_minimum and metadata_ok else 1
 
 
-def _doctor(variable: str | None, *, as_json: bool, parser: _CLIParser, check_token_format: bool = False) -> int:
-    selected = variable if variable is not None else "BALE_BOT_TOKEN"
+def _doctor(
+    variable: str | None, *, as_json: bool, parser: _CLIParser, check_token_format: bool = False,
+    platform: str | None = None,
+) -> int:
+    # The explicit platform selects the same default as Bot.from_env().
+    # Keep the legacy report and lookup when the caller omits it.
+    default_variable = "TELEGRAM_BOT_TOKEN" if platform == "telegram" else "BALE_BOT_TOKEN"
+    platform_name = "Telegram" if platform == "telegram" else "Bale"
+    selected = variable if variable is not None else default_variable
     try:
         token = os.environ.get(selected)
     except UnicodeError:
@@ -601,6 +857,8 @@ def _doctor(variable: str | None, *, as_json: bool, parser: _CLIParser, check_to
             "token_configured": configured,
             "online_validation_performed": False,
         }
+        if platform is not None:
+            report["platform"] = platform
         if format_status is not None:
             report["token_format_status"] = format_status
         print(json.dumps(report))
@@ -608,15 +866,19 @@ def _doctor(variable: str | None, *, as_json: bool, parser: _CLIParser, check_to
         print(f"Python: {python_version}")
         print(f"Batoon (installed metadata): {installed if installed is not None else 'unknown'}")
         print(f"Using a virtual environment: {'yes' if in_venv else 'no'}")
-        label = "Selected token variable" if variable is not None else "BALE_BOT_TOKEN"
+        if platform is not None:
+            print(f"Selected platform: {platform_name}")
+        label = "Selected token variable" if variable is not None else default_variable
         print(f"{label}: {'present and nonblank' if configured else 'missing or blank'}")
         if format_status is not None:
             print(f"Local token format: {format_status}")
-        print("Token not validated online; no Bale request was made.")
+            if platform is not None:
+                print("Local format does not establish a token's platform or authenticity.")
+        print(f"Token not validated online; no {platform_name} request was made.")
         if format_status == "malformed":
             print("Next: set the raw bot token, not a URL or text with control characters, and run doctor again.")
         elif configured:
-            print("Next: run your bot when you are ready to connect to Bale.")
+            print(f"Next: run your bot when you are ready to connect to {platform_name}.")
         else:
             print("Next: set the token environment variable in this terminal and run doctor again.")
     return 0 if configured and format_status != "malformed" else 1
@@ -672,11 +934,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     doctor_scope.add_argument("--env", action="append", metavar="NAME", help="check one token variable by name")
     doctor_scope.add_argument("--environment-only", action="store_true",
                               help="check Python and package metadata without reading token configuration")
+    doctor.add_argument("--platform", action="append", metavar="PLATFORM",
+                        help="select bale (default) or telegram (experimental); chooses the default token variable unless --env is supplied")
     doctor.add_argument("--json", action="store_true", help="print machine-readable status only")
     doctor.add_argument("--check-token-format", action="store_true",
                         help="check local token format without authenticating or connecting")
     project_check = commands.add_parser("project-check", allow_abbrev=False,
-                                        help="inspect a starter's file layout without reading or running code")
+                                        help="inspect a starter layout; optionally check local Python syntax without running code")
     project_check.redact_command = "project-check"
     project_check.add_argument("directory", nargs="?", default=".", metavar="DIRECTORY",
                                help="starter project directory (default: current directory)")
@@ -684,7 +948,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     project_check.add_argument("--with-webhook-example", action="store_true", help="require the opt-in webhook example layout")
     project_check.add_argument("--check-import-shadowing", action="store_true",
                                help="inspect two known Batoon-named entries without importing them")
-    project_check.add_argument("--json", action="store_true", help="print machine-readable layout status only")
+    project_check.add_argument("--check-httpx-shadowing", action="store_true",
+                               help="inspect two known HTTPX-named entries without importing them")
+    project_check.add_argument("--check-syntax", action="store_true",
+                               help="check fixed UTF-8 starter Python files in memory, without executing them")
+    project_check.add_argument("--json", action="store_true", help="print machine-readable status only")
     inspect_update = commands.add_parser("inspect-update", allow_abbrev=False,
                                          help="inspect one UTF-8 JSON update from binary stdin without dispatch")
     inspect_update.redact_command = "inspect-update"
@@ -736,9 +1004,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _init_project(Path(args.directory), with_test=args.with_test,
                              variable=variables[0] if variables else None, with_sqlite=args.with_sqlite)
     if args.command == "doctor":
+        platforms = args.platform or []
+        if len(platforms) > 1 or (platforms and platforms[0] not in ("bale", "telegram")):
+            doctor.error("supply one supported token platform")
+        platform = platforms[0] if platforms else None
         if args.environment_only:
             if args.check_token_format:
                 doctor.error("token format checking requires token lookup")
+            if platform is not None:
+                doctor.error("platform selection requires token lookup")
             return _environment_doctor(as_json=args.json)
         variables = args.env or []
         if len(variables) > 1:
@@ -746,12 +1020,29 @@ def main(argv: Sequence[str] | None = None) -> int:
         chosen = variables[0] if variables else None
         if chosen is not None and (not chosen.strip() or "=" in chosen or "\0" in chosen):
             doctor.error("invalid environment variable name")
+        if platform is not None:
+            # Match the explicitly selected Bot.from_env platform. Legacy
+            # variable-only doctor invocations retain their existing contract.
+            opposite = "BALE_BOT_TOKEN" if platform == "telegram" else "TELEGRAM_BOT_TOKEN"
+            if chosen is not None and chosen.upper() == opposite:
+                doctor.error("the token variable belongs to the other platform")
+            return _doctor(chosen, as_json=args.json, parser=doctor,
+                           check_token_format=args.check_token_format, platform=platform)
         if args.check_token_format:
             return _doctor(chosen, as_json=args.json, parser=doctor, check_token_format=True)
         return _doctor(chosen, as_json=args.json, parser=doctor)
     if args.command == "project-check":
         if not args.directory.strip() or "\0" in args.directory:
             project_check.error("supply a valid project directory")
+        if args.check_httpx_shadowing:
+            return _project_check(Path(args.directory), require_test=args.with_test, as_json=args.json,
+                                  check_import_shadowing=args.check_import_shadowing,
+                                  require_webhook_example=args.with_webhook_example,
+                                  check_syntax=args.check_syntax, check_httpx_shadowing=True)
+        if args.check_syntax:
+            return _project_check(Path(args.directory), require_test=args.with_test, as_json=args.json,
+                                  check_import_shadowing=args.check_import_shadowing,
+                                  require_webhook_example=args.with_webhook_example, check_syntax=True)
         if args.with_webhook_example:
             return _project_check(Path(args.directory), require_test=args.with_test, as_json=args.json,
                                   check_import_shadowing=args.check_import_shadowing, require_webhook_example=True)

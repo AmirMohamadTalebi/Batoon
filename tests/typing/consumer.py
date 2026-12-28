@@ -28,6 +28,8 @@ async def use_handlers(
     bt.filters.chat_threads((42, "7"))  # type: ignore[arg-type]
     assert_type(callback.sender_id, int | None)
     assert_type(await message.download_media("received.bin"), Path)
+    assert_type(await message.download_photo("photo.jpg", max_size=1000000, fit_max_size=True), Path)
+    await message.download_photo("photo.jpg", max_size=1000000, fit_max_size="yes")  # type: ignore[arg-type]
     assert_type(await message.download_media("received.bin", kind="document"), Path)
     assert_type(message.media_file_id(), str | None)
     assert_type(message.media_file_id("document"), str | None)
@@ -447,6 +449,10 @@ def use_persian_text_filter(router: bt.Router, message: bt.Message) -> None:
         await event.reply("درست")
 
     bt.filters.persian_text(None)  # type: ignore[arg-type]
+    caption = assert_type(bt.filters.persian_caption("کد پیگیری"), bt.filters.MessageFilter)
+    assert_type(caption.matches(message), bool)
+    assert_type(caption & bt.filters.photo, bt.filters.MessageFilter)
+    bt.filters.persian_caption(None)  # type: ignore[arg-type]
 
 
 def use_immutable_helper_constructor_signatures() -> None:
@@ -714,6 +720,21 @@ def use_web_app_filter_spec(message: bt.Message) -> None:
     assert_type(plan.matching_rules({"text": None, "chat_type": "private", "web_app_data": "PREVIEW"}), tuple[int, ...])
 
 
+def use_caption_filter_spec(message: bt.Message) -> None:
+    for condition in (
+        assert_type(bt.FilterSpec.caption_exact("رسید"), bt.FilterSpec),
+        assert_type(bt.FilterSpec.caption_contains("رسید"), bt.FilterSpec),
+        assert_type(bt.FilterSpec.caption_starts_with("رسید", ignore_case=True), bt.FilterSpec),
+        assert_type(bt.FilterSpec.caption_ends_with(".PDF", ignore_case=True), bt.FilterSpec),
+        assert_type(bt.FilterSpec.persian_text_exact("کد"), bt.FilterSpec),
+        assert_type(bt.FilterSpec.persian_caption_exact("کد"), bt.FilterSpec),
+    ):
+        restored = bt.FilterSpec.from_json(condition.to_json())
+        assert_type(restored.compile().matches(message), bool)
+        plan = bt.WorkflowSpec.from_rules((restored, bt.ActionSpec.reply_text("preview")))
+        assert_type(plan.matching_rules({"text": None, "chat_type": "private", "caption": "رسید"}), tuple[int, ...])
+
+
 def use_inline_keyboard_restore(record: bt.ConversationState) -> None:
     class CustomKeyboard(bt.InlineKeyboard):
         pass
@@ -932,6 +953,9 @@ def use_polling_configuration(app: bt.App, store: bt.SQLiteOffsetStore) -> None:
 def use_bot_profile_snapshot(profile: bt.BotProfileSnapshot) -> None:
     from typing import Literal
     assert_type(profile.name, str)
+    assert_type(profile.platform, Literal["bale", "telegram"])
+    assert_type(bt.BotProfileSnapshot(name="", description="", short_description="", platform="telegram"), bt.BotProfileSnapshot)
+    bt.BotProfileSnapshot(name="bot", description="", short_description="", platform="unknown")  # type: ignore[arg-type]
     assert_type(profile.diff(name="new"), tuple[Literal["name", "description", "short_description"], ...])
 
 
@@ -1098,3 +1122,72 @@ def use_current_message_id_filter(message: bt.Message) -> None:
     condition = assert_type(bt.filters.message_ids(71, 72, chat_id=42, thread_id=3), bt.filters.MessageFilter)
     assert_type(condition.matches(message), bool)
     bt.filters.message_ids("71", chat_id=42)  # type: ignore[arg-type]
+
+
+async def use_quote_workflow(message: bt.Message) -> None:
+    assert_type(await message.reply_quote("reply", quote="word", start=0), bt.Message)
+    info = assert_type(message.reply_quote_info, bt.ReplyQuoteInfo | None)
+    if info is not None:
+        assert_type(info.text, str)
+        assert_type(info.position_utf16, int)
+        assert_type(info.matches_reported_original, bool | None)
+    assert_type(bt.filters.reply_quote("word", require_original_match=True), bt.filters.MessageFilter)
+
+
+async def use_transition_match(state: bt.BoundState, store: bt.MatchingTransitionStateStore) -> None:
+    revision: dict[str, int] = {"revision": 2}
+    patch: dict[str, int | str] = {"revision": 3, "note": "confirmed"}
+    assert_type(await state.transition_match("confirm", "done", expected_data=revision, data=patch), bool)
+    assert_type(await state.transition_match("done", "closed", expected_data={"approved": True, "note": None}), bool)
+    assert_type(await store.transition_match(42, 7, "confirm", "done",
+                                            expected_data={"revision": 2}, data={"revision": 3}),
+                bt.ConversationState | None)
+
+
+async def use_update_match(state: bt.BoundState, store: bt.MatchingUpdateStateStore) -> None:
+    revision: dict[str, int] = {"revision": 2}
+    patch: dict[str, int | str] = {"revision": 3, "note": "new"}
+    assert_type(await state.update_match("draft", expected_data=revision, data=patch),
+                bt.ConversationState | None)
+    assert_type(await store.update_match(42, 7, "draft", expected_data={"revision": 2},
+                                        data={"revision": 3}), bt.ConversationState | None)
+
+
+async def use_clear_match(state: bt.BoundState, store: bt.MatchingClearStateStore) -> None:
+    revision: dict[str, int] = {"revision": 2}
+    assert_type(await state.clear_match("draft", expected_data=revision), bool)
+    assert_type(await store.clear_match(42, 7, "draft", expected_data={"revision": 2}), bool)
+
+
+def use_revision_inspect(callback: bt.CallbackQuery) -> None:
+    token = assert_type(bt.CallbackRevision.inspect(callback.data, namespace="order", minimum=0, maximum=1),
+                        bt.CallbackRevisionToken | None)
+    if token is not None:
+        assert_type(token.revision, int)
+        assert_type(token.value, int)
+
+
+async def use_open_revisioned(state: bt.BoundState, store: bt.RevisionedDraftStateStore) -> None:
+    initial: dict[str, int | str] = {"quantity": 1, "label": "order"}
+    opened = assert_type(await state.open_revisioned("draft", data=initial), bt.RevisionedDraft | None)
+    if opened is not None:
+        assert_type(opened.revision, int)
+        assert_type(opened.created, bool)
+        assert_type(opened.snapshot, bt.ConversationState)
+    assert_type(await store.open_revisioned(42, 7, "draft", revision_key="v",
+                                            data={"quantity": 1}), bt.RevisionedDraft | None)
+
+
+async def use_revise_draft(state: bt.BoundState, store: bt.RevisingDraftStateStore) -> None:
+    data: dict[str, int | str] = {"quantity": 5, "note": "new"}
+    result = assert_type(await state.revise_draft("draft", revision=2, data=data), bt.RevisionedDraft | None)
+    if result is not None:
+        assert_type(result.revision, int)
+    assert_type(await store.revise_draft(42, 7, "draft", revision=2, data={"quantity": 5}),
+                bt.RevisionedDraft | None)
+
+
+def use_caption_command_filter_spec() -> None:
+    spec = assert_type(bt.FilterSpec.caption_command("upload", username="MyBot"), bt.FilterSpec)
+    assert_type(spec.compile(), bt.filters.MessageFilter)
+    assert_type(bt.FilterSpec.caption_command("upload"), bt.FilterSpec)

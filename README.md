@@ -88,6 +88,18 @@ app.run()
 
 در همان ترمینال که توکن تنظیم شده، روی ویندوز `.\.venv\Scripts\python.exe bot.py` و روی لینوکس/macOS دستور `./.venv/bin/python bot.py` را اجرا کنید. در گفت‌وگوی بازوی آزمایشی فرمان `/start` را بفرستید؛ بازو پاسخ «سلام!» می‌دهد. برای توقف `Ctrl+C` را بزنید.
 
+### فرمان با متن دقیق (قابلیت سورس توسعه)
+
+اگر فقط خود فرمان را می‌خواهید و نمی‌خواهید آرگومان، فاصله یا پسوند نام بازو پذیرفته شود، در نسخهٔ توسعه از `@app.command("start", exact=True)` استفاده کنید. در این حالت فقط `/start` پذیرفته می‌شود؛ `/START`، `/start hello` و `/start@MyBot` به مسیرهای عادی پیام واگذار می‌شوند. نام‌های جایگزین نیز فقط با همان املای ثبت‌شده پذیرفته می‌شوند. اگر `description` تعیین می‌کنید، املای عادی نام اصلی (حروف کوچک) باید ثبت شود تا دکمهٔ منو قابل استفاده باشد. فیلترهای اضافی همچنان روی فرمان مطابق اجرا می‌شوند. پیش‌فرض فرمان‌ها تغییر نکرده است.
+
+Development-source option: `@app.command("start", exact=True)` matches the entire literal `/start` case-sensitively. Explicit alias spellings follow the same rule; arguments, whitespace and bot mentions fall through to ordinary message routes. Existing registrations remain unchanged unless opted in. This is not a claim that a previously published wheel includes the option.
+
+### پاسخ به متن عادی (قابلیت سورس توسعه)
+
+برای پاسخ پیش‌فرض به متن عادی، بدون پاسخ ناخواسته به فرمان‌ها، رسانه‌ها یا رویدادهای سیستمی، از `@app.on_message(bt.filters.ordinary_text)` استفاده کنید. این فیلتر را پس از فیلترهای اختصاصی پیام ثبت کنید. متن باید غیرخالی، بدون شروع با /، فاقد نویسه‌های کنترلی نامعتبر و حداکثر ۴۰۹۶ واحد UTF-16 باشد. حتی رسانهٔ ناقص یا فیلدهای سیستمی نامعتبر با مقدار غیرتهی رد می‌شوند. فیلتر معمولی `bt.filters.text` تغییر نکرده است.
+
+Development-source option: register `@app.on_message(bt.filters.ordinary_text)` after specific message filters to match only bounded, nonblank, non-command ordinary text. The opt-in filter rejects non-null media/service fields, invalid controls and surrogate code points, and text over 8,192 UTF-16LE bytes. Existing `filters.text` and unfiltered routes are unchanged. This option is not a claim about a previously published wheel.
+
 ## روش‌های نصب بسته
 
 | روش | توضیح |

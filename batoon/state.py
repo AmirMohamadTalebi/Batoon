@@ -2,9 +2,10 @@
 from abc import ABC, abstractmethod
 import json
 import math
+import secrets
 from dataclasses import dataclass, field
 from threading import Lock
-from typing import Protocol, TypeAlias, TypeVar, overload
+from typing import Protocol, TypeAlias, TypeVar, cast, overload
 
 _JSONValue: TypeAlias = (
     str | int | float | bool | None | list["_JSONValue"] | dict[str, "_JSONValue"]
@@ -14,6 +15,9 @@ _StateData: TypeAlias = dict[str, _JSONValue]
 # Keep the original contextual JSON-dict overload for mixed literals, and
 # accept predeclared dictionaries of narrower JSON value types as well.
 _StateValueT = TypeVar("_StateValueT", bound=_JSONValue)
+_GuardValue: TypeAlias = str | int | bool | None
+_GuardData: TypeAlias = dict[str, _GuardValue]
+_GuardValueT = TypeVar("_GuardValueT", bound=_GuardValue)
 _DefaultT = TypeVar("_DefaultT")
 
 
@@ -22,6 +26,46 @@ class ConversationState:
     """A detached state name and JSON data snapshot for one chat and one user."""
     state: str = field(repr=False)
     data: _StateData = field(repr=False)
+
+
+@dataclass(frozen=True, slots=True)
+class RevisionedDraft:
+    """Detached revisioned draft snapshot and whether a record was newly initialized."""
+
+    snapshot: ConversationState = field(repr=False)
+    revision: int = field(repr=False)
+    created: bool
+
+
+class RevisionedDraftStateStore(ABC):
+    """Opt in to atomic creation or resume of one revisioned conversation."""
+
+    @abstractmethod
+    async def open_revisioned(
+        self, chat_id: int, user_id: int, stage: str, *, revision_key: str = "revision",
+        data: _StateData | None = None,
+    ) -> RevisionedDraft | None:
+        """Create only if absent; otherwise resume the same valid stage.
+
+        Generate the routing revision only on creation, within the atomic
+        operation. Never reset an existing record. Return None for a different
+        stage or unusable revision. Return an exact detached native snapshot.
+        """
+
+
+class RevisingDraftStateStore(ABC):
+    """Opt in to editing an exact revisioned draft and changing its routing revision."""
+
+    @abstractmethod
+    async def revise_draft(
+        self, chat_id: int, user_id: int, stage: str, *, revision: int,
+        data: _StateData, revision_key: str = "revision",
+    ) -> RevisionedDraft | None:
+        """Atomically match stage/revision, merge, rotate revision and return receipt.
+
+        Generate a new revision only if the existing draft matches. Return
+        None on mismatch and never create or replace a missing draft.
+        """
 
 
 class StateStore(Protocol):
@@ -68,6 +112,23 @@ class MergingTransitionStateStore(ABC):
         None expects no record. The destination must differ from the expected
         stage. Implementations called directly must enforce the JSON data and
         conversation-key contract and preserve atomicity.
+        """
+
+
+class MatchingTransitionStateStore(ABC):
+    """Opt in to one atomic stage and exact scalar-data guarded transition."""
+
+    @abstractmethod
+    async def transition_match(
+        self, chat_id: int, user_id: int, expected: str, new_state: str, *,
+        expected_data: _GuardData, data: _StateData | None = None,
+    ) -> ConversationState | None:
+        """Atomically match stage and present exact scalar values, merge, advance.
+
+        Return a detached native new-stage receipt or None on mismatch.
+        Neither the StateStore protocol nor legacy stage-only semantics change.
+        Implementations called directly must validate the full contract and
+        never fall back to separate read/write operations.
         """
 
 
@@ -134,6 +195,22 @@ class UpdatingStateStore(ABC):
         """Shallow-merge into an existing record, optionally matching its state name."""
 
 
+class MatchingUpdateStateStore(ABC):
+    """Opt in to exact stage and scalar-data matching for a same-stage update."""
+
+    @abstractmethod
+    async def update_match(
+        self, chat_id: int, user_id: int, expected: str, *,
+        expected_data: _GuardData, data: _StateData,
+    ) -> ConversationState | None:
+        """Atomically match the existing stage and guard, then shallow-merge.
+
+        Return a detached updated state or None on mismatch. The current stage
+        remains unchanged. Implementations must not emulate with separate
+        reads and writes.
+        """
+
+
 class RemovingStateStore(ABC):
     """Opt in to atomic removal of selected data keys on an existing state."""
 
@@ -150,6 +227,16 @@ class ConditionalClearStateStore(ABC):
     @abstractmethod
     async def clear_if(self, chat_id: int, user_id: int, expected: str) -> bool:
         """Return True only when the matching state was removed atomically."""
+
+
+class MatchingClearStateStore(ABC):
+    """Opt in to deleting a state only with an exact stage and scalar-data guard."""
+
+    @abstractmethod
+    async def clear_match(
+        self, chat_id: int, user_id: int, expected: str, *, expected_data: _GuardData,
+    ) -> bool:
+        """Atomically delete one existing matching conversation; no read/write fallback."""
 
 
 def _bool_state_result(result: object, operation: str) -> bool:
@@ -182,6 +269,94 @@ def _optional_state_result(
             raise ValueError(f"State store {operation}() returned a ConversationState outside the expected stage.")
         return result
     raise ValueError(f"State store {operation}() returned an invalid ConversationState.")
+
+
+def _revisioned_snapshot_receipt(
+    result: object, operation: str, stage: str, revision_key: str,
+) -> RevisionedDraft | None:
+    if result is None:
+        return None
+    if type(result) is not RevisionedDraft:
+        raise TypeError(f"State store {operation}() must return a native RevisionedDraft or None.")
+    try:
+        # Exact native receipt types, one field capture, then detached data
+        # validation. No adapter-controlled repeated state/data access.
+        snapshot, revision, created = result.snapshot, result.revision, result.created
+        if type(snapshot) is not ConversationState or type(created) is not bool:
+            raise TypeError
+        state_name, raw = snapshot.state, snapshot.data
+        _validate_state_name(state_name)
+        if state_name != stage or not _valid_draft_revision(revision):
+            raise ValueError
+        detached: _StateData = json.loads(_encode_data(raw))
+        stored = detached.get(revision_key)
+        if type(stored) is not int or stored != revision:
+            raise ValueError
+        return RevisionedDraft(ConversationState(stage, detached), revision, created)
+    except (AttributeError, TypeError, ValueError, RuntimeError):
+        pass
+    raise ValueError(f"State store {operation}() returned a receipt contradicting the requested draft.")
+
+
+def _revisioned_open_receipt(
+    result: object, stage: str, revision_key: str, expected_initial: str,
+) -> RevisionedDraft | None:
+    receipt = _revisioned_snapshot_receipt(result, "open_revisioned", stage, revision_key)
+    if receipt is not None and receipt.created:
+        initial = {key: value for key, value in receipt.snapshot.data.items() if key != revision_key}
+        if json.dumps(initial, sort_keys=True, allow_nan=False) != expected_initial:
+            raise ValueError("State store open_revisioned() returned a receipt contradicting the requested draft.")
+    return receipt
+
+
+def _revisioned_edit_receipt(
+    result: object, stage: str, revision_key: str, old_revision: int, expected_patch: str,
+) -> RevisionedDraft | None:
+    receipt = _revisioned_snapshot_receipt(result, "revise_draft", stage, revision_key)
+    if receipt is None:
+        return None
+    try:
+        if receipt.created or receipt.revision == old_revision:
+            raise ValueError
+        selected = {key: receipt.snapshot.data[key] for key in json.loads(expected_patch)}
+        if json.dumps(selected, sort_keys=True, allow_nan=False) == expected_patch:
+            return receipt
+    except (KeyError, ValueError, TypeError, RuntimeError):
+        pass
+    raise ValueError("State store revise_draft() returned a receipt contradicting the requested edit.")
+
+
+def _matching_merge_expectation(guard: _GuardData, patch: _StateData | None) -> str:
+    # Preserve the original guards not overwritten by the patch, and judge
+    # overwritten keys by their requested new values. Freeze BEFORE the await.
+    return json.dumps({**guard, **({} if patch is None else patch)},
+                      sort_keys=True, allow_nan=False)
+
+
+def _matching_state_receipt(
+    result: object, operation: str, expected_stage: str, expected_values: str,
+) -> ConversationState | None:
+    if result is None:
+        return None
+    # A custom subclass may return contradictory state/data on consecutive
+    # reads. Require the exact native value object before touching its fields.
+    if type(result) is not ConversationState:
+        raise TypeError(f"State store {operation}() must return a native ConversationState or None.")
+    try:
+        # Capture both fields once, detach the entire data value, then inspect
+        # and return only that snapshot. Never read the custom receipt again.
+        state_name, raw_data = result.state, result.data
+        _validate_state_name(state_name)
+        if state_name != expected_stage:
+            raise ValueError
+        detached: _StateData = json.loads(_encode_data(raw_data))
+        expected_keys = json.loads(expected_values)
+        selected = {key: detached[key] for key in expected_keys}
+        if json.dumps(selected, sort_keys=True, allow_nan=False) == expected_values:
+            return ConversationState(expected_stage, detached)
+    except (AttributeError, KeyError, TypeError, ValueError, RecursionError, RuntimeError):
+        pass
+    raise ValueError(f"State store {operation}() returned a receipt contradicting the requested stage or data.")
 
 
 @dataclass(frozen=True, slots=True)
@@ -293,6 +468,30 @@ class BoundState:
         return _bool_state_result(await self._store.clear_if(*key, expected), "clear_if")
 
     @overload
+    async def clear_match(self, expected: str, *, expected_data: _GuardData) -> bool: ...
+
+    @overload
+    async def clear_match(self, expected: str, *, expected_data: dict[str, _GuardValueT]) -> bool: ...
+
+    async def clear_match(self, expected: str, *, expected_data: dict[str, _GuardValueT]) -> bool:
+        """Remove only a matching stage and present exact scalar values.
+
+        A stale Cancel action cannot delete a draft with a different caller-
+        managed revision. Reused revision values are not replay protection;
+        this does not prove actor permission or erase other retained copies.
+        A cancelled SQLite worker may still commit. No automatic retry.
+        """
+        if not isinstance(self._store, MatchingClearStateStore):
+            raise NotImplementedError("This state store does not support atomic matching clearing.")
+        key = _state_key(*self._key)
+        _validate_state_name(expected)
+        guard = _prepare_expected_data(expected_data)
+        return _bool_state_result(
+            await self._store.clear_match(*key, expected, expected_data=guard),
+            "clear_match",
+        )
+
+    @overload
     async def transition(
         self, expected: str | None, new_state: str, *, data: _StateData | None = None,
     ) -> bool: ...
@@ -325,6 +524,71 @@ class BoundState:
         return await self.transition(None, stage, data=data)
 
     @overload
+    async def open_revisioned(
+        self, stage: str, *, revision_key: str = "revision", data: _StateData | None = None,
+    ) -> RevisionedDraft | None: ...
+
+    @overload
+    async def open_revisioned(
+        self, stage: str, *, revision_key: str = "revision", data: dict[str, _StateValueT] | None = None,
+    ) -> RevisionedDraft | None: ...
+
+    async def open_revisioned(
+        self, stage: str, *, revision_key: str = "revision", data: dict[str, _StateValueT] | None = None,
+    ) -> RevisionedDraft | None:
+        """Atomically initialize or resume one caller-managed revisioned draft.
+
+        Initial data is used only when there is no record. Generate a random
+        nonnegative 63-bit revision only on creation; never reset existing
+        values on repeated commands. A different stage or missing/malformed
+        revision returns None. Revisions are public routing values, not secret,
+        mathematically unique, authentic or sufficient for authorization.
+        A cancelled SQLite worker may still commit. No legacy fallback.
+        """
+        if not isinstance(self._store, RevisionedDraftStateStore):
+            raise NotImplementedError("This state store does not support atomic revisioned draft opening.")
+        key = _state_key(*self._key)
+        initial = _prepare_revisioned_open(stage, revision_key, data)
+        expectation = json.dumps(initial, sort_keys=True, allow_nan=False)
+        return _revisioned_open_receipt(
+            await self._store.open_revisioned(*key, stage, revision_key=revision_key,
+                                                 data=None if data is None else initial),
+            stage, revision_key, expectation,
+        )
+
+    @overload
+    async def revise_draft(
+        self, stage: str, *, revision: int, data: _StateData, revision_key: str = "revision",
+    ) -> RevisionedDraft | None: ...
+
+    @overload
+    async def revise_draft(
+        self, stage: str, *, revision: int, data: dict[str, _StateValueT], revision_key: str = "revision",
+    ) -> RevisionedDraft | None: ...
+
+    async def revise_draft(
+        self, stage: str, *, revision: int, data: dict[str, _StateValueT], revision_key: str = "revision",
+    ) -> RevisionedDraft | None:
+        """Atomically edit a matching draft and draw a different revision.
+
+        Only a successful stage/revision guard generates a revision. The new
+        revision differs from the immediately previous value but is not
+        guaranteed never to match any earlier revision. Existing values outside
+        the patch are preserved; the stage stays the same and created is False.
+        No authorization, secret, external-delivery or cancellation guarantee.
+        """
+        if not isinstance(self._store, RevisingDraftStateStore):
+            raise NotImplementedError("This state store does not support atomic revisioned draft editing.")
+        key = _state_key(*self._key)
+        edit = _prepare_revisioned_edit(stage, revision, revision_key, data)
+        expectation = json.dumps(edit, sort_keys=True, allow_nan=False)
+        return _revisioned_edit_receipt(
+            await self._store.revise_draft(*key, stage, revision=revision,
+                                            revision_key=revision_key, data=edit),
+            stage, revision_key, revision, expectation,
+        )
+
+    @overload
     async def transition_merge(
         self, expected: str | None, new_state: str, *, data: _StateData | None = None,
     ) -> bool: ...
@@ -349,6 +613,43 @@ class BoundState:
             await self._store.transition_merge(*key, expected, name, data=snapshot),
             "transition_merge",
         )
+
+    @overload
+    async def transition_match(
+        self, expected: str, new_state: str, *, expected_data: _GuardData,
+        data: _StateData | None = None,
+    ) -> bool: ...
+
+    @overload
+    async def transition_match(
+        self, expected: str, new_state: str, *, expected_data: dict[str, _GuardValueT],
+        data: dict[str, _StateValueT] | None = None,
+    ) -> bool: ...
+
+    async def transition_match(
+        self, expected: str, new_state: str, *, expected_data: dict[str, _GuardValueT],
+        data: dict[str, _StateValueT] | None = None,
+    ) -> bool:
+        """Advance only when stage and specified present scalar values match.
+
+        Values compare by exact JSON type and value (False, 0 and None are
+        distinct; absence never equals None). Data shallow-merges atomically.
+        Rotate caller-owned revision values for stale-button protection; this
+        does not prove a revision was never reused, authorize an actor, or
+        guarantee an external send. A cancelled SQLite worker may still commit.
+        """
+        if not isinstance(self._store, MatchingTransitionStateStore):
+            raise NotImplementedError("This state store does not support atomic matching transitions.")
+        key = _state_key(*self._key)
+        name, guard, encoded = _prepare_matching_transition(expected, new_state, expected_data, data)
+        snapshot: _StateData | None = None if data is None else json.loads(encoded)
+        expectation = _matching_merge_expectation(guard, snapshot)
+        receipt = _matching_state_receipt(
+            await self._store.transition_match(*key, expected, name,
+                                               expected_data=guard, data=snapshot),
+            "transition_match", name, expectation,
+        )
+        return receipt is not None
 
     @overload
     async def transition_prune(
@@ -432,6 +733,40 @@ class BoundState:
         snapshot = _prepare_update(data, expected)
         return _optional_state_result(
             await self._store.update_data(*key, snapshot, expected=expected), "update_data", expected=expected,
+        )
+
+    @overload
+    async def update_match(
+        self, expected: str, *, expected_data: _GuardData, data: _StateData,
+    ) -> ConversationState | None: ...
+
+    @overload
+    async def update_match(
+        self, expected: str, *, expected_data: dict[str, _GuardValueT],
+        data: dict[str, _StateValueT],
+    ) -> ConversationState | None: ...
+
+    async def update_match(
+        self, expected: str, *, expected_data: dict[str, _GuardValueT],
+        data: dict[str, _StateValueT],
+    ) -> ConversationState | None:
+        """Update a matching stage and present exact scalar values atomically.
+
+        The nonempty data patch shallow-merges without changing the stage.
+        To make competing edits mutually exclusive, include a fresh value
+        for a guarded revision field in each successful patch. No retry,
+        external delivery or reusable revision/authorization guarantee.
+        """
+        if not isinstance(self._store, MatchingUpdateStateStore):
+            raise NotImplementedError("This state store does not support atomic matching updates.")
+        key = _state_key(*self._key)
+        guard, patch = _prepare_matching_update(expected, expected_data, data)
+        # Keep the original patch receipt expectation independent of a custom
+        # adapter that may mutate its detached input before returning.
+        expectation = _matching_merge_expectation(guard, patch)
+        return _matching_state_receipt(
+            await self._store.update_match(*key, expected, expected_data=guard, data=patch),
+            "update_match", expected, expectation,
         )
 
     async def remove_data(self, *keys: str, expected: str | None = None) -> ConversationState | None:
@@ -527,6 +862,131 @@ def _transition_data(expected: str | None, new_state: str, data: dict[str, _Stat
     return record
 
 
+def _valid_draft_revision(value: object) -> bool:
+    return type(value) is int and 0 <= value < 2**63
+
+
+def _prepare_revisioned_open(
+    stage: str, revision_key: str, data: dict[str, _StateValueT] | None,
+) -> _StateData:
+    _validate_state_name(stage)
+    if type(revision_key) is not str:
+        raise TypeError("The revision key must be a string.")
+    if not 1 <= len(revision_key) <= 128 or not revision_key.strip():
+        raise ValueError("The revision key must contain 1 to 128 nonblank characters.")
+    _validate_utf8(revision_key)
+    initial: _StateData = json.loads(_encode_data({} if data is None else data))
+    if revision_key in initial:
+        raise ValueError("Initial data must not supply the managed revision key.")
+    return initial
+
+
+def _resume_revisioned_draft(
+    current: ConversationState, stage: str, revision_key: str,
+) -> RevisionedDraft | None:
+    revision = current.data.get(revision_key)
+    if current.state != stage or type(revision) is not int or not _valid_draft_revision(revision):
+        return None
+    return RevisionedDraft(current, revision, False)
+
+
+def _create_revisioned_draft(
+    stage: str, revision_key: str, initial: _StateData,
+) -> tuple[str, RevisionedDraft]:
+    # Only called in a native atomic operation that has established absence.
+    revision = secrets.randbits(63)
+    if not _valid_draft_revision(revision):
+        raise ValueError("Could not generate a valid draft revision.")
+    encoded = _encode_data({**initial, revision_key: revision})
+    return encoded, RevisionedDraft(ConversationState(stage, json.loads(encoded)), revision, True)
+
+
+def _prepare_revisioned_edit(
+    stage: str, revision: int, revision_key: str, data: dict[str, _StateValueT],
+) -> _StateData:
+    if not _valid_draft_revision(revision):
+        raise ValueError("The expected draft revision must be a nonnegative signed 64-bit integer.")
+    edit = _prepare_revisioned_open(stage, revision_key, data)
+    if not edit:
+        raise ValueError("A revisioned edit requires a nonempty data patch.")
+    return edit
+
+
+def _edit_revisioned_draft(
+    current: ConversationState, stage: str, old_revision: int, revision_key: str, edit: _StateData,
+) -> tuple[str, RevisionedDraft] | None:
+    # Called under the native writer lock. Exclude the current 63-bit value
+    # from one uniformly random draw; do not generate for stale attempts.
+    if current.state != stage:
+        return None
+    stored = current.data.get(revision_key)
+    if type(stored) is not int or stored != old_revision:
+        return None
+    draw = secrets.randbelow(2**63 - 1)
+    if type(draw) is not int or not 0 <= draw < 2**63 - 1:
+        raise ValueError("Could not generate a valid draft revision.")
+    revision = draw + (1 if draw >= old_revision else 0)
+    encoded = _encode_data({**current.data, **edit, revision_key: revision})
+    return encoded, RevisionedDraft(ConversationState(stage, json.loads(encoded)), revision, False)
+
+
+def _prepare_expected_data(expected_data: dict[str, _GuardValueT]) -> _GuardData:
+    if type(expected_data) is not dict:
+        raise TypeError("Expected data must be a plain dictionary.")
+    if not 1 <= len(expected_data) <= 16:
+        raise ValueError("Provide 1 to 16 expected scalar data values.")
+    guard: _GuardData = {}
+    for key, value in expected_data.items():
+        if type(key) is not str:
+            raise TypeError("Expected data keys must be strings.")
+        if not 1 <= len(key) <= 128:
+            raise ValueError("Expected data keys must contain 1 to 128 characters.")
+        _validate_utf8(key)
+        if value is not None and type(value) not in (str, int, bool):
+            raise TypeError("Expected data values must be strings, integers, booleans or None.")
+        if type(value) is str:
+            # The exact runtime type guard is intentional (bool and subclasses
+            # must not alias integers); inform static consumers after it.
+            text = cast(str, value)
+            if len(text) > 512:
+                raise ValueError("Expected string values must not exceed 512 characters.")
+            _validate_utf8(text)
+        if type(value) is int:
+            number = cast(int, value)
+            if not -(2**63) <= number < 2**63:
+                raise ValueError("Expected integers must fit signed 64-bit range.")
+        guard[key] = value
+    return guard
+
+
+def _prepare_matching_transition(
+    expected: str, new_state: str, expected_data: dict[str, _GuardValueT],
+    data: dict[str, _StateValueT] | None,
+) -> tuple[str, _GuardData, str]:
+    _validate_state_name(expected)
+    guard = _prepare_expected_data(expected_data)
+    name, encoded = _transition_data(expected, new_state, data)
+    return name, guard, encoded
+
+
+def _prepare_matching_update(
+    expected: str, expected_data: dict[str, _GuardValueT], data: dict[str, _StateValueT],
+) -> tuple[_GuardData, _StateData]:
+    _validate_state_name(expected)
+    guard = _prepare_expected_data(expected_data)
+    patch = _prepare_update(data, expected)
+    if not patch:
+        raise ValueError("A matching update requires a nonempty data patch.")
+    return guard, patch
+
+
+def _matches_expected_data(current: _StateData, guard: _GuardData) -> bool:
+    # Input guard and decoded stored data have already been validated. Avoid
+    # Python's bool/int/float equality aliases and distinguish absent keys.
+    return all(key in current and type(current[key]) is type(value)
+               and current[key] == value for key, value in guard.items())
+
+
 def _merge_transition_data(previous: _StateData, encoded_patch: str) -> str:
     patch: _StateData = json.loads(encoded_patch)
     return _encode_data({**previous, **patch})
@@ -610,6 +1070,8 @@ def _prune_transition_record(previous: _StateData, patch: _StateData, removal: f
 class MemoryStateStore(
     InspectingStateStore, TransitionStateStore, MergingTransitionStateStore, UpdatingStateStore,
     RemovingStateStore, ConditionalClearStateStore, PruningTransitionStateStore, TakingTransitionStateStore,
+    MatchingTransitionStateStore, MatchingUpdateStateStore, MatchingClearStateStore,
+    RevisionedDraftStateStore, RevisingDraftStateStore,
 ):
     """In-process state. Operations do not suspend; the last completed set wins."""
 
@@ -652,6 +1114,21 @@ class MemoryStateStore(
             del self._states[key]
             return True
 
+    async def clear_match(
+        self, chat_id: int, user_id: int, expected: str, *, expected_data: _GuardData,
+    ) -> bool:
+        key = _state_key(chat_id, user_id)
+        _validate_state_name(expected)
+        guard = _prepare_expected_data(expected_data)
+        with self._lock:
+            current = self._states.get(key)
+            if current is None or current[0] != expected:
+                return False
+            if not _matches_expected_data(json.loads(current[1]), guard):
+                return False
+            del self._states[key]
+            return True
+
     async def transition(
         self, chat_id: int, user_id: int, expected: str | None, new_state: str, *,
         data: _StateData | None = None,
@@ -660,6 +1137,39 @@ class MemoryStateStore(
         name, encoded = _transition_data(expected, new_state, data)
         return self._transition(key, expected, name, encoded, merge=False)
 
+    async def open_revisioned(
+        self, chat_id: int, user_id: int, stage: str, *, revision_key: str = "revision",
+        data: _StateData | None = None,
+    ) -> RevisionedDraft | None:
+        key = _state_key(chat_id, user_id)
+        initial = _prepare_revisioned_open(stage, revision_key, data)
+        with self._lock:
+            current = self._states.get(key)
+            if current is not None:
+                return _resume_revisioned_draft(
+                    ConversationState(current[0], json.loads(current[1])), stage, revision_key)
+            encoded, receipt = _create_revisioned_draft(stage, revision_key, initial)
+            self._states[key] = (stage, encoded)
+            return receipt
+
+    async def revise_draft(
+        self, chat_id: int, user_id: int, stage: str, *, revision: int,
+        data: _StateData, revision_key: str = "revision",
+    ) -> RevisionedDraft | None:
+        key = _state_key(chat_id, user_id)
+        edit = _prepare_revisioned_edit(stage, revision, revision_key, data)
+        with self._lock:
+            current = self._states.get(key)
+            if current is None:
+                return None
+            revised = _edit_revisioned_draft(ConversationState(current[0], json.loads(current[1])),
+                                             stage, revision, revision_key, edit)
+            if revised is None:
+                return None
+            encoded, receipt = revised
+            self._states[key] = (stage, encoded)
+            return receipt
+
     async def transition_merge(
         self, chat_id: int, user_id: int, expected: str | None, new_state: str, *,
         data: _StateData | None = None,
@@ -667,6 +1177,23 @@ class MemoryStateStore(
         key = _state_key(chat_id, user_id)
         name, encoded = _transition_data(expected, new_state, data)
         return self._transition(key, expected, name, encoded, merge=True)
+
+    async def transition_match(
+        self, chat_id: int, user_id: int, expected: str, new_state: str, *,
+        expected_data: _GuardData, data: _StateData | None = None,
+    ) -> ConversationState | None:
+        key = _state_key(chat_id, user_id)
+        name, guard, encoded = _prepare_matching_transition(expected, new_state, expected_data, data)
+        with self._lock:
+            current = self._states.get(key)
+            if current is None or current[0] != expected:
+                return None
+            previous: _StateData = json.loads(current[1])
+            if not _matches_expected_data(previous, guard):
+                return None
+            merged = _merge_transition_data(previous, encoded)
+            self._states[key] = (name, merged)
+            return ConversationState(name, json.loads(merged))
 
     async def transition_prune(
         self, chat_id: int, user_id: int, expected: str, new_state: str, *,
@@ -722,6 +1249,23 @@ class MemoryStateStore(
             merged.update(patch)
             self._states[key] = (name, _encode_data(merged))
             return ConversationState(name, merged)
+
+    async def update_match(
+        self, chat_id: int, user_id: int, expected: str, *,
+        expected_data: _GuardData, data: _StateData,
+    ) -> ConversationState | None:
+        key = _state_key(chat_id, user_id)
+        guard, patch = _prepare_matching_update(expected, expected_data, data)
+        with self._lock:
+            current = self._states.get(key)
+            if current is None or current[0] != expected:
+                return None
+            previous: _StateData = json.loads(current[1])
+            if not _matches_expected_data(previous, guard):
+                return None
+            previous.update(patch)
+            self._states[key] = (expected, _encode_data(previous))
+            return ConversationState(expected, previous)
 
     async def remove_data(
         self, chat_id: int, user_id: int, *keys: str, expected: str | None = None,

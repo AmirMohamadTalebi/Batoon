@@ -242,6 +242,32 @@ class InlineRow:
         return [button.to_dict() for button in self.buttons]
 
 
+def _snapshot_pagination_items(items: Sequence[InlineButton], *, label: str) -> tuple[InlineButton, ...]:
+    if type(items) is not list and type(items) is not tuple:
+        raise TypeError(f"{label} items must be a plain list or tuple.")
+    if len(items) > 256:
+        raise ValueError(f"{label} accepts at most 256 items.")
+    flat = tuple(items[:257])
+    if len(flat) > 256:
+        raise ValueError(f"{label} accepts at most 256 items.")
+    return flat
+
+
+def _validate_pagination_namespace(items: tuple[InlineButton, ...], *, namespace: str, label: str) -> None:
+    prefix = namespace + ":"
+    for button in items:
+        if type(button) is not InlineButton:
+            raise TypeError(f"{label} requires native InlineButton items.")
+        try:
+            data = button.callback_data
+        except AttributeError:
+            raise ValueError(f"{label} requires initialized buttons.") from None
+        if data is not None:
+            _check_callback_data(data)
+            if str.__str__(data).startswith(prefix):
+                raise ValueError("An item callback cannot use the navigation namespace.")
+
+
 class InlineKeyboard:
     def __init__(self, *rows: InlineRow) -> None:
         if any(not isinstance(row, InlineRow) for row in rows):
@@ -283,8 +309,17 @@ class InlineKeyboard:
         cls, items: Sequence[InlineButton], *, namespace: str, page: int = 1,
         page_size: int = 8, columns: int = 2,
         previous_text: str = "‹", next_text: str = "›",
+        strict_namespace: bool = False,
     ) -> Self:
-        """Build one 1-based page with optionally customized navigation labels, without I/O."""
+        """Build one 1-based page with optionally customized navigation labels, without I/O.
+
+        With strict_namespace=True a plain list/tuple of up to 256 native items
+        is snapshotted and the exact namespace followed by ':' is reserved
+        across every page. This is not routing, freshness or authorization.
+        The default preserves legacy behavior.
+        """
+        if type(strict_namespace) is not bool:
+            raise TypeError("strict_namespace must be a boolean.")
         if type(namespace) is not str:
             raise TypeError("Pagination namespace must be a string.")
         if not namespace.strip() or ":" in namespace:
@@ -297,6 +332,10 @@ class InlineKeyboard:
             raise ValueError(f"Columns must be between 1 and {InlineRow.MAX_BUTTONS}.")
         if not isinstance(items, Sequence) or isinstance(items, (str, bytes, bytearray)):
             raise TypeError("Pagination items must be a sequence of InlineButton objects.")
+        if strict_namespace:
+            flat = _snapshot_pagination_items(items, label="Strict pagination")
+            _validate_pagination_namespace(flat, namespace=namespace, label="Strict pagination")
+            items = flat
 
         pages = max(1, (len(items) + page_size - 1) // page_size)
         if page > pages:
@@ -342,13 +381,7 @@ class InlineKeyboard:
             raise ValueError("Page must be positive and page_size must be between 1 and 256.")
         if not 1 <= columns <= InlineRow.MAX_BUTTONS:
             raise ValueError(f"Columns must be between 1 and {InlineRow.MAX_BUTTONS}.")
-        if type(items) is not list and type(items) is not tuple:
-            raise TypeError("Revisioned pagination items must be a plain list or tuple.")
-        if len(items) > 256:
-            raise ValueError("Revisioned pagination accepts at most 256 items.")
-        flat = tuple(items[:257])
-        if len(flat) > 256:
-            raise ValueError("Revisioned pagination accepts at most 256 items.")
+        flat = _snapshot_pagination_items(items, label="Revisioned pagination")
         pages = max(1, (len(flat) + page_size - 1) // page_size)
         if page > pages:
             raise ValueError("Page is outside the available range.")
@@ -366,18 +399,7 @@ class InlineKeyboard:
             if not 1 <= len(label) <= 4096 or not label.strip():
                 raise ValueError("Revisioned pagination labels must contain bounded, nonblank text.")
             _check_button_text(label, "Revisioned pagination label")
-        prefix = current.namespace + ":"
-        for button in flat:
-            if type(button) is not InlineButton:
-                raise TypeError("Revisioned pagination requires native InlineButton items.")
-            try:
-                data = button.callback_data
-            except AttributeError:
-                raise ValueError("Revisioned pagination requires initialized buttons.") from None
-            if data is not None:
-                _check_callback_data(data)
-                if str.__str__(data).startswith(prefix):
-                    raise ValueError("An item callback cannot use the navigation namespace.")
+        _validate_pagination_namespace(flat, namespace=current.namespace, label="Revisioned pagination")
         start = (page - 1) * page_size
         visible = flat[start:start + page_size]
         rows = [InlineRow(*visible[index:index + columns]) for index in range(0, len(visible), columns)]

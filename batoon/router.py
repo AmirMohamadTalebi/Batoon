@@ -1,4 +1,5 @@
 import asyncio
+from copy import deepcopy
 import functools
 from collections.abc import Awaitable, Callable, Iterable, Iterator
 from contextlib import AbstractContextManager
@@ -6,6 +7,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from functools import partial
 from inspect import CO_ASYNC_GENERATOR, CO_GENERATOR, CO_ITERABLE_COROUTINE, CO_VARARGS, CO_VARKEYWORDS, getattr_static
+from threading import Lock, RLock
 from types import FunctionType, MethodType
 from typing import Any, Literal, Protocol, TypedDict, TypeVar, cast, overload
 
@@ -32,6 +34,96 @@ CallbackGroupHandler = Callable[[CallbackQuery, str], Awaitable[None]]
 PreCheckoutHandler = Callable[[PreCheckoutQuery], Awaitable[None]]
 UnknownUpdateHandler = Callable[[Update], Awaitable[None]]
 PollingErrorHandler = Callable[[int, Exception], Awaitable[None]]
+_FilterRegistration = tuple[MessageFilter, MessageHandler]
+
+
+class _NativeFilterLane:
+    """Private ordered registry with one reusable immutable traversal snapshot.
+
+    Composition (not list inheritance) prevents bypassing invalidation through
+    list.append/listslice. Internal append/extend and read access are supported;
+    public route registration remains the only supported configuration API.
+    No iterator, predicate or adapter executes under this container's lock.
+    """
+    __slots__ = ("__items", "__snapshot", "__lock")
+
+    def __init__(self) -> None:
+        self.__items: list[_FilterRegistration] = []
+        self.__snapshot: tuple[_FilterRegistration, ...] | None = ()
+        self.__lock = Lock()
+
+    def append(self, registration: _FilterRegistration) -> None:
+        with self.__lock:
+            self.__snapshot = None
+            self.__items.append(registration)
+
+    def extend(self, registrations: Iterable[_FilterRegistration]) -> None:
+        # Adapter iterators are always outside the lock. The private exact
+        # list subsequently extends from a plain immutable tuple only.
+        captured = tuple(registrations)
+        if captured:
+            with self.__lock:
+                self.__snapshot = None
+                self.__items.extend(captured)
+
+    def snapshot(self) -> tuple[_FilterRegistration, ...]:
+        snapshot = self.__snapshot
+        if snapshot is not None:
+            return snapshot
+        with self.__lock:
+            snapshot = self.__snapshot
+            if snapshot is None:
+                snapshot = tuple(self.__items)
+                self.__snapshot = snapshot
+            return snapshot
+
+    def __copy__(self) -> "_NativeFilterLane":
+        result = _NativeFilterLane()
+        result.extend(self.snapshot())
+        return result
+
+    def __deepcopy__(self, memo: dict[int, Any]) -> "_NativeFilterLane":
+        result = _NativeFilterLane()
+        memo[id(self)] = result
+        # The snapshot's handlers may run arbitrary copy hooks. Copy them
+        # after releasing the registry lock and memoize before traversal.
+        result.extend(deepcopy(self.snapshot(), memo))
+        return result
+
+    def __getstate__(self) -> tuple[_FilterRegistration, ...]:
+        # Pickle traverses only the detached registrations, never the lock.
+        return self.snapshot()
+
+    def __setstate__(self, state: object) -> None:
+        if type(state) is not tuple:
+            raise TypeError("Invalid native filter lane state.")
+        if hasattr(self, "_NativeFilterLane__lock"):
+            raise TypeError("Native filter lane is already initialized.")
+        captured = cast(tuple[_FilterRegistration, ...], state)
+        self.__items = list(captured)
+        self.__snapshot = captured
+        self.__lock = Lock()
+
+    def __len__(self) -> int:
+        return len(self.__items)
+
+    def __iter__(self) -> Iterator[_FilterRegistration]:
+        return iter(self.snapshot())
+
+    @overload
+    def __getitem__(self, index: int) -> _FilterRegistration: ...
+
+    @overload
+    def __getitem__(self, index: slice) -> tuple[_FilterRegistration, ...]: ...
+
+    def __getitem__(self, index: int | slice) -> _FilterRegistration | tuple[_FilterRegistration, ...]:
+        return self.snapshot()[index]
+
+
+_FilterLane = _NativeFilterLane | list[_FilterRegistration] | tuple[_FilterRegistration, ...]
+# Only explicit private tuple replacements use this writer lock fallback. The
+# default native registry has its own container lock, not a global read lock.
+_FILTER_LANE_WRITES = RLock()
 
 _MessageHandlerT = TypeVar("_MessageHandlerT", bound=MessageHandler)
 _CallbackGroupHandlerT = TypeVar("_CallbackGroupHandlerT", bound=CallbackGroupHandler)
@@ -46,11 +138,11 @@ _MESSAGE_FILTER_FACTORIES = (
     _filters.chat_threads, _filters.chat_type, _filters.emoji, _filters.entity, _filters.forwarded_from,
     _filters.caption_command, _filters.command_for, _filters.media_group_id, _filters.media_types,
     _filters.joined_member_ids, _filters.left_member_ids,
-    _filters.regex, _filters.reply_to, _filters.reply_to_id, _filters.reply_to_current_sender,
+    _filters.regex, _filters.reply_to, _filters.reply_to_id, _filters.reply_to_current_sender, _filters.reply_quote,
     _filters.sender_chat_id, _filters.sender_chat_ids,
     _filters.sender_chat_type, _filters.sender_id,
     _filters.sender_ids, _filters.sender_is_bot, _filters.sender_language, _filters.sender_username, _filters.thread_id, _filters.text, _filters.caption,
-    _filters.text_or_caption, _filters.persian_text, _filters.web_app_data,
+    _filters.text_or_caption, _filters.persian_text, _filters.persian_caption, _filters.web_app_data,
     _filters.photo, _filters.video, _filters.animation, _filters.audio,
     _filters.voice, _filters.document, _filters.sticker,
 )
@@ -194,6 +286,16 @@ class MessageRoute:
 
 
 @dataclass(frozen=True, slots=True)
+class MessageRouteExplanation:
+    """One local routing preview, without message text, predicate or handler objects."""
+
+    reason: Literal["command", "filtered", "fallback", "unhandled"]
+    route: MessageRoute | None = field(repr=False)
+    edited: bool = False
+    handler_name: str | None = field(default=None, repr=False)
+
+
+@dataclass(frozen=True, slots=True)
 class RouterIncludeConflict:
     """One reason an include would fail; callback keys and groups are never exposed."""
 
@@ -313,20 +415,76 @@ def _command_registration_key(value: object, label: str) -> str:
 
 
 class Router:
+    """Ordered command, message and callback registration.
+
+    Configure filters with on_message/on_edited_message and include_router.
+    Native filtered lanes keep private registries with immutable traversal
+    snapshots, not public lists. Configure through registration APIs.
+    Router subclasses retain the legacy list-backed lane behavior.
+    """
+
     def __init__(self) -> None:
         self._commands: dict[str, tuple[MessageHandler, MessageFilter | None]] = {}
         self._command_alias_of: dict[str, str] = {}
+        self._command_exact_texts: dict[str, frozenset[str]] = {}
         self._command_descriptions: dict[str, str] = {}
         self._message: MessageHandler | None = None
-        self._filtered_messages: list[tuple[MessageFilter, MessageHandler]] = []
+        self._filtered_messages: _FilterLane = _NativeFilterLane() if type(self) is Router else []
         self._edited_message: MessageHandler | None = None
-        self._filtered_edited_messages: list[tuple[MessageFilter, MessageHandler]] = []
+        self._filtered_edited_messages: _FilterLane = _NativeFilterLane() if type(self) is Router else []
         self._pre_checkout: PreCheckoutHandler | None = None
         self._unknown_update: UnknownUpdateHandler | None = None
         self._callback: CallbackHandler | None = None
         self._callbacks_by_data: dict[str, CallbackHandler] = {}
         self._callback_groups: dict[str, CallbackGroupHandler] = {}
         self._router_sources = {object()}
+
+    def _append_filter_lane(self, registration: _FilterRegistration, *, edited: bool) -> None:
+        lane = self._filtered_edited_messages if edited else self._filtered_messages
+        if type(self) is Router and type(lane) is _NativeFilterLane:
+            lane.append(registration)
+            return
+        if type(self) is Router and type(lane) is tuple:
+            with _FILTER_LANE_WRITES:
+                lane = self._filtered_edited_messages if edited else self._filtered_messages
+                if type(lane) is tuple:
+                    updated = lane + (registration,)
+                    if edited:
+                        self._filtered_edited_messages = updated
+                    else:
+                        self._filtered_messages = updated
+                    return
+        # A legacy list adapter may invoke other registrations or wait for
+        # another thread. Never execute adapter-controlled append under lock.
+        cast(list[_FilterRegistration], lane).append(registration)
+
+    def _extend_filter_lane(self, entries: Iterable[_FilterRegistration], *, edited: bool) -> None:
+        lane = self._filtered_edited_messages if edited else self._filtered_messages
+        if type(self) is Router and type(lane) in (_NativeFilterLane, tuple):
+            # Source iteration may replace a private target lane or register
+            # other routers from another thread. Consume it outside all locks.
+            snapshot = tuple(entries)
+            lane = self._filtered_edited_messages if edited else self._filtered_messages
+            if type(lane) is _NativeFilterLane:
+                lane.extend(snapshot)
+                return
+            if type(lane) is tuple:
+                with _FILTER_LANE_WRITES:
+                    lane = self._filtered_edited_messages if edited else self._filtered_messages
+                    if type(lane) is tuple:
+                        updated = lane + snapshot
+                        if edited:
+                            self._filtered_edited_messages = updated
+                        else:
+                            self._filtered_messages = updated
+                        return
+                if type(lane) is _NativeFilterLane:
+                    lane.extend(snapshot)
+                    return
+            # A private replacement with a legacy list keeps its identity.
+            cast(list[_FilterRegistration], lane).extend(snapshot)
+            return
+        cast(list[_FilterRegistration], lane).extend(entries)
 
     @staticmethod
     def compose(*sections: "Router") -> "Router":
@@ -387,11 +545,12 @@ class Router:
 
         self._commands.update(other._commands)
         self._command_alias_of.update(other._command_alias_of)
+        self._command_exact_texts.update(other._command_exact_texts)
         self._command_descriptions.update(other._command_descriptions)
         self._callbacks_by_data.update(other._callbacks_by_data)
         self._callback_groups.update(other._callback_groups)
-        self._filtered_messages.extend(other._filtered_messages)
-        self._filtered_edited_messages.extend(other._filtered_edited_messages)
+        self._extend_filter_lane(other._filtered_messages, edited=False)
+        self._extend_filter_lane(other._filtered_edited_messages, edited=True)
         if other._message is not None:
             self._message = other._message
         if other._edited_message is not None:
@@ -427,7 +586,7 @@ class Router:
             raise TypeError("include_callback_data must be a boolean.")
         return RouteManifest(
             commands=tuple(
-                CommandRoute(name, self._command_alias_of.get(name), condition is not None)
+                CommandRoute(name, self._command_alias_of.get(name), condition is not None, exact=name in self._command_exact_texts)
                 for name, (_, condition) in self._commands.items()
             ),
             messages=MessageLane(
@@ -461,9 +620,14 @@ class Router:
         if key is None:
             return None
         registration = self._commands.get(key)
-        if registration is None:
+        if registration is None or not self._exact_command_matches(key, message):
             return None
-        return CommandRoute(key, self._command_alias_of.get(key), registration[1] is not None)
+        return CommandRoute(key, self._command_alias_of.get(key), registration[1] is not None,
+                            exact=key in self._command_exact_texts)
+
+    def _exact_command_matches(self, key: str, message: Message) -> bool:
+        literals = self._command_exact_texts.get(key)
+        return literals is None or (type(message.text) is str and message.text in literals)
 
     def explain_command_route(
         self, message: Message, *, username: str | None = None, edited: bool = False,
@@ -503,7 +667,7 @@ class Router:
         parts = _command_target_parts(message)
         reason: Literal[
             "not_command", "malformed_command", "target_unknown", "target_mismatch",
-            "unregistered", "registered",
+            "unregistered", "exact_mismatch", "registered",
         ]
         command = None
         handler_name = None
@@ -521,9 +685,12 @@ class Router:
                 registration = self._commands.get(key)
                 if registration is None:
                     reason = "unregistered"
+                elif not self._exact_command_matches(key, message):
+                    reason = "exact_mismatch"
                 else:
                     reason = "registered"
-                    command = CommandRoute(key, self._command_alias_of.get(key), registration[1] is not None)
+                    command = CommandRoute(key, self._command_alias_of.get(key), registration[1] is not None,
+                                           exact=key in self._command_exact_texts)
                     if include_handler_name:
                         handler_name = _native_handler_name(registration[0])
         return CommandRouteExplanation(reason, command, count, has_fallback, handler_name)
@@ -540,6 +707,38 @@ class Router:
         _, route = self._select_message_handler(message, username=username, edited=edited, describe=True)
         return route
 
+    def explain_message_route(
+        self, message: Message, *, username: str | None = None, edited: bool = False,
+        include_handler_name: bool = False,
+    ) -> MessageRouteExplanation:
+        """Explain one selection using the same single predicate pass as dispatch.
+
+        Predicates execute (including custom predicate side effects), but no
+        handler executes. This is a preview, not authorization or a dispatch
+        receipt. A native function/method name is exposed only when requested.
+        """
+        if type(include_handler_name) is not bool:
+            raise TypeError("include_handler_name must be a boolean.")
+        if (type(self) is not Router
+                or getattr_static(type(self), "__getattribute__", None) is not object.__getattribute__
+                or getattr_static(self, "_select_message_handler", None) is not _NATIVE_MESSAGE_SELECTOR
+                or getattr_static(self, "dispatch", None) is not _NATIVE_ROUTER_DISPATCH):
+            raise TypeError("Message route explanation requires a native Router and dispatch.")
+        if not isinstance(message, Message):
+            raise TypeError("explain_message_route expects a Message.")
+        if type(edited) is not bool:
+            raise TypeError("edited must be a boolean.")
+        _require_message_shape(message, operation="preview")
+        handler, route = _NATIVE_MESSAGE_SELECTOR(
+            self, message, username=username, edited=edited, describe=True,
+        )
+        if route is None:
+            return MessageRouteExplanation("unhandled", None, edited)
+        return MessageRouteExplanation(
+            route.kind, route, edited,
+            _native_handler_name(handler) if include_handler_name else None,
+        )
+
     def _select_message_handler(
         self, message: Message, *, username: str | None = None, edited: bool = False,
         describe: bool = False,
@@ -548,21 +747,25 @@ class Router:
             key = _targeted_command_key(message, username)
             if key is not None:
                 registration = self._commands.get(key)
-                if registration is not None:
+                if registration is not None and self._exact_command_matches(key, message):
                     handler, condition = registration
+                    exact = key in self._command_exact_texts
                     # A user predicate can mutate registrations; describe the candidate being tested.
                     alias = self._command_alias_of.get(key) if describe else None
                     if (condition is None or _filters._matches_sync(condition, message)) and handler is not None:
                         if not describe:
                             return handler, None
-                        return handler, MessageRoute("command", command=CommandRoute(key, alias, condition is not None))
+                        return handler, MessageRoute("command", command=CommandRoute(key, alias, condition is not None, exact=exact))
 
         # Snapshot the lane and fallback after command fallthrough, before
         # invoking its predicates. A predicate can synchronously register more
         # routes; those apply to subsequent traversals, not this event's scan.
+        # Native lanes lazily reuse one exact tuple until the next mutation;
+        # private legacy list lanes still receive their per-traversal copy.
         filters, fallback = ((self._filtered_edited_messages, self._edited_message) if edited else
                              (self._filtered_messages, self._message))
-        for position, (predicate, candidate) in enumerate(tuple(filters), 1):
+        snapshot = filters.snapshot() if type(filters) is _NativeFilterLane else tuple(filters)
+        for position, (predicate, candidate) in enumerate(snapshot, 1):
             if _filters._matches_sync(predicate, message):
                 matched = (
                     MessageRoute("filtered", filter_position=position)
@@ -573,7 +776,7 @@ class Router:
 
     def command(
         self, name: str, *, aliases: str | Iterable[str] = (), filter: MessageFilter | None = None,
-        description: str | None = None, replace_aliases: bool = False,
+        description: str | None = None, replace_aliases: bool = False, exact: bool = False,
     ) -> Callable[[_MessageHandlerT], _MessageHandlerT]:
         """Register a command, optionally giving it a public-facing menu description.
 
@@ -586,7 +789,16 @@ class Router:
         still mapped to the name are included even if its primary key was
         overwritten. Cleanup is local and nonrecursive. Explicit requested
         keys retain the existing registration/overwrite behavior.
+
+        exact=True matches only the complete text "/" + an explicitly
+        supplied command or alias spelling, case-sensitively. Arguments,
+        whitespace and @username are not permitted. A mismatch falls
+        through to ordinary message routes without evaluating this command's
+        filter. Normalized name ownership is unchanged; omitted aliases
+        retain their existing exact/default behavior unless replaced.
         """
+        if type(exact) is not bool:
+            raise TypeError("exact must be a boolean.")
         if type(replace_aliases) is not bool:
             raise TypeError("replace_aliases must be a boolean.")
 
@@ -609,8 +821,19 @@ class Router:
             _require_message_handler(handler, "command")
             alias_names = (aliases,) if isinstance(aliases, str) else aliases
             keys = [primary]
+            literals: dict[str, set[str]] = {}
+            if exact:
+                literals[primary] = {"/" + name}
             for alias in alias_names:
-                keys.append(_command_registration_key(alias, "Each command alias"))
+                key = _command_registration_key(alias, "Each command alias")
+                keys.append(key)
+                if exact:
+                    literals.setdefault(key, set()).add("/" + alias)
+
+            # The public menu emits the normalized primary name. Do not
+            # advertise a literal command that its own menu cannot trigger.
+            if exact and description is not None and "/" + primary not in literals[primary]:
+                raise ValueError("A described exact command must include its normalized primary spelling.")
 
             # Complete existing validation (including the entire alias
             # iterable) before removing any effective registration.
@@ -622,11 +845,16 @@ class Router:
                 )
                 for key in stale:
                     self._commands.pop(key, None)
+                    self._command_exact_texts.pop(key, None)
                     self._command_alias_of.pop(key, None)
                     self._command_descriptions.pop(key, None)
 
             for key in keys:
                 self._commands[key] = (handler, filter)
+                if exact:
+                    self._command_exact_texts[key] = frozenset(literals[key])
+                else:
+                    self._command_exact_texts.pop(key, None)
                 self._command_descriptions.pop(key, None)
                 if key == primary:
                     self._command_alias_of.pop(key, None)
@@ -662,7 +890,7 @@ class Router:
         if isinstance(handler, MessageFilter):
             def register(filtered_handler: _MessageHandlerT) -> _MessageHandlerT:
                 _require_message_handler(filtered_handler, "on_message")
-                self._filtered_messages.append((handler, filtered_handler))
+                self._append_filter_lane((handler, filtered_handler), edited=False)
                 return filtered_handler
 
             return register
@@ -695,7 +923,7 @@ class Router:
         if isinstance(handler, MessageFilter):
             def register(filtered_handler: _MessageHandlerT) -> _MessageHandlerT:
                 _require_message_handler(filtered_handler, "on_edited_message")
-                self._filtered_edited_messages.append((handler, filtered_handler))
+                self._append_filter_lane((handler, filtered_handler), edited=True)
                 return filtered_handler
 
             return register
@@ -985,6 +1213,25 @@ class Router:
                 problem = _raw_event_problem(update.raw)
                 if problem:
                     raise ValueError(f"Cannot dispatch {problem}.")
+            # A native typed callback must not select a handler that conflicts
+            # with either explicitly supplied raw source. Missing fields are
+            # still supported for manually constructed events and adapters.
+            if (type(self) is Router and type(bot) is Bot and type(update) is Update
+                    and type(update.raw) is dict and type(callback) is CallbackQuery
+                    and type(callback.raw) is dict and type(callback.id) is str
+                    and (callback.data is None or type(callback.data) is str)):
+                for reported in (callback.raw, update.raw.get("callback_query")):
+                    if type(reported) is not dict:
+                        continue
+                    if "id" in reported:
+                        reported_id = reported["id"]
+                        if type(reported_id) is not str or reported_id != callback.id:
+                            raise ValueError("Cannot dispatch a callback query with inconsistent reported fields.")
+                    if "data" in reported:
+                        reported_data = reported["data"]
+                        if ((reported_data is not None and type(reported_data) is not str)
+                                or reported_data != callback.data):
+                            raise ValueError("Cannot dispatch a callback query with inconsistent reported fields.")
         if update.raw.get("pre_checkout_query") is not None:
             query = update.pre_checkout_query
             if (query is None or not _valid_wire_identifier(query.id)
@@ -1024,6 +1271,12 @@ class Router:
             raw_id = update.raw.get("update_id", update.update_id)
             if type(raw_id) is int and raw_id == update.update_id:
                 await unknown_handler(update)
+
+
+# Capture native callables for the opt-in diagnosis; a class- or instance-level
+# replacement must not be interpreted as the built-in dispatch algorithm.
+_NATIVE_MESSAGE_SELECTOR = Router._select_message_handler
+_NATIVE_ROUTER_DISPATCH = Router.dispatch
 
 
 def _validate_polling_timeout(timeout: int) -> None:

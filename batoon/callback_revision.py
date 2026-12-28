@@ -24,6 +24,39 @@ def _canonical_integer(text: str, *, minimum: int, maximum: int) -> int | None:
     return number if minimum <= number <= maximum else None
 
 
+def _parse_revision_fields(data: object, namespace: str) -> tuple[int, int] | None:
+    suffix = callback_value(data, namespace=namespace)
+    if suffix is None:
+        return None
+    revision_text, separator, value_text = suffix.partition(":")
+    if not separator:
+        return None
+    revision = _canonical_integer(revision_text, minimum=0, maximum=_MAX_I64)
+    value = _canonical_integer(value_text, minimum=_MIN_I64, maximum=_MAX_I64)
+    return (revision, value) if revision is not None and value is not None else None
+
+
+@dataclass(frozen=True, slots=True, init=False)
+class CallbackRevisionToken:
+    """Detached reported revision and selection, not evidence of freshness or authority."""
+
+    revision: int = field(repr=False)
+    value: int = field(repr=False)
+
+    def __init__(self) -> None:
+        raise TypeError("Use CallbackRevision.inspect() to read a revisioned selection.")
+
+    @classmethod
+    def _create(cls, revision: int, value: int) -> "CallbackRevisionToken":
+        result = object.__new__(cls)
+        object.__setattr__(result, "revision", revision)
+        object.__setattr__(result, "value", value)
+        return result
+
+    def __setstate__(self, state: object) -> None:
+        raise TypeError("Callback revision tokens cannot be restored.")
+
+
 @dataclass(frozen=True, slots=True, init=False)
 class CallbackRevisionResult:
     """A decoded integer or neutral rejection reason; its repr hides the value.
@@ -108,18 +141,43 @@ class CallbackRevision:
 
     def decode(self, data: object) -> CallbackRevisionResult:
         """Check syntax, then revision, then current range; invalid input never echoes data."""
-        suffix = callback_value(data, namespace=self.namespace)
-        if suffix is None:
+        parsed = _parse_revision_fields(data, self.namespace)
+        if parsed is None:
             return CallbackRevisionResult(value=None, reason="malformed")
-        revision_text, separator, value_text = suffix.partition(":")
-        if not separator:
-            return CallbackRevisionResult(value=None, reason="malformed")
-        received_revision = _canonical_integer(revision_text, minimum=0, maximum=_MAX_I64)
-        value = _canonical_integer(value_text, minimum=_MIN_I64, maximum=_MAX_I64)
-        if received_revision is None or value is None:
-            return CallbackRevisionResult(value=None, reason="malformed")
+        received_revision, value = parsed
         if received_revision != self.revision:
             return CallbackRevisionResult(value=None, reason="stale")
         if not self.minimum <= value <= self.maximum:
             return CallbackRevisionResult(value=None, reason="out_of_range")
         return CallbackRevisionResult(value=value, reason=None)
+
+
+    @staticmethod
+    def inspect(
+        data: object, *, namespace: str, minimum: int, maximum: int,
+    ) -> CallbackRevisionToken | None:
+        """Read a reported revisioned selection without knowing a current revision.
+
+        Validate the existing grouped callback wire format and selection range.
+        No revision comparison, store read, authorization or I/O occurs. An
+        application may pass the reported revision to its own atomic state
+        guard after establishing the intended actor and target. Invalid or
+        out-of-range incoming data returns None.
+        """
+        _check_callback_namespace(namespace)
+        if type(minimum) is not int or type(maximum) is not int:
+            raise TypeError("Revisioned callback bounds must be integers.")
+        if not _MIN_I64 <= minimum <= maximum <= _MAX_I64:
+            raise ValueError("Revisioned callback bounds must be ordered signed 64-bit integers.")
+        # Confirm at least the shortest revision encoding can represent the
+        # whole configured range. The actual incoming payload is byte-bounded
+        # independently; inspecting does not construct a menu.
+        longest = max((str(minimum), str(maximum)), key=len)
+        _check_callback_data(f"{namespace}:0:{longest}")
+        parsed = _parse_revision_fields(data, namespace)
+        if parsed is None:
+            return None
+        revision, value = parsed
+        if not minimum <= value <= maximum:
+            return None
+        return CallbackRevisionToken._create(revision, value)

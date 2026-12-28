@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Generic, Literal, NoReturn, TypeVar, cast
+from typing import Any, Generic, Literal, NoReturn, TypeVar, cast
 
 from .client import Bot
 from .form_schema import _copy_rule, _MAX_CONFIG_BYTES
@@ -11,6 +11,37 @@ from .models import Chat, Message, _context_message_coordinates, _ordinary_teleg
 
 _T = TypeVar('_T', int, str)
 _Reason = Literal['wrong_target', 'wrong_actor', 'invalid_input']
+
+
+# Explicit other primary content cannot be a plain-text reply. Ordinary
+# message metadata (including forwarding, entities and reply markup) is
+# deliberately not included. Unknown keys are not rejected.
+_PROMPT_TEXT_CONFLICT_FIELDS = frozenset((
+    'caption', 'caption_entities', 'photo', 'animation', 'audio', 'document',
+    'sticker', 'video', 'voice', 'rich_message', 'rich_texts', 'contact', 'location',
+    'new_chat_members', 'left_chat_member', 'invoice', 'successful_payment',
+    'web_app_data', 'forum_topic_created',
+))
+_TELEGRAM_PROMPT_TEXT_CONFLICT_FIELDS = frozenset((
+    'live_photo', 'paid_media', 'story', 'video_note', 'widget', 'checklist',
+    'dice', 'game', 'poll', 'venue', 'chat_owner_left', 'chat_owner_changed',
+    'new_chat_title', 'new_chat_photo', 'delete_chat_photo', 'group_chat_created',
+    'supergroup_chat_created', 'channel_chat_created', 'message_auto_delete_timer_changed',
+    'migrate_to_chat_id', 'migrate_from_chat_id', 'pinned_message', 'refunded_payment',
+    'users_shared', 'chat_shared', 'gift', 'unique_gift', 'gift_upgrade_sent',
+    'connected_website', 'write_access_allowed', 'passport_data',
+    'proximity_alert_triggered', 'boost_added', 'chat_background_set',
+    'checklist_tasks_done', 'checklist_tasks_added', 'community_chat_added',
+    'community_chat_joined', 'community_chat_removed', 'direct_message_price_changed',
+    'forum_topic_edited', 'forum_topic_closed', 'forum_topic_reopened',
+    'general_forum_topic_hidden', 'general_forum_topic_unhidden', 'giveaway_created',
+    'giveaway', 'giveaway_winners', 'giveaway_completed', 'managed_bot_created',
+    'paid_message_price_changed', 'paid_messages_waived', 'poll_option_added',
+    'poll_option_deleted', 'suggested_post_approved', 'suggested_post_approval_failed',
+    'suggested_post_declined', 'suggested_post_paid', 'suggested_post_refunded',
+    'ton_wallet_transfer', 'video_chat_scheduled', 'video_chat_started',
+    'video_chat_ended', 'video_chat_participants_invited',
+))
 
 
 def _address(value: object) -> int:
@@ -22,11 +53,27 @@ def _address(value: object) -> int:
 
 
 def _reported_target(raw: object, chat_id: int, message_id: int) -> bool:
-    if type(raw) is not dict:
+    if type(raw) is not dict or any(type(key) is not str for key in raw):
         return False
     chat = raw.get('chat')
-    return (type(chat) is dict and type(chat.get('id')) is int and chat['id'] == chat_id
+    return (type(chat) is dict and all(type(key) is str for key in chat)
+            and type(chat.get('id')) is int and chat['id'] == chat_id
             and type(raw.get('message_id')) is int and raw['message_id'] == message_id)
+
+
+def _reported_chat_type(raw: dict[str, Any], chat: Chat, *, telegram: bool) -> tuple[bool, str | None]:
+    """Compare explicit reported chat types, preserving missing legacy Bale metadata."""
+    reported = raw['chat']  # _reported_target established the exact mapping.
+    if 'type' not in reported:
+        # A missing type is legacy Bale metadata, not evidence of a match.
+        # Do not let an independently altered typed chat invent a type.
+        return not telegram and chat.type is None, None
+    kind = reported['type']
+    allowed = ('private', 'group', 'supergroup', 'channel') if telegram else ('private', 'group', 'channel')
+    if (type(kind) is not str or kind not in allowed
+            or type(chat.type) is not str or chat.type != kind):
+        return False, None
+    return True, kind
 
 
 def _topic_matches(topic: object, expected: int | None) -> bool:
@@ -69,8 +116,10 @@ class PromptResult(Generic[_T]):
 class PromptBinding(Generic[_T]):
     """Match one reported reply to a caller-specified prompt and parse its text.
 
-    A supplied topic must match both messages. None imposes no topic
-    constraint, not proof of an unthreaded conversation. The caller chooses
+    Explicit reported chat types must be valid and consistent; omitted
+    legacy Bale type metadata remains unknown. A supplied topic must match
+    both messages. None imposes no topic constraint, not proof of an
+    unthreaded conversation. The caller chooses
     the expected actor and must independently authorize and guard state changes.
     No proof of identity, freshness, replay prevention or network action.
     """
@@ -132,7 +181,7 @@ class PromptBinding(Generic[_T]):
         reported = raw.get('reply_to_message')
         if telegram and not _ordinary_telegram_context(bot, reported):
             return rejected('wrong_target')
-        if not _reported_target(reported, self._chat, self._prompt):
+        if type(reported) is not dict or not _reported_target(reported, self._chat, self._prompt):
             return rejected('wrong_target')
         attached = message.reply_to_message if telegram else Message._from_optional_dict(self._bot, reported)
         if (type(attached) is not Message or not Message._ordinary_context(attached) or type(attached.chat) is not Chat
@@ -140,6 +189,11 @@ class PromptBinding(Generic[_T]):
                 or type(attached.message_id) is not int or attached.message_id != self._prompt):
             return rejected('wrong_target')
         if telegram and _context_message_coordinates(attached) is None:
+            return rejected('wrong_target')
+        current_valid, current_type = _reported_chat_type(raw, chat, telegram=telegram)
+        original_valid, original_type = _reported_chat_type(reported, attached.chat, telegram=telegram)
+        if (not current_valid or not original_valid
+                or (current_type is not None and original_type is not None and current_type != original_type)):
             return rejected('wrong_target')
         if not (_topic_matches(raw.get('message_thread_id'), self._thread)
                 and _topic_matches(attached.raw.get('message_thread_id'), self._thread)):
@@ -159,6 +213,14 @@ class PromptBinding(Generic[_T]):
             if not ((reported_text is None and text is None)
                     or (type(reported_text) is str and type(text) is str and reported_text == text)):
                 return rejected('invalid_input')
+        elif text is not None:
+            # The typed value cannot invent text absent from the reported message.
+            return rejected('invalid_input')
+        if type(text) is str and (
+            not _PROMPT_TEXT_CONFLICT_FIELDS.isdisjoint(raw)
+            or (telegram and not _TELEGRAM_PROMPT_TEXT_CONFLICT_FIELDS.isdisjoint(raw))
+        ):
+            return rejected('invalid_input')
         result = self._field.parse(text)
         if not result.ok:
             return rejected('invalid_input', result.reason)

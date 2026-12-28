@@ -2,39 +2,47 @@
 from dataclasses import dataclass, field
 from typing import Literal, NoReturn, Self
 
-from .client import _check_admin_text
+from .client import _validate_bot_platform, _validate_profile_value
 
 _ProfileField = Literal["name", "description", "short_description"]
 
 
-def _validate(value: object, name: _ProfileField) -> None:
+def _validate(value: object, name: _ProfileField, *, telegram: bool) -> None:
     if type(value) is not str:
         raise TypeError("Bot profile values must be plain strings.")
-    if name == "name":
-        _check_admin_text(value, name, 64, empty=False, nonblank=True)
-    elif name == "description":
-        _check_admin_text(value, name, 512, empty=True, nonblank=False)
-    else:
-        _check_admin_text(value, name, 255, empty=True, nonblank=False)
+    _validate_profile_value(value, name, telegram=telegram)
 
 
 @dataclass(frozen=True, slots=True, init=False)
 class BotProfileSnapshot:
-    """Caller-supplied values, not an atomic or fresh remote profile."""
+    """Caller-supplied profile values, not an atomic or fresh remote profile.
+
+    Defaults to Bale's local validation. Select Telegram explicitly to use
+    its shorter short-description limit and permit an explicit empty name
+    (which can request clearing a localized name). Values are not fetched,
+    applied, or associated with a remote bot/language by this snapshot.
+    """
 
     name: str = field(repr=False)
     description: str = field(repr=False)
     short_description: str = field(repr=False)
+    platform: Literal["bale", "telegram"] = field(repr=False)
 
-    def __init__(self, *, name: str, description: str, short_description: str) -> None:
+    def __init__(
+        self, *, name: str, description: str, short_description: str,
+        platform: Literal["bale", "telegram"] = "bale",
+    ) -> None:
         if hasattr(self, "name"):
             raise TypeError("BotProfileSnapshot cannot be initialized more than once.")
-        _validate(name, "name")
-        _validate(description, "description")
-        _validate(short_description, "short_description")
+        _validate_bot_platform(platform)
+        telegram = platform == "telegram"
+        _validate(name, "name", telegram=telegram)
+        _validate(description, "description", telegram=telegram)
+        _validate(short_description, "short_description", telegram=telegram)
         object.__setattr__(self, "name", name)
         object.__setattr__(self, "description", description)
         object.__setattr__(self, "short_description", short_description)
+        object.__setattr__(self, "platform", platform)
 
     def __copy__(self) -> Self:
         return self
@@ -68,5 +76,5 @@ class BotProfileSnapshot:
             raise ValueError("Provide at least one bot profile field to compare.")
         for key, value, _ in fields:
             if value is not None:
-                _validate(value, key)
+                _validate(value, key, telegram=self.platform == "telegram")
         return tuple(key for key, value, current in fields if value is not None and value != current)

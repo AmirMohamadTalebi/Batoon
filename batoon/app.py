@@ -6,7 +6,8 @@ from typing import Any, Literal, Self, overload
 
 import httpx
 
-from .client import Bot, ResponseError, _add_cleanup_note, _BALE_TOKEN_ENV, _DEFAULT_TOKEN_ENV, _validate_bot_platform
+from .client import Bot, ResponseError, _add_cleanup_note, _BALE_TOKEN_ENV, _DEFAULT_TOKEN_ENV, _validate_bot_platform, _webhook_platform
+from .client import _telegram_command_scope, _telegram_language_options
 from .filters import MessageFilter, _is_bare_username
 from .keyboard import InlineKeyboard
 from .command_menu_diff import CommandMenuDiff, _snapshot as _command_menu_snapshot
@@ -19,7 +20,7 @@ from .route_manifest import CallbackRouteExplanation, CommandRoute, CommandRoute
 from .router import (
     CallbackGroupHandler as CallbackGroupHandler, CallbackHandler as CallbackHandler,
     PreCheckoutHandler as PreCheckoutHandler, UnknownUpdateHandler,
-    MessageHandler, MessageRoute, OffsetStore, PollingErrorHandler, Router, RouterIncludeConflict,
+    MessageHandler, MessageRoute, MessageRouteExplanation, OffsetStore, PollingErrorHandler, Router, RouterIncludeConflict,
     _CallbackGroupHandlerT, _CallbackHandlerT, _MessageDecorator, _MessageHandlerT,
     _validate_polling_timeout, _validate_polling_router, _validate_polling_error_handler,
     _polling_store_options, _polling_lease_for,
@@ -178,7 +179,8 @@ class App:
         if message._bot is not self.bot:
             raise ValueError("This Message belongs to a different Bot instance.")
         Message._require_ordinary_context(message)
-        if _is_telegram_bot(self.bot) and _context_message_coordinates(message) is None:
+        telegram = _is_telegram_bot(self.bot)
+        if telegram and _context_message_coordinates(message) is None:
             raise ValueError("Conversation state requires valid Telegram message coordinates.")
         if not isinstance(message.raw, dict):
             raise ValueError("Conversation state requires valid Message data.")
@@ -189,6 +191,21 @@ class App:
             raise ValueError("Conversation state requires integer chat and user sender IDs.")
         if type(message.message_id) is not int:
             raise ValueError("Conversation state requires a valid Message ID.")
+        # Native Bale messages may omit raw IDs, but explicit contradictory
+        # coordinates must not select another conversation's state. Keep the
+        # legacy binding contract for structural and subclass adapters.
+        if (not telegram and type(self) is App and type(self.bot) is Bot
+                and type(message) is Message and type(chat) is Chat and type(message.raw) is dict):
+            raw = message.raw
+            reported_chat = raw.get("chat", {})
+            if not issubclass(type(reported_chat), dict):
+                raise ValueError("Conversation state requires consistent reported message identifiers.")
+            if type(reported_chat) is dict:
+                reported_chat_id = reported_chat.get("id", chat.id)
+                reported_message_id = raw.get("message_id", message.message_id)
+                if (type(reported_chat_id) is not int or reported_chat_id != chat.id
+                        or type(reported_message_id) is not int or reported_message_id != message.message_id):
+                    raise ValueError("Conversation state requires consistent reported message identifiers.")
         sender = message.sender
         if not isinstance(sender, User) or type(sender.id) is not int:
             raise ValueError("Conversation state requires integer chat and user sender IDs.")
@@ -247,10 +264,22 @@ class App:
 
     def command(
         self, name: str, *, aliases: str | Iterable[str] = (), filter: MessageFilter | None = None,
-        description: str | None = None, replace_aliases: bool = False,
+        description: str | None = None, replace_aliases: bool = False, exact: bool = False,
     ) -> Callable[[_MessageHandlerT], _MessageHandlerT]:
+        if type(exact) is not bool:
+            raise TypeError("exact must be a boolean.")
         if type(replace_aliases) is not bool:
             raise TypeError("replace_aliases must be a boolean.")
+        # Opt-in only: preserve legacy custom overrides when exact=False.
+        if exact:
+            if replace_aliases:
+                if description is None:
+                    return self.router.command(name, aliases=aliases, filter=filter, replace_aliases=True, exact=True)
+                return self.router.command(name, aliases=aliases, filter=filter, description=description,
+                                           replace_aliases=True, exact=True)
+            if description is None:
+                return self.router.command(name, aliases=aliases, filter=filter, exact=True)
+            return self.router.command(name, aliases=aliases, filter=filter, description=description, exact=True)
         # Omit the new option when it is off, preserving old custom Router
         # overrides as well as the existing description omission.
         if replace_aliases:
@@ -269,25 +298,40 @@ class App:
     def command_menu_diff(self, current: list[BotCommand]) -> CommandMenuDiff:
         """Compare a caller-supplied snapshot with the local intended menu.
 
-        Each plain list is capped at 256 entries. No fetching, publishing or
-        freshness/authorization check occurs. An empty intended menu reports
+        Apply the selected platform's command entry rules. Each plain list
+        is capped at 100 entries on Telegram, or 256 local entries on Bale.
+        No fetching, publishing or freshness/authorization check occurs. An empty intended menu reports
         removals but does not change the existing explicit clear policy.
         """
         if type(self) is not App or type(self.router) is not Router:
             raise TypeError("Command menu comparison requires a native App and Router.")
-        snapshot = _command_menu_snapshot(current)
-        desired = _command_menu_snapshot(Router.command_menu(self.router))
+        telegram = _webhook_platform(self.bot) == "telegram"
+        snapshot = _command_menu_snapshot(current, telegram=telegram)
+        desired = _command_menu_snapshot(Router.command_menu(self.router), telegram=telegram)
         return CommandMenuDiff._create(snapshot, desired)
 
-    async def publish_command_menu(self, *, clear_if_empty: bool = False) -> bool:
-        """Replace the bot's menu explicitly; an empty preview normally sends nothing."""
+    async def publish_command_menu(
+        self, *, clear_if_empty: bool = False,
+        language_code: str | None = None, scope: dict[str, Any] | None = None,
+    ) -> bool:
+        """Replace the selected menu explicitly; an empty preview normally sends nothing.
+
+        Optional language and scope use the native Telegram command-menu
+        options. They select where these already registered descriptions
+        are published, not handler permissions, routing or translation.
+        With clear_if_empty=True an empty preview deletes only that menu.
+        """
         if type(clear_if_empty) is not bool:
             raise TypeError("clear_if_empty must be a boolean.")
+        options: dict[str, Any] = {}
+        if language_code is not None or scope is not None:
+            options = {**_telegram_language_options(self.bot, language_code),
+                       **_telegram_command_scope(self.bot, scope)}
         commands = self.command_menu()
         if commands:
-            result = await self.bot.set_my_commands(commands)
+            result = await self.bot.set_my_commands(commands, **options)
         elif clear_if_empty:
-            result = await self.bot.delete_my_commands()
+            result = await self.bot.delete_my_commands(**options)
         else:
             return False
         if type(result) is not bool:
@@ -317,6 +361,25 @@ class App:
         if isinstance(message, Message) and message._bot is not self.bot:
             raise ValueError("This Message belongs to a different Bot instance.")
         return self.router.message_route_for(message, username=username, edited=edited)
+
+    def explain_message_route(
+        self, message: Message, *, username: str | None = None, edited: bool = False,
+        include_handler_name: bool = False,
+    ) -> MessageRouteExplanation:
+        """Preview one native message route, optionally naming its selected handler."""
+        if (getattr_static(type(self), "__getattribute__", None) is not object.__getattribute__
+                or getattr_static(self, "dispatch", None) is not _NATIVE_APP_DISPATCH):
+            raise TypeError("Message route explanation requires native App dispatch.")
+        # Read the native instance fields without invoking adapter descriptors.
+        router = getattr_static(self, "router", None)
+        if type(router) is not Router:
+            raise TypeError("Message route explanation requires a native Router.")
+        if isinstance(message, Message) and message._bot is not getattr_static(self, "bot", None):
+            raise ValueError("This Message belongs to a different Bot instance.")
+        return Router.explain_message_route(
+            router, message, username=username, edited=edited,
+            include_handler_name=include_handler_name,
+        )
 
     @overload
     def on_message(self) -> _MessageDecorator: ...
@@ -609,3 +672,7 @@ class App:
     async def aclose(self) -> None:
         """Close the HTTP client owned by the bot, if any."""
         await self.bot.aclose()
+
+
+# Reject overridden dispatch in the new opt-in explanation only.
+_NATIVE_APP_DISPATCH = App.dispatch

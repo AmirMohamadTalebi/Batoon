@@ -9,7 +9,7 @@ from .date_range import DateRangeResult, validate_date_range
 from .workflow_spec import WorkflowCaseReport, WorkflowSpec
 from .app import App
 from .command_menu_diff import CommandMenuDiff
-from .callback_revision import CallbackRevision, CallbackRevisionResult
+from .callback_revision import CallbackRevision, CallbackRevisionResult, CallbackRevisionToken
 from .inline_multi_select import InlineMultiSelect, InlineMultiSelectCallbackStep, InlineMultiSelectStep
 from .inline_menu_binding import InlineMenuBinding, InlineMenuResult
 from .inline_article import InlineArticle
@@ -28,9 +28,9 @@ from .keyboard import (
 from .models import (
     BotCommand, BotSetupField, BotSetupReport, CallbackQuery, Chat, ChatFullInfo, ChatJoinRequest, ChatMember, ChatMemberChange, ChatPermissionName, ChatPermissionReport, ChatPhoto, Document, File,
     Animation, Audio, Sticker, Voice,
-    ForwardOrigin, MessageEntity,
+    ForwardOrigin, MessageEntity, ReplyQuoteInfo,
     Invoice, PreCheckoutQuery, SuccessfulPayment, Transaction,
-    Contact, Location, Dice, Poll, PollOption, PollAnswer, InlineQuery, ChosenInlineResult, ReactionType, MessageReactionChange, ReactionCount, MessageReactionCounts, WebAppData,
+    Contact, Location, Dice, Poll, PollOption, PollAnswer, InlineQuery, ChosenInlineResult, ReactionType, MessageReactionChange, ReactionCount, MessageReactionCounts, MessageGenerationStopped, WebAppData,
     ForumTopic, ForumTopicCreated, MediaAttachmentInfo, Message, PhotoSize, Update, UpdateContext, User, Video, WebhookDeliveryReport, WebhookInfo,
 )
 from .invoices import LabeledPrice
@@ -42,7 +42,7 @@ from .telegram_webhook import verify_telegram_webhook_secret
 from .update_payload import UpdatePayloadInfo, inspect_update_payload
 from .message_revision_tracker import MessageRevisionObservation, MessageRevisionTracker
 from .reply_choice_menu import ReplyChoiceMenu
-from .message_rate_gate import MessageRateDecision, MessageRateGate
+from .message_rate_gate import MessageRateBudget, MessageRateDecision, MessageRateGate
 from .text_chunks import split_text
 from .text_metrics import TextMetrics, measure_text
 from .text_send_batch import TextSendBatch, TextSendBatchPhase, TextSendReceipt
@@ -52,9 +52,9 @@ from .command_options import CommandOptions, CommandOptionsResult
 from .offset_store import AdvancingOffsetStore, OffsetCheckpoint, SQLiteOffsetStore
 from .project_stores import ProjectStores
 from .route_manifest import CallbackLane, CallbackRouteExplanation, CommandRoute, CommandRouteExplanation, KeyboardRouteIssue, KeyboardRouteReport, MessageLane, RouteManifest, RouteSummary
-from .router import MessageRoute, OffsetStore, PollingRetryDecision, Router, RouterIncludeConflict, explain_polling_retry, run_polling, start_polling
+from .router import MessageRoute, MessageRouteExplanation, OffsetStore, PollingRetryDecision, Router, RouterIncludeConflict, explain_polling_retry, run_polling, start_polling
 from .sqlite_state import SQLiteStateStore
-from .state import BoundState, ConversationState, InspectingStateStore, ConditionalClearStateStore, MergingTransitionStateStore, PruningTransitionStateStore, RemovingStateStore, UpdatingStateStore, MemoryStateStore, StateStore, TakenStateData, TakingTransitionStateStore, TransitionStateStore
+from .state import BoundState, ConversationState, InspectingStateStore, ConditionalClearStateStore, MergingTransitionStateStore, MatchingTransitionStateStore, MatchingUpdateStateStore, MatchingClearStateStore, RevisionedDraft, RevisionedDraftStateStore, RevisingDraftStateStore, PruningTransitionStateStore, RemovingStateStore, UpdatingStateStore, MemoryStateStore, StateStore, TakenStateData, TakingTransitionStateStore, TransitionStateStore
 
 from .webhook_receipts import SQLiteWebhookReceiptStore, WebhookClaim, WebhookReceiptCounts, WebhookReceiptHandle, WebhookReceiptStatus, WebhookDispatchOutcome
 
@@ -63,7 +63,7 @@ __all__ = [
     "FileDownloadBatch", "FileDownloadBatchPhase", "FileDownloadReceipt",
     "ProjectStores",
     "PollingRetryDecision", "explain_polling_retry",
-    "CallbackRevision", "CallbackRevisionResult", "InlineMultiSelect", "InlineMultiSelectStep", "InlineMultiSelectCallbackStep", "InlineMenuBinding", "InlineMenuResult", "PromptBinding", "PromptResult",
+    "CallbackRevision", "CallbackRevisionResult", "CallbackRevisionToken", "InlineMultiSelect", "InlineMultiSelectStep", "InlineMultiSelectCallbackStep", "InlineMenuBinding", "InlineMenuResult", "PromptBinding", "PromptResult",
     "CallbackAcknowledgement", "CallbackAcknowledgementPhase",
     "WebAppJSONResult",
     "FormField", "FormResult",
@@ -77,7 +77,7 @@ __all__ = [
     "parse_webhook_body", "verify_telegram_webhook_secret", "UpdatePayloadInfo", "inspect_update_payload",
     "MessageRevisionObservation", "MessageRevisionTracker",
     "ReplyChoiceMenu",
-    "MessageRateDecision", "MessageRateGate",
+    "MessageRateBudget", "MessageRateDecision", "MessageRateGate",
     "split_text",
     "TextMetrics", "measure_text",
     "BotProfileSnapshot", "CommandMenuDiff", "CommandTokens", "CommandOptions", "CommandOptionsResult",
@@ -85,12 +85,12 @@ __all__ = [
     "APIError", "App", "BatoonError", "Bot", "BotCommand", "BotSetupField", "BotSetupReport", "ButtonStyle", "CallbackQuery", "Chat", "ChatAction",
     "ChatFullInfo", "ChatJoinRequest", "ChatMember", "ChatMemberChange", "ChatPermissionName", "ChatPermissionReport", "ChatPhoto", "Document", "InlineButton",
     "File", "FileTooLargeError", "FileUnavailableError", "ForumTopic", "ForumTopicCreated", "MediaAttachmentInfo", "InlineKeyboard",
-    "InlineRow", "KeyboardButton", "Message", "MessageRoute", "NetworkError", "AdvancingOffsetStore", "OffsetCheckpoint", "OffsetStore",
+    "InlineRow", "KeyboardButton", "Message", "MessageRoute", "MessageRouteExplanation", "NetworkError", "AdvancingOffsetStore", "OffsetCheckpoint", "OffsetStore",
     "Animation", "Audio", "Sticker", "Voice",
-    "ForwardOrigin", "MessageEntity",
+    "ForwardOrigin", "MessageEntity", "ReplyQuoteInfo",
     "Invoice", "PreCheckoutQuery", "SuccessfulPayment", "Transaction",
-    "BoundState", "ConversationState", "InspectingStateStore", "ConditionalClearStateStore", "MergingTransitionStateStore", "PruningTransitionStateStore", "RemovingStateStore", "UpdatingStateStore", "MemoryStateStore", "SQLiteStateStore", "StateStore", "TakenStateData", "TakingTransitionStateStore", "TransitionStateStore",
-    "Contact", "Location", "Dice", "Poll", "PollOption", "PollAnswer", "InlineQuery", "ChosenInlineResult", "InlineArticle", "ReactionType", "MessageReactionChange", "ReactionCount", "MessageReactionCounts", "WebAppData",
+    "BoundState", "ConversationState", "InspectingStateStore", "ConditionalClearStateStore", "MergingTransitionStateStore", "MatchingTransitionStateStore", "MatchingUpdateStateStore", "MatchingClearStateStore", "RevisionedDraft", "RevisionedDraftStateStore", "RevisingDraftStateStore", "PruningTransitionStateStore", "RemovingStateStore", "UpdatingStateStore", "MemoryStateStore", "SQLiteStateStore", "StateStore", "TakenStateData", "TakingTransitionStateStore", "TransitionStateStore",
+    "Contact", "Location", "Dice", "Poll", "PollOption", "PollAnswer", "InlineQuery", "ChosenInlineResult", "InlineArticle", "ReactionType", "MessageReactionChange", "ReactionCount", "MessageReactionCounts", "MessageGenerationStopped", "WebAppData",
     "PhotoSize", "ReplyKeyboardMarkup", "ReplyKeyboardRemove", "ResponseError", "Router", "RouterIncludeConflict", "SQLiteOffsetStore", "Update", "UpdateContext", "User",
     "Video", "WebhookDeliveryReport", "WebhookInfo", "filters", "run_polling", "start_polling",
 ]

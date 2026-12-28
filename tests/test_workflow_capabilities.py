@@ -47,7 +47,10 @@ class WorkflowCapabilitiesTests(unittest.TestCase):
         palette = bt.WorkflowSpec.capabilities()
         operators = palette["filter"]["operators"]
         self.assertEqual(set(operators), {
-            "text_exact", "text_contains", "text_starts_with", "text_ends_with", "web_app_data_exact", "media_types", "command_for", "and", "or", "not", "chat_type",
+            "text_exact", "text_contains", "text_starts_with", "text_ends_with", "web_app_data_exact",
+            "caption_exact", "caption_contains", "caption_starts_with", "caption_ends_with",
+            "persian_text_exact", "persian_caption_exact", "media_types", "command_for", "caption_command",
+            "and", "or", "not", "chat_type",
         })
         for op, fields in operators.items():
             with self.subTest(op=op):
@@ -65,7 +68,14 @@ class WorkflowCapabilitiesTests(unittest.TestCase):
                         self.assertEqual(field["type"], "string")
                         node[name] = "سلام"
                 candidate = rule(node)
-                self.assertEqual(plan([candidate]).preview({"text": "/help@سلام" if op == "command_for" else "سلام", "chat_type": "private", "web_app_data": "سلام", "media_types": [palette["fixture"]["media_types"]["choices"][0]]})["matched_rule"], 1)
+                fixture = {
+                    "text": "/help@سلام" if op == "command_for" else "سلام",
+                    "chat_type": "private", "web_app_data": "سلام",
+                    "media_types": [palette["fixture"]["media_types"]["choices"][0]],
+                }
+                if op.startswith("caption_") or op == "persian_caption_exact":
+                    fixture["caption"] = "/سلام" if op == "caption_command" else "سلام"
+                self.assertEqual(plan([candidate]).preview(fixture)["matched_rule"], 1)
                 for name in fields:
                     if fields[name]["required"]:
                         with self.assertRaises(ValueError):
@@ -83,7 +93,9 @@ class WorkflowCapabilitiesTests(unittest.TestCase):
     def test_advertised_boundaries_match_real_parsers(self):
         p = bt.WorkflowSpec.capabilities()
         f = p["filter"]["operators"]
-        for op in ("text_exact", "text_contains", "text_starts_with", "text_ends_with", "web_app_data_exact"):
+        for op in ("text_exact", "text_contains", "text_starts_with", "text_ends_with", "web_app_data_exact",
+                   "caption_exact", "caption_contains", "caption_starts_with", "caption_ends_with",
+                   "persian_text_exact", "persian_caption_exact"):
             field = f[op]["value"]
             for n in {field["min_codepoints"], field["max_codepoints"]}:
                 filt({"op": op, "value": "👋" * n})
@@ -96,6 +108,14 @@ class WorkflowCapabilitiesTests(unittest.TestCase):
         for n in {field["min_codepoints"] - 1, field["max_codepoints"] + 1}:
             with self.assertRaises(ValueError):
                 filt({"op": "command_for", "username": "x" * n})
+        for name in ("name", "username"):
+            field = f["caption_command"][name]
+            for n in {field["min_codepoints"], field["max_codepoints"]}:
+                filt({"op": "caption_command", "name": "x", name: "x" * n})
+            for n in {field["min_codepoints"] - 1, field["max_codepoints"] + 1}:
+                with self.assertRaises(ValueError):
+                    filt({"op": "caption_command", "name": "x", name: "x" * n})
+        self.assertIsNone(filt({"op": "caption_command", "name": "x"}).to_dict()["filter"]["username"])
         for op in ("and", "or"):
             field = f[op]["children"]
             for n in {field["min_items"], field["max_items"]}:

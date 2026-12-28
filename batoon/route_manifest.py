@@ -9,6 +9,7 @@ class CommandRoute:
     name: str
     alias_of: str | None
     has_filter: bool
+    exact: bool = field(default=False, repr=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -25,7 +26,7 @@ class CommandRouteExplanation:
 
     reason: Literal[
         "not_command", "malformed_command", "target_unknown", "target_mismatch",
-        "unregistered", "registered", "edited_message",
+        "unregistered", "exact_mismatch", "registered", "edited_message",
     ]
     command: CommandRoute | None = field(default=None, repr=False)
     message_filter_count: int = 0
@@ -240,7 +241,8 @@ class RouteManifest:
             "schema_version": 1,
             "pre_checkout": {"has_handler": self.pre_checkout_registered},
             "commands": [
-                {"name": route.name, "alias_of": route.alias_of, "has_filter": route.has_filter}
+                {"name": route.name, "alias_of": route.alias_of, "has_filter": route.has_filter,
+                 **({"exact": True} if route.exact else {})}
                 for route in self.commands
             ],
             "messages": {

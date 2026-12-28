@@ -6,6 +6,7 @@ from typing import Any, Literal, Self, cast, NoReturn
 
 from .action_spec import ActionSpec, _action_palette, _json_nesting_is_bounded
 from .filter_spec import FilterSpec, _CHAT_TYPES, _MAX_FILTER_JSON_DEPTH, _MEDIA_KINDS, _filter_palette, _media_kind_list
+from .filters import MessageFilter
 from .models import Message, WebAppData, _MediaKind
 
 
@@ -44,13 +45,14 @@ class _MessageFixture:
     chat: _ChatFixture
     web_app_data: WebAppData | None
     media_types: tuple[_MediaKind, ...]
+    caption: str | None
 
     @classmethod
     def parse(cls, raw: object) -> Self:
-        if (type(raw) is not dict or not 2 <= len(raw) <= 4
+        if (type(raw) is not dict or not 2 <= len(raw) <= 5
                 or any(type(k) is not str for k in raw)
                 or not {"text", "chat_type"} <= raw.keys()
-                or not raw.keys() <= {"text", "chat_type", "web_app_data", "media_types"}):
+                or not raw.keys() <= {"text", "chat_type", "web_app_data", "media_types", "caption"}):
             raise ValueError("Missing or unsupported workflow fixture fields.")
         obj = raw
         chat_type, text = obj["chat_type"], obj["text"]
@@ -64,7 +66,12 @@ class _MessageFixture:
                                      or any(0xD800 <= ord(c) <= 0xDFFF for c in web_data)):
             raise ValueError("Invalid synthetic Mini App data.")
         media = _media_kind_list(obj.get("media_types", []), allow_empty=True)
-        return cls(text, _ChatFixture(chat_type), WebAppData(web_data) if web_data is not None else None, media)
+        caption = obj.get("caption")
+        if caption is not None and (type(caption) is not str or len(caption) > _MAX_FIXTURE_TEXT
+                                    or any(0xD800 <= ord(c) <= 0xDFFF for c in caption)):
+            raise ValueError("Invalid synthetic message caption.")
+        return cls(text, _ChatFixture(chat_type), WebAppData(web_data) if web_data is not None else None,
+                   media, caption)
 
 
 @dataclass(frozen=True, slots=True, init=False)
@@ -145,6 +152,8 @@ class WorkflowSpec:
                 "media_types": {"type": "array", "items": "string", "required": False,
                                 "choices": list(_MEDIA_KINDS), "min_items": 0, "max_items": 7,
                                 "unique_items": True, "default": []},
+                "caption": {"type": "string", "nullable": True, "required": False,
+                            "max_codepoints": _MAX_FIXTURE_TEXT},
             },
         }
 
@@ -189,11 +198,21 @@ class WorkflowSpec:
     def to_json(self) -> str:
         return json.dumps(self.to_dict(), ensure_ascii=False, separators=(",", ":"))
 
-    def _matching_rules(self, sample: _MessageFixture) -> Iterator[tuple[int, ActionSpec]]:
+    def _matching_rules(
+        self, sample: _MessageFixture, *, compiled: dict[int, MessageFilter] | None = None,
+    ) -> Iterator[tuple[int, ActionSpec]]:
         for position, (condition, action) in enumerate(self._rules, 1):
+            # The fixed v1 compiler constructs stateless predicates from immutable
+            # descriptions. For a batch, reuse only reached positions; never cache
+            # decisions or fixtures. Single-sample calls continue compiling lazily.
+            predicate = compiled.get(position) if compiled is not None else None
+            if predicate is None:
+                predicate = condition.compile()
+                if compiled is not None:
+                    compiled[position] = predicate
             # Supply only the synthetic fields used by FilterSpec v1 predicates,
             # deliberately NOT a real Message with a Bot, IDs or methods.
-            if condition.compile().matches(cast(Message, sample)):
+            if predicate.matches(cast(Message, sample)):
                 yield position, action
 
     def preview(self, fixture: dict[str, Any]) -> dict[str, Any]:
@@ -247,8 +266,10 @@ class WorkflowSpec:
                 continue
             raise ValueError("Invalid expected workflow action.")
         mismatches: list[tuple[int, _CaseMismatch]] = []
+        # The cache belongs to this validated batch only, not the WorkflowSpec.
+        compiled: dict[int, MessageFilter] = {}
         for index, (sample, expected_rule, expected_action) in enumerate(parsed, 1):
-            match = next(WorkflowSpec._matching_rules(self, sample), None)
+            match = next(WorkflowSpec._matching_rules(self, sample, compiled=compiled), None)
             rule_position, actual_action = match if match is not None else (None, None)
             if rule_position != expected_rule:
                 mismatches.append((index, "rule"))

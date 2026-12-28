@@ -1,18 +1,20 @@
 """Local comparison of caller-supplied and intended command menus."""
 from dataclasses import dataclass
 
+from .client import _TELEGRAM_COMMAND_MENU_MAX, _validate_command_menu_entry
 from .models import BotCommand
 
 _MAX_COMMANDS = 256
 
 
-def _snapshot(menu: list[BotCommand]) -> dict[str, str]:
+def _snapshot(menu: list[BotCommand], *, telegram: bool = False) -> dict[str, str]:
+    maximum = _TELEGRAM_COMMAND_MENU_MAX if telegram else _MAX_COMMANDS
     if type(menu) is not list:
         raise TypeError("Command menu snapshots must be plain lists.")
-    if len(menu) > _MAX_COMMANDS:
+    if len(menu) > maximum:
         raise ValueError("Command menu snapshot exceeds its local entry limit.")
-    entries = tuple(menu[:_MAX_COMMANDS + 1])
-    if len(entries) > _MAX_COMMANDS:
+    entries = tuple(menu[:maximum + 1])
+    if len(entries) > maximum:
         raise ValueError("Command menu snapshot exceeds its local entry limit.")
     result: dict[str, str] = {}
     for item in entries:
@@ -24,13 +26,7 @@ def _snapshot(menu: list[BotCommand]) -> dict[str, str]:
             raise ValueError("Command menu snapshot has an uninitialized command.") from None
         if type(name) is not str or type(description) is not str:
             raise TypeError("Command names and descriptions must be plain strings.")
-        if (not 2 <= len(name) <= 32 or not name.isascii()
-                or not all(char.isalnum() or char == "_" for char in name)):
-            raise ValueError("Command names must contain 2–32 ASCII letters, digits, or underscores.")
-        if not 1 <= len(description) <= 256 or not description.strip():
-            raise ValueError("Command descriptions must contain 1–256 characters and not be blank.")
-        if any(0xD800 <= ord(char) <= 0xDFFF for char in description):
-            raise ValueError("Command descriptions must contain valid Unicode.")
+        _validate_command_menu_entry(name, description, telegram=telegram)
         if name in result:
             raise ValueError("Command menu snapshot contains duplicate command names.")
         result[name] = description
