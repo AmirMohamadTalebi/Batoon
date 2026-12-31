@@ -10,7 +10,7 @@ from .workflow_spec import WorkflowCaseReport, WorkflowSpec
 from .app import App
 from .command_menu_diff import CommandMenuDiff
 from .callback_revision import CallbackRevision, CallbackRevisionResult, CallbackRevisionToken
-from .inline_multi_select import InlineMultiSelect, InlineMultiSelectCallbackStep, InlineMultiSelectStep
+from .inline_multi_select import InlineMultiSelect, InlineMultiSelectCallbackStep, InlineMultiSelectStep, InlineMultiSelectPage, InlineMultiSelectPages
 from .inline_choice_pager import InlineChoicePage, InlineChoicePager, InlineChoiceClick, InlineChoicePagerBinding
 from .inline_menu_binding import InlineMenuBinding, InlineMenuResult
 from .inline_article import InlineArticle
@@ -71,7 +71,7 @@ __all__ = [
     "ProjectStores",
     "PollingRetryDecision", "explain_polling_retry",
     "InlineChoicePage", "InlineChoicePager", "InlineChoiceClick", "InlineChoicePagerBinding",
-    "CallbackRevision", "CallbackRevisionResult", "CallbackRevisionToken", "InlineMultiSelect", "InlineMultiSelectStep", "InlineMultiSelectCallbackStep", "InlineMenuBinding", "InlineMenuResult", "PromptBinding", "PromptResult",
+    "CallbackRevision", "CallbackRevisionResult", "CallbackRevisionToken", "InlineMultiSelect", "InlineMultiSelectPage", "InlineMultiSelectPages", "InlineMultiSelectStep", "InlineMultiSelectCallbackStep", "InlineMenuBinding", "InlineMenuResult", "PromptBinding", "PromptResult",
     "CallbackAcknowledgement", "CallbackAcknowledgementPhase",
     "WebAppJSONResult",
     "FormField", "FormResult",

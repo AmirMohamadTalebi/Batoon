@@ -5,10 +5,10 @@ from dataclasses import dataclass, field
 from itertools import islice
 from typing import Literal, NoReturn, Self
 
-from .callback_revision import CallbackRevision
+from .callback_revision import CallbackRevision, CallbackRevisionResult
 from .client import Bot
 from .inline_menu_binding import InlineMenuBinding
-from .keyboard import InlineButton, InlineKeyboard, _check_button_text
+from .keyboard import InlineButton, InlineKeyboard, InlineRow, _check_button_text
 from .locale import LocaleCatalog
 from .models import CallbackQuery
 from .state import _JSONValue
@@ -336,6 +336,22 @@ class InlineMultiSelect:
         ]
         return InlineKeyboard.from_buttons(buttons, columns=self._columns)
 
+    def pages(
+        self, *, navigation_namespace: str, page_size: int = 8,
+        previous_text: str = "‹", next_text: str = "›",
+    ) -> InlineMultiSelectPages:
+        """Capture immutable pages of the current global selection snapshot.
+
+        Preserve normal selection wire data, markers, item order and columns.
+        Navigation uses a distinct namespace with this menu's exact revision.
+        Toggle through the original menu and rebuild pages from the returned
+        new snapshot; browsing itself never changes selected IDs or readiness.
+        """
+        return InlineMultiSelectPages._create(
+            self, navigation_namespace=navigation_namespace, page_size=page_size,
+            previous_text=previous_text, next_text=next_text,
+        )
+
     def replace_selection(self, selected: tuple[int, ...], *, next_revision: int) -> Self:
         """Preset or clear selected IDs in a new menu at an explicit newer revision.
 
@@ -463,3 +479,146 @@ class InlineMultiSelect:
 
     def __setstate__(self, state: object) -> NoReturn:
         raise TypeError("InlineMultiSelect cannot be restored.")
+
+
+@dataclass(frozen=True, slots=True, init=False)
+class InlineMultiSelectPage:
+    """Immutable one-based page metadata and a fresh native keyboard."""
+
+    number: int
+    page_count: int
+    item_ids: tuple[int, ...] = field(repr=False)
+    selected_ids: tuple[int, ...] = field(repr=False)
+    _rows: tuple[tuple[tuple[str, str], ...], ...] = field(repr=False)
+
+    def __init__(self) -> None:
+        raise TypeError("Use InlineMultiSelectPages.page() to obtain a page.")
+
+    @classmethod
+    def _create(
+        cls, number: int, page_count: int, item_ids: tuple[int, ...],
+        selected_ids: tuple[int, ...], keyboard: InlineKeyboard,
+    ) -> Self:
+        # Validate every native page, including navigation row and bytes.
+        validated = InlineKeyboard.from_dict(keyboard.to_dict())
+        rows: list[tuple[tuple[str, str], ...]] = []
+        for row in validated._rows:
+            entries: list[tuple[str, str]] = []
+            for button in row.buttons:
+                data = button.callback_data
+                assert data is not None
+                entries.append((button.text, data))
+            rows.append(tuple(entries))
+        page = object.__new__(cls)
+        object.__setattr__(page, "number", number)
+        object.__setattr__(page, "page_count", page_count)
+        object.__setattr__(page, "item_ids", item_ids)
+        object.__setattr__(page, "selected_ids", selected_ids)
+        object.__setattr__(page, "_rows", tuple(rows))
+        return page
+
+    def keyboard(self) -> InlineKeyboard:
+        """Build a fresh local layout, never sharing mutable keyboard objects."""
+        return InlineKeyboard(*(InlineRow(*(InlineButton.callback(text, data) for text, data in row))
+                                for row in self._rows))
+
+    def __copy__(self) -> Self:
+        return self
+
+    def __deepcopy__(self, memo: object) -> Self:
+        return self
+
+    def __reduce_ex__(self, protocol: object) -> NoReturn:
+        raise TypeError("Multi-select pages cannot be serialized.")
+
+    def __setstate__(self, state: object) -> NoReturn:
+        raise TypeError("Multi-select pages cannot be restored.")
+
+
+@dataclass(frozen=True, slots=True, init=False, repr=False)
+class InlineMultiSelectPages:
+    """Immutable local pages of a caller-owned multi-select snapshot.
+
+    The page set has no current page and does not mutate selections. All
+    selection callbacks remain those of the original menu, including its
+    revision; the separate navigation codec uses the same revision. After
+    toggling, build pages from the new menu to mark old navigation and
+    selection data stale. Readiness and selection limits are always global.
+    No implicit routing, actor/target check, authorization, acknowledgement,
+    edit, state persistence or I/O occurs.
+    """
+
+    _pages: tuple[InlineMultiSelectPage, ...] = field(repr=False)
+    _codec: CallbackRevision = field(repr=False)
+
+    def __init__(self) -> None:
+        raise TypeError("Use InlineMultiSelect.pages() to obtain a page set.")
+
+    @classmethod
+    def _create(
+        cls, menu: InlineMultiSelect, *, navigation_namespace: str,
+        page_size: int, previous_text: str, next_text: str,
+    ) -> Self:
+        if type(menu) is not InlineMultiSelect:
+            raise TypeError("Multi-select pages require a native InlineMultiSelect.")
+        if type(page_size) is not int:
+            raise TypeError("Multi-select page_size must be an integer.")
+        if not 1 <= page_size <= _MAX_ITEMS:
+            raise ValueError("Multi-select page_size must be between 1 and 64.")
+        if type(navigation_namespace) is not str:
+            raise TypeError("Multi-select navigation namespace must be a plain string.")
+        if navigation_namespace == menu.namespace:
+            raise ValueError("Multi-select item and navigation namespaces must be distinct.")
+        count = (len(menu._options) + page_size - 1) // page_size
+        codec = CallbackRevision(navigation_namespace, revision=menu.revision, minimum=1, maximum=count)
+        buttons = tuple(button for row in menu.keyboard()._rows for button in row.buttons)
+        chosen = set(menu.selected)
+        pages: list[InlineMultiSelectPage] = []
+        for number in range(1, count + 1):
+            keyboard = InlineKeyboard.paginate_revisioned(
+                buttons, codec=codec, page=number, page_size=page_size,
+                columns=menu._columns, previous_text=previous_text, next_text=next_text,
+            )
+            start = (number - 1) * page_size
+            item_ids = tuple(item_id for item_id, _ in menu._options[start:start + page_size])
+            selected = tuple(item_id for item_id in item_ids if item_id in chosen)
+            pages.append(InlineMultiSelectPage._create(number, count, item_ids, selected, keyboard))
+        result = object.__new__(cls)
+        object.__setattr__(result, "_pages", tuple(pages))
+        object.__setattr__(result, "_codec", codec)
+        return result
+
+    @property
+    def page_count(self) -> int:
+        return len(self._pages)
+
+    @property
+    def revision(self) -> int:
+        return self._codec.revision
+
+    def __repr__(self) -> str:
+        return f"InlineMultiSelectPages(pages={self.page_count})"
+
+    def page(self, number: int = 1) -> InlineMultiSelectPage:
+        """Retrieve one immutable page; invalid page numbers are rejected."""
+        if type(number) is not int:
+            raise TypeError("Multi-select page number must be an integer.")
+        if not 1 <= number <= self.page_count:
+            raise ValueError("Multi-select page is outside the available range.")
+        return self._pages[number - 1]
+
+    def decode_navigation(self, data: object) -> CallbackRevisionResult:
+        """Decode navigation revision/range only; not actor or target."""
+        return self._codec.decode(data)
+
+    def __copy__(self) -> Self:
+        return self
+
+    def __deepcopy__(self, memo: object) -> Self:
+        return self
+
+    def __reduce_ex__(self, protocol: object) -> NoReturn:
+        raise TypeError("Multi-select page sets cannot be serialized.")
+
+    def __setstate__(self, state: object) -> NoReturn:
+        raise TypeError("Multi-select page sets cannot be restored.")
