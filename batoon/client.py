@@ -15,6 +15,7 @@ from time import time
 from types import MethodType, TracebackType
 from typing import Any, BinaryIO, Literal, Self, TypeVar, get_args
 from urllib.parse import quote, urlsplit
+import zlib
 
 import httpx
 
@@ -348,6 +349,46 @@ def _check_file_download_status(status: int, *, retry_after: int | None = None) 
         raise APIError(status, None, "Bale file download failed.", retry_after=retry_after)
     if status != 200:
         raise ResponseError(f"Expected a complete file download (HTTP 200), got HTTP {status}.")
+
+
+_FILE_GZIP_CHUNK_SIZE = 64 * 1024
+
+
+async def _file_download_chunks(response: httpx.Response, encoding: str) -> AsyncIterator[bytes]:
+    if encoding not in {"gzip", "x-gzip"} or response.is_stream_consumed:
+        # Keep HTTPX semantics for other codings and custom preloaded responses:
+        # we cannot validate framing once the encoded bytes are gone.
+        async for decoded in response.aiter_bytes():
+            yield decoded
+        return
+
+    # HTTPX's gzip flush does not require the gzip trailer to have arrived.
+    # Inspect the raw stream so a consistent HTTP length alone cannot let a
+    # truncated gzip representation be published as a complete local file.
+    decoder = zlib.decompressobj(16 + zlib.MAX_WBITS)
+    try:
+        async for raw in response.aiter_raw():
+            view = memoryview(raw)
+            for start in range(0, len(view), _FILE_GZIP_CHUNK_SIZE):
+                pending: bytes | memoryview = view[start:start + _FILE_GZIP_CHUNK_SIZE]
+                while True:
+                    if decoder.eof:
+                        decoder = zlib.decompressobj(16 + zlib.MAX_WBITS)
+                    decoded = decoder.decompress(pending, _FILE_GZIP_CHUNK_SIZE)
+                    # At eof, zlib verified the member checksum and size. Any
+                    # remaining wire bytes must begin another complete member.
+                    pending = decoder.unused_data if decoder.eof else decoder.unconsumed_tail
+                    if decoded:
+                        yield decoded
+                    if not pending and (decoder.eof or len(decoded) < _FILE_GZIP_CHUNK_SIZE):
+                        break
+    except zlib.error:
+        # Do not retain input-bearing diagnostics from a decoder.
+        pass
+    else:
+        if decoder.eof:
+            return
+    raise ResponseError("File download returned an invalid or incomplete gzip response.")
 
 
 _TELEGRAM_CHAT_PERMISSION_FIELDS = frozenset((
@@ -1952,7 +1993,7 @@ class Bot:
                 temporary = Path(stream.name)
                 try:
                     received_size = 0
-                    async for chunk in response.aiter_bytes():
+                    async for chunk in _file_download_chunks(response, encoding):
                         received_size += len(chunk)
                         if max_size is not None and received_size > max_size:
                             raise FileTooLargeError(max_size, received_size)
