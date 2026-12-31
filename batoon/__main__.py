@@ -720,7 +720,9 @@ def _starter_syntax_report(
             if (os.open in os.supports_dir_fd and os.stat in os.supports_dir_fd
                     and os.stat in os.supports_follow_symlinks
                     and hasattr(os, "O_DIRECTORY") and hasattr(os, "O_NOFOLLOW")):
-                root_fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+                # These flags are guarded above and absent from Windows typeshed.
+                # No default is safe here: directory anchoring requires both.
+                root_fd = os.open(path, os.O_RDONLY | getattr(os, "O_DIRECTORY") | getattr(os, "O_NOFOLLOW")
                                   | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NONBLOCK", 0))
                 if not _same_entry(root_entry, os.fstat(root_fd), directory=True):
                     raise OSError

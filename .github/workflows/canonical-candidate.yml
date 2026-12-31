@@ -8,7 +8,7 @@ on:
         required: true
         type: string
       expected_version:
-        description: Exact new candidate version, approved beta or first stable 1.0.1
+        description: Exact new candidate version, approved beta or first stable 1.0.2
         required: true
         type: string
 

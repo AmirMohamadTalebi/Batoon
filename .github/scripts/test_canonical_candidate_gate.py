@@ -94,53 +94,53 @@ class CanonicalCandidateGateTests(unittest.TestCase):
     def test_first_stable_only_and_existing_exact_beta_spellings(self):
         class CustomText(str):
             pass
-        for version in ("1.0.1", "1.0.0b3", "0.1.2b1", "2.3.4b12"):
+        for version in ("1.0.2", "1.0.0b3", "0.1.2b1", "2.3.4b12"):
             self.assertEqual(gate.exact_candidate_version(version), version)
-        for version in ("1.0", "1.0.01", "01.0.1", "1.0.0", "1.0.2", "2.0.0", "1.1.0", "v1.0.1",
-                        "1.0.1rc1", "1.0.1.post1", "1.0.1+local", "1.0.1.dev1", "1.0.0B3",
-                        "1.0.0b0", "1.0.0b03", "1.0.1 ", " 1.0.1", "1.0.1/../", b"1.0.1",
-                        True, None, CustomText("1.0.1")):
+        for version in ("1.0", "1.0.01", "01.0.2", "1.0.0", "1.0.1", "1.0.3", "2.0.0", "1.1.0", "v1.0.2",
+                        "1.0.2rc1", "1.0.2.post1", "1.0.2+local", "1.0.2.dev1", "1.0.0B3",
+                        "1.0.0b0", "1.0.0b03", "1.0.2 ", " 1.0.2", "1.0.2/../", b"1.0.2",
+                        True, None, CustomText("1.0.2")):
             with self.subTest(version=version), self.assertRaises(ValueError):
                 gate.exact_candidate_version(version)
-        self.assertEqual(gate.names("1.0.1"), (
-            "tracked.tar", "batoon-1.0.1.tar.gz", "batoon-1.0.1-py3-none-any.whl", "batoon-1.0.1-offline.zip",
+        self.assertEqual(gate.names("1.0.2"), (
+            "tracked.tar", "batoon-1.0.2.tar.gz", "batoon-1.0.2-py3-none-any.whl", "batoon-1.0.2-offline.zip",
         ))
 
     def test_stable_identity_requires_exact_metadata_source_and_tag(self):
-        stable = {**_IDENTITY, "version": "1.0.1", "tag": "v1.0.1"}
+        stable = {**_IDENTITY, "version": "1.0.2", "tag": "v1.0.2"}
         with patch("canonical_candidate_gate.ROOT") as root, patch("canonical_candidate_gate.git") as git:
             project = root.__truediv__.return_value.read_text
-            project.return_value = '[project]\nname="batoon"\nversion="1.0.1"'
+            project.return_value = '[project]\nname="batoon"\nversion="1.0.2"'
             git.side_effect = (stable["sha"], stable["sha"], stable["tree"])
-            self.assertEqual(gate.identity(_ENV, stable["sha"], "1.0.1"), stable)
-            self.assertEqual(git.call_args_list[1].args, ("refs/tags/v1.0.1^{commit}",))
+            self.assertEqual(gate.identity(_ENV, stable["sha"], "1.0.2"), stable)
+            self.assertEqual(git.call_args_list[1].args, ("refs/tags/v1.0.2^{commit}",))
             project.return_value = '[project]\nname="batoon"\nversion="1.0.0b3"'
             git.side_effect = (stable["sha"],)
             with self.assertRaises(SystemExit):
-                gate.identity(_ENV, stable["sha"], "1.0.1")
-            project.return_value = '[project]\nname="batoon"\nversion="1.0.1"'
+                gate.identity(_ENV, stable["sha"], "1.0.2")
+            project.return_value = '[project]\nname="batoon"\nversion="1.0.2"'
             git.side_effect = (stable["sha"], "3" * 40)
             with self.assertRaisesRegex(ValueError, "tag"):
-                gate.identity(_ENV, stable["sha"], "1.0.1")
+                gate.identity(_ENV, stable["sha"], "1.0.2")
 
     def test_stable_requires_both_exact_version_absences_and_same_manifest_identity(self):
         def reject(code):
             return HTTPError("https://example.invalid", code, "synthetic", {}, None)
         opener = Mock()
         opener.open.side_effect = [reject(404), reject(404)]
-        gate.require_unpublished("1.0.1", opener)
+        gate.require_unpublished("1.0.2", opener)
         self.assertEqual([item.args[0].full_url for item in opener.open.call_args_list], [
-            "https://pypi.org/pypi/batoon/1.0.1/json",
-            f"https://api.github.com/repos/{gate.REPO}/releases/tags/v1.0.1",
+            "https://pypi.org/pypi/batoon/1.0.2/json",
+            f"https://api.github.com/repos/{gate.REPO}/releases/tags/v1.0.2",
         ])
         opener.open.reset_mock()
         opener.open.side_effect = [reject(404), reject(403)]
         with self.assertRaisesRegex(ValueError, "Could not confirm"):
-            gate.require_unpublished("1.0.1", opener)
+            gate.require_unpublished("1.0.2", opener)
         opener.open = MagicMock()
         with self.assertRaisesRegex(ValueError, "already has a public release"):
-            gate.require_unpublished("1.0.1", opener)
-        stable = {**_IDENTITY, "version": "1.0.1", "tag": "v1.0.1"}
+            gate.require_unpublished("1.0.2", opener)
+        stable = {**_IDENTITY, "version": "1.0.2", "tag": "v1.0.2"}
         with tempfile.TemporaryDirectory() as d:
             out = Path(d)
             for name in gate.names(stable["version"]):
@@ -192,7 +192,7 @@ class CanonicalCandidateGateTests(unittest.TestCase):
             })
 
     def test_admit_enforces_owner_dispatch_before_receipt_or_external_lookup(self):
-        stable = {**_IDENTITY, "version": "1.0.1", "tag": "v1.0.1"}
+        stable = {**_IDENTITY, "version": "1.0.2", "tag": "v1.0.2"}
         with (
             tempfile.TemporaryDirectory() as d,
             patch.object(gate, "identity", return_value=stable),
@@ -211,7 +211,7 @@ class CanonicalCandidateGateTests(unittest.TestCase):
             gate.main(argv)
             self.assertEqual((out / "admission.json").read_bytes(), gate.encode(stable))
             clean.assert_called_once_with()
-            unpublished.assert_called_once_with("1.0.1")
+            unpublished.assert_called_once_with("1.0.2")
 
     def test_workflow_stages_only_once_and_checks_same_run_artifact_under_read_only_permissions(self):
         text = (gate.ROOT / gate.WORKFLOW).read_text(encoding="utf-8")
