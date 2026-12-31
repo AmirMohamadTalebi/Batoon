@@ -290,6 +290,50 @@ class MessageHandle:
         sent = await self._bot.send_text(self.chat_id, text, **params)
         return MessageHandle._validate_reply_receipt(self, sent, "sendMessage")
 
+    def _structured_reply_options(
+        self, reply_markup: _SendMarkup | None, *, operation: str,
+    ) -> dict[str, Any]:
+        if self.thread_id is not None and _snapshot_platform(self._bot) != "telegram":
+            raise ValueError("Saved structured replies cannot target a Bale topic.")
+        params: dict[str, Any] = {
+            "reply_to_message_id": self.message_id,
+            **_transfer_topic_params(self._bot, self.thread_id, operation=operation),
+        }
+        if reply_markup is not None:
+            if not isinstance(reply_markup, (InlineKeyboard, ReplyKeyboardMarkup, ReplyKeyboardRemove, dict)):
+                raise TypeError("reply_markup must be a supported keyboard or dictionary.")
+            params["reply_markup"] = reply_markup
+        return params
+
+    async def reply_contact(
+        self, phone_number: str | int, first_name: str, *, last_name: str | None = None,
+        reply_markup: _SendMarkup | None = None,
+    ) -> Message:
+        """Send an explicitly supplied contact card as a reply to the saved message.
+
+        The contact is caller-supplied; this does not infer phone numbers or
+        identity from the saved message or perform contact lookup.
+        """
+        params = self._structured_reply_options(reply_markup, operation="sending a contact")
+        if last_name is not None:
+            params["last_name"] = last_name
+        sent = await self._bot.send_contact(self.chat_id, phone_number, first_name, **params)
+        return MessageHandle._validate_reply_receipt(self, sent, "sendContact")
+
+    async def reply_location(
+        self, latitude: float, longitude: float, *, horizontal_accuracy: float | None = None,
+        reply_markup: _SendMarkup | None = None,
+    ) -> Message:
+        """Reply to the saved message with one explicitly supplied static map point.
+
+        No location lookup, tracking, live location or repeated send occurs.
+        """
+        params = self._structured_reply_options(reply_markup, operation="sending a location")
+        if horizontal_accuracy is not None:
+            params["horizontal_accuracy"] = horizontal_accuracy
+        sent = await self._bot.send_location(self.chat_id, latitude, longitude, **params)
+        return MessageHandle._validate_reply_receipt(self, sent, "sendLocation")
+
     def prepare_reply_text_batch(
         self, text: str, *, max_chars: int, max_utf8_bytes: int | None = None,
         max_utf16_units: int | None = None,
