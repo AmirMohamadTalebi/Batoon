@@ -4,13 +4,16 @@ from __future__ import annotations
 from collections import deque
 from dataclasses import dataclass
 from time import monotonic_ns
-from typing import Literal, NoReturn
+from types import MemberDescriptorType
+from typing import Any, Literal, NoReturn, cast
 
+from .client import Bot
 from .models import CallbackQuery, Chat, Message, Update, _context_message_coordinates, _telegram_identity_raw
 
 _AdmissionStatus = Literal["permitted", "limited", "no_current_actor", "capacity"]
 _BudgetStatus = Literal["permitted", "limited", "capacity"]
 _SECOND = 1_000_000_000
+_NATIVE_CALLBACK_BOT_SLOT: object = CallbackQuery.__dict__["_bot"]
 
 
 def _identifier(value: object) -> int:
@@ -34,6 +37,29 @@ def _read_clock(watermark: int | None) -> int:
     if type(now) is not int or not 0 <= now < 2**63 or (watermark is not None and now < watermark):
         raise ValueError("Invalid local monotonic clock reading.")
     return now
+
+
+def _native_callback_has_sender_chat(
+    event: Message | CallbackQuery, raw: dict[str, Any], *, native_slot_at_entry: bool,
+) -> bool:
+    # Called only on the legacy Bale branch after validating native raw
+    # dictionary storage. Do not add arbitrary equality/hash calls for
+    # existing unknown keys just to check a newly recognized marker.
+    if (not native_slot_at_entry or type(event) is not CallbackQuery
+            or type(_NATIVE_CALLBACK_BOT_SLOT) is not MemberDescriptorType
+            or CallbackQuery.__dict__.get("_bot") is not _NATIVE_CALLBACK_BOT_SLOT):
+        return False
+    for key, value in dict.items(raw):
+        if type(key) is str and key == "sender_chat" and value is not None:
+            # No extra descriptor invocation on an adapted callback, or
+            # even a native callback without the new marker. Read only the
+            # captured native slot, not any replacement __get__ hook.
+            try:
+                slot = cast(MemberDescriptorType, _NATIVE_CALLBACK_BOT_SLOT)
+                return type(slot.__get__(event, CallbackQuery)) is Bot
+            except AttributeError:
+                return False
+    return False
 
 
 @dataclass(frozen=True, slots=True, init=False)
@@ -176,9 +202,12 @@ class MessageRateGate:
         """Consume the same local bucket for a reported clicker and attached chat.
 
         Only a usable attached message supplies the chat; never use its author
-        as the clicker. Missing/malformed metadata consumes nothing. This is
-        not callback authentication, acknowledgement, replay or a service limit.
+        as the clicker. Missing/malformed metadata consumes nothing. For a
+        native Bale callback, a non-null outer sender_chat does not establish
+        a current user actor; an attached message's author is separate. This
+        is not callback authentication, acknowledgement, replay or a service limit.
         """
+        native_slot_at_entry = CallbackQuery.__dict__.get("_bot") is _NATIVE_CALLBACK_BOT_SLOT
         if type(callback) is not CallbackQuery or type(callback.raw) is not dict:
             raise TypeError("Native callback metadata is required.")
         telegram, telegram_raw = _telegram_identity_raw(callback, CallbackQuery)
@@ -194,6 +223,12 @@ class MessageRateGate:
             raw = callback.raw
             sender = raw.get("from")
             if type(sender) is not dict:
+                return MessageRateDecision._create("no_current_actor")
+            # A native Bale callback reports a User as its clicker. An
+            # outer sender_chat cannot establish that the fallback User
+            # clicked; the attached message's sender_chat is separate.
+            # Preserve the legacy Bale interpretation of explicit null.
+            if _native_callback_has_sender_chat(callback, raw, native_slot_at_entry=native_slot_at_entry):
                 return MessageRateDecision._create("no_current_actor")
             reported_id = sender.get("id")
             if type(reported_id) is not int or not -(2**63) <= reported_id < 2**63:
@@ -230,6 +265,7 @@ class MessageRateGate:
 
     @staticmethod
     def _update_key(update: Update) -> tuple[int, int] | None:
+        native_slot_at_entry = CallbackQuery.__dict__.get("_bot") is _NATIVE_CALLBACK_BOT_SLOT
         if type(update) is not Update:
             raise TypeError("A native Update is required.")
         context = Update.context(update)
@@ -264,6 +300,8 @@ class MessageRateGate:
         if type(sender) is not dict or type(sender.get("id")) is not int or sender["id"] != user_id:
             return None
         if context.kind == "callback_query":
+            if _native_callback_has_sender_chat(event, raw, native_slot_at_entry=native_slot_at_entry):
+                return None
             attached = raw.get("message")
             if type(attached) is not dict or type(attached.get("chat")) is not dict:
                 return None
