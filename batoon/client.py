@@ -23,6 +23,7 @@ import httpx
 from ._upload import _open_upload_stream
 from .keyboard import InlineKeyboard, ReplyKeyboardMarkup, ReplyKeyboardRemove
 from .chat_menu_button import ChatMenuButton
+from .bot_profile_snapshot import BotProfileSnapshot
 from .chat_default_permissions import TelegramChatDefaultPermissions
 from .models import (
     BotCommand, ChatFullInfo, ChatMember, ChatPhoto, File, ForumTopic, Message, Poll, ReactionType, Transaction, Update, User, UserProfilePhotos, WalletBalance, WalletTransaction, WebhookInfo, PhotoSize,
@@ -1714,6 +1715,31 @@ class Bot:
         if not isinstance(description, str):
             raise ResponseError("getMyShortDescription did not return a short description.")
         return description
+
+    async def get_my_profile_snapshot(self, *, language_code: str | None = None) -> BotProfileSnapshot:
+        """Read the three public profile fields once, in order, without changing them.
+
+        The reads are sequential, not an atomic or freshness-guaranteed
+        snapshot. A failure stops before the next field; no automatic retry
+        or profile update is performed. Localized reads are Telegram-only.
+        """
+        options = _telegram_language_options(self, language_code)
+        platform = _webhook_platform(self)
+
+        def checked(value: object, field: Literal["name", "description", "short_description"]) -> str:
+            if type(value) is not str:
+                raise ResponseError(f"Bot profile snapshot returned an invalid {field}.")
+            try:
+                _validate_profile_value(value, field, telegram=platform == "telegram")
+            except (TypeError, ValueError):
+                raise ResponseError(f"Bot profile snapshot returned an invalid {field}.") from None
+            return value
+
+        name = checked(await self.get_my_name(**options), "name")
+        description = checked(await self.get_my_description(**options), "description")
+        short_description = checked(await self.get_my_short_description(**options), "short_description")
+        return BotProfileSnapshot(name=name, description=description,
+                                  short_description=short_description, platform=platform)
 
     async def set_my_commands(
         self, commands: Sequence[BotCommand | Mapping[str, str]], *,

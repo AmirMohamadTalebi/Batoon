@@ -2,12 +2,12 @@
 from dataclasses import dataclass, field
 from typing import Literal, NoReturn, Self
 
-from .client import _validate_bot_platform, _validate_profile_value
-
 _ProfileField = Literal["name", "description", "short_description"]
 
 
 def _validate(value: object, name: _ProfileField, *, telegram: bool) -> None:
+    from .client import _validate_profile_value
+
     if type(value) is not str:
         raise TypeError("Bot profile values must be plain strings.")
     _validate_profile_value(value, name, telegram=telegram)
@@ -34,6 +34,8 @@ class BotProfileSnapshot:
     ) -> None:
         if hasattr(self, "name"):
             raise TypeError("BotProfileSnapshot cannot be initialized more than once.")
+        from .client import _validate_bot_platform
+
         _validate_bot_platform(platform)
         telegram = platform == "telegram"
         _validate(name, "name", telegram=telegram)
