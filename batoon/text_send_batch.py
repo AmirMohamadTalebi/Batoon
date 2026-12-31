@@ -37,6 +37,18 @@ def _nonblank_partition(
         return (1 if scalar <= 0x7F else 2 if scalar <= 0x7FF else 3 if scalar <= 0xFFFF else 4,
                 1 if scalar <= 0xFFFF else 2)
 
+    fixed_window: int | None = None
+    if type(text) is str:
+        if max_utf8_bytes is None and max_utf16_units is None:
+            fixed_window = max_chars
+        elif text.isascii():
+            # For ASCII each code point uses one byte and one UTF-16 unit.
+            fixed_window = max_chars
+            if max_utf8_bytes is not None:
+                fixed_window = min(fixed_window, max_utf8_bytes)
+            if max_utf16_units is not None:
+                fixed_window = min(fixed_window, max_utf16_units)
+
     length = len(text)
     unreachable = _MAX_PARTS + 1
     counts = [unreachable] * (length + 1)
@@ -45,16 +57,21 @@ def _nonblank_partition(
     eligible: deque[int] = deque()
     left = next_candidate = used_bytes = used_units = 0
     for end, char in enumerate(text, 1):
-        byte_width, unit_width = widths(char)
-        used_bytes += byte_width
-        used_units += unit_width
-        while (end - left > max_chars
-               or (max_utf8_bytes is not None and used_bytes > max_utf8_bytes)
-               or (max_utf16_units is not None and used_units > max_utf16_units)):
-            byte_width, unit_width = widths(text[left])
-            used_bytes -= byte_width
-            used_units -= unit_width
-            left += 1
+        if fixed_window is not None:
+            # No width accounting is needed when the viable left boundary
+            # depends only on the exact number of code points.
+            left = end - fixed_window if end > fixed_window else 0
+        else:
+            byte_width, unit_width = widths(char)
+            used_bytes += byte_width
+            used_units += unit_width
+            while (end - left > max_chars
+                   or (max_utf8_bytes is not None and used_bytes > max_utf8_bytes)
+                   or (max_utf16_units is not None and used_units > max_utf16_units)):
+                byte_width, unit_width = widths(text[left])
+                used_bytes -= byte_width
+                used_units -= unit_width
+                left += 1
         # Each possible start is added once when a new nonblank character
         # makes it eligible. Equal-cost ties use the later cut.
         if not char.isspace():

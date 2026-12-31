@@ -86,6 +86,20 @@ class TextSendBatchNonblankPartitionTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(batch._parts, bt.TextSendBatch.from_text(self.bot, chat_id=42, text=text, **opts)._parts)
         self.assertEqual(self.payloads, [])
 
+    def test_fixed_width_partition_keeps_exact_existing_late_cut(self):
+        for text, opts in (
+            ("abc\n", {"max_chars": 3}),
+            ("ابج\n", {"max_chars": 3}),
+            ("😀😀😀\n", {"max_chars": 3}),
+            ("abc\n", {"max_chars": 99, "max_utf8_bytes": 3, "max_utf16_units": 4}),
+            ("abc\n", {"max_chars": 99, "max_utf16_units": 3}),
+        ):
+            self.assertEqual(bt.split_text(text, **opts)[-1], "\n")
+            batch = bt.TextSendBatch.from_text(self.bot, chat_id=42, text=text, **opts)
+            self.assertEqual(batch._parts, (text[:2], text[2:]))
+            self.assert_sendable(batch._parts, text, **opts)
+        self.assertEqual(self.payloads, [])
+
     def test_impossible_and_cap_preserve_existing_rejection(self):
         for text, options in (
             ("", {"max_chars": 3}), ("\n\t " * 20, {"max_chars": 3}),
