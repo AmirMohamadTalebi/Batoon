@@ -7,7 +7,7 @@ from .client import Bot
 from .keyboard import _check_callback_data
 from .models import CallbackQuery, Chat, Message, _context_message_coordinates, _telegram_identity_raw
 
-_Reason = Literal['malformed', 'wrong_target', 'wrong_actor', 'stale', 'out_of_range']
+_Reason = Literal['malformed', 'wrong_target', 'wrong_actor', 'stale', 'out_of_range', 'unknown_item']
 
 
 def _address(value: object) -> int:
@@ -61,7 +61,8 @@ class InlineMenuBinding:
     imposes no topic constraint, not proof of an unthreaded menu. This is
     local reported-metadata correlation, not authentication, authorization,
     freshness, replay prevention or an atomic guard on later state changes.
-    No routing, acknowledgement, persistence or network action occurs.
+    An optional explicit list restricts accepted values within the codec's
+    range. No routing, acknowledgement, persistence or network action occurs.
     """
 
     _bot: Bot = field(repr=False)
@@ -70,10 +71,12 @@ class InlineMenuBinding:
     _user: int = field(repr=False)
     _thread: int | None = field(repr=False)
     _codec: CallbackRevision = field(repr=False)
+    _allowed: frozenset[int] | None = field(repr=False)
 
     def __init__(
         self, bot: Bot, *, chat_id: int, message_id: int, user_id: int,
         codec: CallbackRevision, thread_id: int | None = None,
+        allowed_values: tuple[int, ...] | None = None,
     ) -> None:
         if hasattr(self, '_bot'):
             raise TypeError('InlineMenuBinding cannot be initialized more than once.')
@@ -86,12 +89,26 @@ class InlineMenuBinding:
                                         minimum=codec.minimum, maximum=codec.maximum)
         except AttributeError:
             raise ValueError('InlineMenuBinding requires an initialized callback revision.') from None
+        allowed: frozenset[int] | None = None
+        if allowed_values is not None:
+            if type(allowed_values) is not tuple:
+                raise TypeError('Allowed menu values must be a plain tuple.')
+            if not 1 <= len(allowed_values) <= 256:
+                raise ValueError('Allowed menu values must contain between 1 and 256 items.')
+            selected: set[int] = set()
+            for value in allowed_values:
+                detached.encode(value)
+                if value in selected:
+                    raise ValueError('Allowed menu values must be distinct.')
+                selected.add(value)
+            allowed = frozenset(selected)
         object.__setattr__(self, '_bot', bot)
         object.__setattr__(self, '_chat', chat)
         object.__setattr__(self, '_message', message)
         object.__setattr__(self, '_user', user)
         object.__setattr__(self, '_thread', thread)
         object.__setattr__(self, '_codec', detached)
+        object.__setattr__(self, '_allowed', allowed)
 
     def __getstate__(self) -> NoReturn:
         raise TypeError('InlineMenuBinding cannot be serialized.')
@@ -163,4 +180,6 @@ class InlineMenuBinding:
             ):
                 return rejected('wrong_actor')
         decoded = self._codec.decode(data)
+        if decoded.reason is None and self._allowed is not None and decoded.value not in self._allowed:
+            return rejected('unknown_item')
         return InlineMenuResult._create(decoded.value, decoded.reason)

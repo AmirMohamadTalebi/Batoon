@@ -288,6 +288,22 @@ class InlineMultiSelect:
         ]
         return InlineKeyboard.from_buttons(buttons, columns=self._columns)
 
+    def replace_items(self, items: dict[int, str], *, next_revision: int) -> Self:
+        """Replace labels and order while retaining all selected IDs and bounds.
+
+        The new options cannot drop a selected item or violate the previous
+        effective count limits. The next revision must be strictly greater
+        so old callbacks decode as stale, not as choices in this menu.
+        """
+        if type(next_revision) is not int:
+            raise TypeError("Next multi-select revision must be an integer.")
+        if next_revision <= self._codec.revision:
+            raise ValueError("Next multi-select revision must be strictly higher.")
+        return type(self)(
+            items, namespace=self._codec.namespace, revision=next_revision,
+            selected=self._selected, minimum=self._minimum, maximum=self._maximum, columns=self._columns,
+        )
+
     def _next_codec(self, next_revision: int) -> CallbackRevision:
         if type(next_revision) is not int:
             raise TypeError("Next multi-select revision must be an integer.")
