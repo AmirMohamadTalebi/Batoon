@@ -13,8 +13,7 @@ from .models import Chat, Message, User, WebAppData, _MediaKind, _bounded_comman
 
 
 def _sync_filter_result(result: object) -> bool:
-    if type(result) is bool:
-        return result
+    # The dispatch and predicate callers have already checked exact bools.
     # Async generators are truthy, but are not awaitable or synchronous decisions.
     if isawaitable(result) or type(result) is AsyncGeneratorType:
         if type(result) is CoroutineType and getcoroutinestate(result) == CORO_CREATED:
@@ -31,7 +30,11 @@ def _sync_filter_result(result: object) -> bool:
 
 
 def _matches_sync(condition: MessageFilter, message: Message) -> bool:
-    return _sync_filter_result(condition.matches(message))
+    result = condition.matches(message)
+    # Normal synchronous predicates (including composed filters) return an
+    # exact bool. Avoid another Python helper call for this common decision,
+    # but keep the complete validation for every other returned object.
+    return result if type(result) is bool else _sync_filter_result(result)
 
 
 class MessageFilter:
@@ -43,7 +46,8 @@ class MessageFilter:
         self._predicate = matches
 
     def matches(self, message: Message) -> bool:
-        return _sync_filter_result(self._predicate(message))
+        result = self._predicate(message)
+        return result if type(result) is bool else _sync_filter_result(result)
 
     def __and__(self, other: MessageFilter) -> MessageFilter:
         if not isinstance(other, MessageFilter):
