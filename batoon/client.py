@@ -137,19 +137,19 @@ def _single_transfer_options(
     }
 
 
-_TELEGRAM_TRANSFER_BATCH_MAX = 100
+_TELEGRAM_MESSAGE_BATCH_MAX = 100
 
 
-def _snapshot_transfer_message_ids(message_ids: Sequence[int]) -> list[int]:
+def _snapshot_telegram_message_ids(message_ids: Sequence[int], *, strictly_increasing: bool) -> list[int]:
     if not isinstance(message_ids, Sequence) or isinstance(message_ids, (str, bytes, bytearray, memoryview)):
         raise TypeError("message_ids must be a sequence of integers.")
-    snapshot = list(islice(message_ids, _TELEGRAM_TRANSFER_BATCH_MAX + 1))
-    if not 1 <= len(snapshot) <= _TELEGRAM_TRANSFER_BATCH_MAX:
+    snapshot = list(islice(message_ids, _TELEGRAM_MESSAGE_BATCH_MAX + 1))
+    if not 1 <= len(snapshot) <= _TELEGRAM_MESSAGE_BATCH_MAX:
         raise ValueError("message_ids must contain 1–100 IDs.")
     previous = 0
     for value in snapshot:
         _check_native_positive_id(value, "message_ids item")
-        if value <= previous:
+        if strictly_increasing and value <= previous:
             raise ValueError("message_ids must be in strictly increasing order.")
         previous = value
     return snapshot
@@ -2381,6 +2381,24 @@ class Bot:
     async def delete_message(self, chat_id: int | str, message_id: int) -> bool:
         return await self._message_action("deleteMessage", chat_id, message_id)
 
+    async def delete_messages(self, chat_id: int | str, message_ids: Sequence[int]) -> bool:
+        """Request deletion of 1–100 explicit IDs in one Telegram chat.
+
+        The caller must select the intended messages and have the necessary
+        provider permissions. Telegram may skip missing messages and a true
+        result is not a per-message deletion receipt. Caller order (including
+        repeated IDs) is kept. No fallback, replay or alternate target is used.
+        """
+        if _webhook_platform(self) != "telegram":
+            raise ValueError("Batch message deletion is available only on Telegram.")
+        _check_native_telegram_chat_target(self, chat_id)
+        _check_chat_target(chat_id)
+        ids = _snapshot_telegram_message_ids(message_ids, strictly_increasing=False)
+        result = await self._private_request("deleteMessages", {"chat_id": chat_id, "message_ids": ids})
+        if type(result) is not bool:
+            raise ResponseError("deleteMessages did not return a boolean result.")
+        return result
+
     async def pin_chat_message(self, chat_id: int | str, message_id: int) -> bool:
         return await self._message_action("pinChatMessage", chat_id, message_id)
 
@@ -2530,7 +2548,7 @@ class Bot:
             raise ValueError("Batch message transfers are available only on Telegram.")
         _check_native_telegram_chat_target(self, chat_id)
         _check_native_telegram_chat_target(self, from_chat_id, "from_chat_id")
-        ids = _snapshot_transfer_message_ids(message_ids)
+        ids = _snapshot_telegram_message_ids(message_ids, strictly_increasing=True)
         result = await self._private_request(
             method, {
                 "chat_id": chat_id, "from_chat_id": from_chat_id, "message_ids": ids,

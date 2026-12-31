@@ -34,6 +34,7 @@ HELPERS = {
     "send_message_draft": "bot.send_message_draft",  # Telegram-only; not a Bale API name.
     "forward_messages": "bot.forward_messages",  # Telegram-only.
     "copy_messages": "bot.copy_messages",  # Telegram-only.
+    "delete_messages": "bot.delete_messages",  # Telegram-only.
     "send_dice": "bot.send_dice",
     "send_poll": "bot.send_poll",
     "stop_poll": "bot.stop_poll",

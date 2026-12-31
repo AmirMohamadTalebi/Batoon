@@ -1218,3 +1218,11 @@ def use_telegram_migration_error(error: bt.APIError) -> None:
     assert_type(error.retry_after, int | None)
     assert_type(bt.APIError(400, 400, "migration reported", migrate_to_chat_id=-1000000000042), bt.APIError)
     bt.APIError(400, 400, "invalid", migrate_to_chat_id="42")  # type: ignore[arg-type]
+
+
+
+async def use_telegram_delete_messages(bot: bt.Bot) -> None:
+    assert_type(await bot.delete_messages(-43, [8, 3, 8]), bool)
+    assert_type(await bot.delete_messages("@synthetic_chat", range(1, 101)), bool)
+    await bot.delete_messages(-43, ["8"])  # type: ignore[list-item]
+    await bot.delete_messages(-43, "123")  # type: ignore[arg-type]
