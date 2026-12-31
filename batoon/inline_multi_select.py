@@ -288,6 +288,24 @@ class InlineMultiSelect:
         ]
         return InlineKeyboard.from_buttons(buttons, columns=self._columns)
 
+    def replace_selection(self, selected: tuple[int, ...], *, next_revision: int) -> Self:
+        """Preset or clear selected IDs in a new menu at an explicit newer revision.
+
+        Preserve the existing options, order, namespace, columns and effective
+        count limits. The native selection checks reject duplicates, unknown
+        IDs and selections over the maximum. An empty or below-minimum
+        selection remains editable but may not be ready. Earlier callbacks
+        are stale at the new revision. No remote edit or authorization occurs.
+        """
+        if type(next_revision) is not int:
+            raise TypeError("Next multi-select revision must be an integer.")
+        if next_revision <= self._codec.revision:
+            raise ValueError("Next multi-select revision must be strictly higher.")
+        return type(self)(
+            dict(self._options), namespace=self._codec.namespace, revision=next_revision,
+            selected=selected, minimum=self._minimum, maximum=self._maximum, columns=self._columns,
+        )
+
     def replace_items(self, items: dict[int, str], *, next_revision: int) -> Self:
         """Replace labels and order while retaining all selected IDs and bounds.
 
