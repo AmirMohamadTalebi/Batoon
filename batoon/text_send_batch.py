@@ -7,6 +7,8 @@ from threading import Lock
 from typing import Literal, NoReturn, Self
 
 from .client import Bot, ResponseError, _check_sent_topic
+from .inline_keyboard_snapshot import _MAX_ROWS, _MAX_STRING_CHARS
+from .keyboard import InlineButton, InlineKeyboard, InlineRow
 from .message_handle import MessageHandle
 from .models import Chat, Message
 from .text_chunks import split_text
@@ -209,6 +211,65 @@ def _receipt(result: object, *, index: int, bot: Bot, chat_id: int, topic: int |
     return TextSendReceipt._create(index, chat_id, message_id)
 
 
+def _snapshot_final_keyboard(keyboard: InlineKeyboard) -> tuple[InlineRow, ...]:
+    """Validate a bounded exact native keyboard and detach all its fields."""
+    if type(keyboard) is not InlineKeyboard:
+        raise TypeError("The final inline keyboard must be native.")
+    try:
+        source = keyboard._rows
+    except AttributeError:
+        raise ValueError("The final inline keyboard must be initialized.") from None
+    if type(source) is not list:
+        raise TypeError("The final inline keyboard must contain native rows.")
+    if len(source) > _MAX_ROWS:
+        raise ValueError("The final inline keyboard exceeds its row limit.")
+    rows = tuple(source[:_MAX_ROWS + 1])
+    if len(rows) > _MAX_ROWS:
+        raise ValueError("The final inline keyboard exceeds its row limit.")
+    detached: list[InlineRow] = []
+    for row in rows:
+        if type(row) is not InlineRow:
+            raise TypeError("The final inline keyboard requires native rows.")
+        try:
+            buttons = row.buttons
+        except AttributeError:
+            raise ValueError("The final inline keyboard requires initialized rows.") from None
+        if type(buttons) is not tuple:
+            raise TypeError("The final inline keyboard requires native row buttons.")
+        if not 1 <= len(buttons) <= InlineRow.MAX_BUTTONS:
+            raise ValueError("The final inline keyboard has an invalid row size.")
+        copied: list[InlineButton] = []
+        for item in buttons:
+            if type(item) is not InlineButton:
+                raise TypeError("The final inline keyboard requires native buttons.")
+            try:
+                text, callback, url, copy_value, web_app, disabled, style = (
+                    item.text, item.callback_data, item.url, item.copy_value,
+                    item.web_app_url, item.is_disabled, item.style,
+                )
+            except AttributeError:
+                raise ValueError("The final inline keyboard requires initialized buttons.") from None
+            if type(text) is not str or type(disabled) is not bool:
+                raise TypeError("The final inline keyboard has invalid button fields.")
+            for value in (text, callback, url, copy_value, web_app, style):
+                if value is not None:
+                    if type(value) is not str:
+                        raise TypeError("The final inline keyboard requires plain text fields.")
+                    if len(value) > _MAX_STRING_CHARS:
+                        raise ValueError("The final inline keyboard exceeds its text limit.")
+            # Reconstruct first, so a mutated/forged button with contradictory
+            # actions cannot silently pick a single action during to_dict().
+            copied.append(InlineButton(
+                text, callback_data=callback, url=url, copy_value=copy_value,
+                web_app_url=web_app, is_disabled=disabled, style=style,
+            ))
+        detached.append(InlineRow(*copied))
+    # The same native snapshot parser enforces the per-field and aggregate
+    # UTF-8 limits, including its exact wire-action shape.
+    checked = InlineKeyboard.from_dict(InlineKeyboard(*detached).to_dict())
+    return tuple(checked._rows)
+
+
 @dataclass(frozen=True, slots=True)
 class TextSendProgress:
     """One immutable count-only view of a local send, not delivery confirmation."""
@@ -226,17 +287,19 @@ class TextSendBatch:
     this is not a Bale service-size guarantee. All parts must be nonblank.
     The constructor accepts prepared parts; from_text() explicitly splits text.
     Every part uses the same optional explicit reply ID, not a reply chain.
-    No implicit sending, markup, target, authorization or retry is provided.
+    An optional native final_inline_keyboard is sent only with the last planned
+    part; it is validated and detached up front. No implicit sending, markup,
+    target, authorization or retry is provided.
     Use a single native Bot on its owning async loop. A failed or cancelled
     attempt may already have reached the service: inspect local progress,
     do not infer remote delivery or automatically recreate the batch.
     """
 
-    __slots__ = ("_lock", "_bot", "_chat", "_topic", "_reply", "_parts", "_planned", "_phase", "_attempted", "_receipts")
+    __slots__ = ("_lock", "_bot", "_chat", "_topic", "_reply", "_parts", "_planned", "_phase", "_attempted", "_receipts", "_final_inline_keyboard")
 
     def __init__(
         self, bot: Bot, *, chat_id: int, texts: list[str] | tuple[str, ...], thread_id: int | None = None,
-        reply_to_message_id: int | None = None,
+        reply_to_message_id: int | None = None, final_inline_keyboard: InlineKeyboard | None = None,
     ) -> None:
         if hasattr(self, "_lock"):
             raise TypeError("TextSendBatch cannot be initialized more than once.")
@@ -248,6 +311,11 @@ class TextSendBatch:
         if reply is not None and reply <= 0 and bot.platform == "telegram":
             raise ValueError("Telegram text send batch reply_to_message_id must be positive.")
         parts = _parts_snapshot(texts)
+        if final_inline_keyboard is not None and type(self) is not TextSendBatch:
+            raise TypeError("A final inline keyboard requires a native TextSendBatch.")
+        if type(self) is TextSendBatch:
+            self._final_inline_keyboard = (None if final_inline_keyboard is None
+                                           else _snapshot_final_keyboard(final_inline_keyboard))
         self._lock = Lock()
         self._bot = bot
         self._chat = chat
@@ -264,6 +332,7 @@ class TextSendBatch:
         cls, bot: Bot, *, chat_id: int, text: str, max_chars: int,
         max_utf8_bytes: int | None = None, max_utf16_units: int | None = None,
         thread_id: int | None = None, reply_to_message_id: int | None = None,
+        final_inline_keyboard: InlineKeyboard | None = None,
     ) -> Self:
         """Prepare losslessly split text for a later explicit send attempt.
 
@@ -273,7 +342,10 @@ class TextSendBatch:
         nonblank partition under those same limits. Existing accepted
         splits remain unchanged. Reject if no sendable partition exists;
         nothing is trimmed or discarded, and no markup or grapheme
-        guarantee is made.
+        guarantee is made for the split itself. An explicitly supplied native
+        final_inline_keyboard is detached and sent only with the final planned
+        part. This opt-in is native TextSendBatch only, not a custom subclass
+        construction contract.
         """
         if type(bot) is not Bot:
             raise TypeError("TextSendBatch requires a native Bot.")
@@ -293,6 +365,11 @@ class TextSendBatch:
             )
             if balanced is not None:
                 parts = balanced
+        if final_inline_keyboard is not None:
+            if cls is not TextSendBatch:
+                raise TypeError("A final inline keyboard requires a native TextSendBatch.")
+            return cls(bot, chat_id=chat, texts=parts, thread_id=topic,
+                       reply_to_message_id=reply, final_inline_keyboard=final_inline_keyboard)
         if reply is None:
             return cls(bot, chat_id=chat, texts=parts, thread_id=topic)
         return cls(bot, chat_id=chat, texts=parts, thread_id=topic, reply_to_message_id=reply)
@@ -354,11 +431,23 @@ class TextSendBatch:
                 raise RuntimeError("Text send batch has already been attempted.")
             self._phase = "sending"
             parts = self._parts
+            # Only native instances ever have opt-in metadata. A legacy
+            # subclass continues to use its original dynamic accesses.
+            final_rows = self._final_inline_keyboard if type(self) is TextSendBatch else None
         try:
             for index, text in enumerate(parts):
                 with self._lock:
                     self._attempted += 1
-                if self._reply is None:
+                if final_rows is not None and index == len(parts) - 1:
+                    params: dict[str, InlineKeyboard | int] = {
+                        "reply_markup": InlineKeyboard(*final_rows),
+                    }
+                    if self._topic is not None:
+                        params["message_thread_id"] = self._topic
+                    if self._reply is not None:
+                        params["reply_to_message_id"] = self._reply
+                    sent = await self._bot.send_text(self._chat, text, **params)
+                elif self._reply is None:
                     if self._topic is None:
                         sent = await self._bot.send_text(self._chat, text)
                     else:
@@ -378,10 +467,14 @@ class TextSendBatch:
             with self._lock:
                 self._phase = "uncertain"
                 self._parts = ()
+                if type(self) is TextSendBatch:
+                    self._final_inline_keyboard = None
             raise
         with self._lock:
             self._phase = "complete"
             self._parts = ()
+            if type(self) is TextSendBatch:
+                self._final_inline_keyboard = None
             return tuple(self._receipts)
 
     def __copy__(self) -> NoReturn:
