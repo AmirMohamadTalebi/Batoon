@@ -2347,14 +2347,29 @@ class Bot:
         return result
 
     async def get_chat_administrators(self, chat_id: int | str) -> list[ChatMember]:
+        """Read reported chat administrators; this is not an authorization check.
+
+        An exact stock Bot using the native HTTPX POST path rejects plain
+        response rows with non-admin or unknown roles. Preserve existing
+        subclass and custom adapter paths.
+        """
+        # Eligibility must exist before the request as well as afterward.
+        # A one-shot custom adapter can restore stock methods while awaiting.
+        native = (type(chat_id) is int or type(chat_id) is str) and _native_administrator_list_path(self)
         _check_native_telegram_chat_target(self, chat_id)
         self._validate_chat_id(chat_id)
         result = await self._private_request("getChatAdministrators", {"chat_id": chat_id})
         if not isinstance(result, list):
             raise ResponseError("getChatAdministrators did not return a list of members.")
         if _webhook_platform(self) == "telegram":
-            return [self._parse_chat_member(item, "getChatAdministrators", telegram=True) for item in result]
-        return [self._parse_chat_member(item, "getChatAdministrators") for item in result]
+            members = [self._parse_chat_member(item, "getChatAdministrators", telegram=True) for item in result]
+        else:
+            members = [self._parse_chat_member(item, "getChatAdministrators") for item in result]
+        # Preserve all original member parsing, including error precedence.
+        # The extra role contract only applies to demonstrably stock receipts.
+        if native and _native_administrator_list_path(self):
+            _check_reported_administrator_roles(result)
+        return members
 
     @staticmethod
     def _parse_chat_member(result: object, method: str, *, telegram: bool = False) -> ChatMember:
@@ -3501,6 +3516,94 @@ _NATIVE_PRIVATE_METHODS: tuple[tuple[str, object], ...] = (
     ("_private_request", _NATIVE_BOT_PRIVATE_REQUEST),
 )
 _NATIVE_PRIVATE_SEND_METHODS = _NATIVE_PRIVATE_METHODS + (("send_message", _NATIVE_BOT_SEND_MESSAGE),)
+
+
+# Separate from the Telegram migration hint guard: that established path
+# must retain its prior eligibility and behavior.
+_NATIVE_ADMIN_LIST = Bot.get_chat_administrators
+_NATIVE_ADMIN_PARSER = Bot.__dict__["_parse_chat_member"]
+_NATIVE_ADMIN_VALIDATE_CHAT = Bot.__dict__["_validate_chat_id"]
+_NATIVE_ADMIN_MEMBER_MODEL = ChatMember.__dict__["from_dict"]
+_NATIVE_ADMIN_HTTP_CLIENT = httpx.AsyncClient
+_NATIVE_ADMIN_HTTP_METHODS = tuple(
+    (name, getattr_static(_NATIVE_ADMIN_HTTP_CLIENT, name)) for name in ("post", "request", "send")
+)
+_NATIVE_ADMIN_HTTP_STORAGE = getattr_static(_NATIVE_ADMIN_HTTP_CLIENT, "__dict__", None)
+_NATIVE_ADMIN_METHODS = _NATIVE_PRIVATE_METHODS + (
+    ("get_chat_administrators", _NATIVE_ADMIN_LIST),
+    ("_parse_chat_member", _NATIVE_ADMIN_PARSER),
+    ("_validate_chat_id", _NATIVE_ADMIN_VALIDATE_CHAT),
+)
+
+
+def _native_administrator_list_path(bot: Bot) -> bool:
+    """Recognize only an exact stock Bot/native HTTP POST entry point."""
+    if type(bot) is not Bot:
+        return False
+    missing = object()
+    platform: object = missing
+    client: object = missing
+    try:
+        if (getattr_static(Bot, "__getattribute__", missing) is not object.__getattribute__
+                or getattr_static(Bot, "__getattr__", missing) is not missing
+                or getattr_static(Bot, "__dict__", missing) is not _NATIVE_BOT_STORAGE
+                or getattr_static(Bot, "platform", missing) is not _NATIVE_BOT_PLATFORM
+                or getattr_static(Bot, "_platform", missing) is not missing
+                or getattr_static(Bot, "_http", missing) is not missing
+                or getattr_static(ChatMember, "from_dict", missing) is not _NATIVE_ADMIN_MEMBER_MODEL):
+            return False
+        if any(getattr_static(Bot, name, missing) is not original
+               for name, original in _NATIVE_ADMIN_METHODS):
+            return False
+        storage = _NATIVE_BOT_STORAGE.__get__(bot, Bot)
+        if type(storage) is not dict:
+            return False
+        shadowed = {name for name, _ in _NATIVE_ADMIN_METHODS} | {"platform"}
+        for key, value in dict.items(storage):
+            if type(key) is not str or key in shadowed:
+                return False
+            if key == "_platform":
+                platform = value
+            elif key == "_http":
+                client = value
+        if type(platform) is not str or platform not in ("bale", "telegram"):
+            return False
+        if type(client) is not _NATIVE_ADMIN_HTTP_CLIENT:
+            return False
+        # Static lookup only; a custom client or post override retains its
+        # existing adapter behavior instead of gaining a new role constraint.
+        if (type(_NATIVE_ADMIN_HTTP_STORAGE) is not GetSetDescriptorType
+                or getattr_static(_NATIVE_ADMIN_HTTP_CLIENT, "__dict__", missing) is not _NATIVE_ADMIN_HTTP_STORAGE
+                or getattr_static(_NATIVE_ADMIN_HTTP_CLIENT, "__getattribute__", missing) is not object.__getattribute__
+                or getattr_static(_NATIVE_ADMIN_HTTP_CLIENT, "__getattr__", missing) is not missing
+                or any(getattr_static(_NATIVE_ADMIN_HTTP_CLIENT, name, missing) is not original
+                       for name, original in _NATIVE_ADMIN_HTTP_METHODS)):
+            return False
+        client_storage = _NATIVE_ADMIN_HTTP_STORAGE.__get__(client, _NATIVE_ADMIN_HTTP_CLIENT)
+        http_methods = {name for name, _ in _NATIVE_ADMIN_HTTP_METHODS}
+        if type(client_storage) is not dict or any(type(key) is not str or key in http_methods for key in client_storage):
+            return False
+    except (AttributeError, KeyError, RuntimeError, TypeError):
+        return False
+    return True
+
+
+def _check_reported_administrator_roles(result: object) -> None:
+    # Called only after the original complete list parser succeeds. Avoid
+    # another traversal of an application list/dict subclass or evaluation
+    # of custom keys/status strings; these are not native JSON receipts.
+    if type(result) is not list:
+        return
+    statuses = []
+    for row in result:
+        if type(row) is not dict or any(type(key) is not str for key in row):
+            return
+        status = dict.get(row, "status")
+        if type(status) is not str:
+            return
+        statuses.append(status)
+    if any(status not in ("administrator", "creator") for status in statuses):
+        raise ResponseError("getChatAdministrators returned a non-administrator role.")
 
 
 def _native_telegram_migration_error_path(bot: Bot) -> bool:
