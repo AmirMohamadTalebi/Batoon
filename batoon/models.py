@@ -5,8 +5,10 @@ from dataclasses import dataclass, field
 from enum import Enum
 from itertools import islice
 import json
+import math
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, Self, TypeVar, cast, get_args, overload, NoReturn
+import unicodedata
 
 from .album import AlbumPhoto, AlbumVideo
 from .command_tokens import CommandTokens, _text_problem, _tokenize
@@ -263,6 +265,37 @@ class Contact:
         return _join_name_parts(self.first_name, self.last_name)
 
 
+    @property
+    def normalized_phone_number(self) -> str | None:
+        """Normalize a strict, bounded subset of phone-number spelling.
+
+        Retain an explicit leading plus and leading zeros. Allow 1–32 Unicode
+        decimal digits separated by single ASCII spaces or hyphens. Ignore
+        outer ASCII spaces only. This is not validation or country inference.
+        """
+        text = self.phone_number
+        if type(text) is not str or not 1 <= len(text) <= 128:
+            return None
+        text = text.strip(" ")
+        positive = text.startswith("+")
+        digits: list[str] = []
+        pending_separator = False
+        for char in (text[1:] if positive else text):
+            digit = unicodedata.decimal(char, -1)
+            if digit >= 0:
+                digits.append(str(digit))
+                if len(digits) > 32:
+                    return None
+                pending_separator = False
+            elif char in " -" and digits and not pending_separator:
+                pending_separator = True
+            else:
+                return None
+        if not digits or pending_separator:
+            return None
+        return ("+" if positive else "") + "".join(digits)
+
+
 @dataclass(frozen=True, slots=True)
 class Location:
     """Reported shared point and optional Telegram metadata; no tracking or I/O."""
@@ -272,6 +305,33 @@ class Location:
     live_period: int | None = field(default=None, kw_only=True, repr=False)
     heading: int | None = field(default=None, kw_only=True, repr=False)
     proximity_alert_radius: int | None = field(default=None, kw_only=True, repr=False)
+
+
+    def distance_meters_to(self, latitude: float, longitude: float) -> float:
+        """Return approximate spherical straight-line meters to an explicit point.
+
+        Use a 6,371 km mean-radius sphere, not terrain, routing or accuracy
+        metadata. Both positions must be finite latitude/longitude pairs.
+        """
+        lat1, lon1 = self.latitude, self.longitude
+        if (
+            type(lat1) not in (int, float) or type(latitude) not in (int, float)
+            or type(lon1) not in (int, float) or type(longitude) not in (int, float)
+        ):
+            raise TypeError("Location distance requires plain numeric coordinates.")
+        if not (-90 <= lat1 <= 90 and -90 <= latitude <= 90
+                and -180 <= lon1 <= 180 and -180 <= longitude <= 180):
+            raise ValueError("Location distance requires finite coordinates within latitude and longitude bounds.")
+        lat1_r, lat2_r = math.radians(lat1), math.radians(latitude)
+        delta_lon = math.radians(math.remainder(longitude - lon1, 360)) / 2
+        # The two half-chords are computed independently instead of subtracting
+        # the squared first chord from 1 near an antipode. A pole has no
+        # longitudinal component, irrespective of floating-point cos(pi/2).
+        shared = (0.0 if abs(lat1) == 90 or abs(latitude) == 90 else
+                  math.sqrt(math.cos(lat1_r) * math.cos(lat2_r)))
+        half = math.hypot(math.sin(math.radians(latitude - lat1) / 2), shared * math.sin(delta_lon))
+        other = math.hypot(math.sin(math.radians(latitude + lat1) / 2), shared * math.cos(delta_lon))
+        return 12_742_000.0 * math.atan2(half, other)
 
 
 @dataclass(frozen=True, slots=True)
@@ -826,6 +886,33 @@ class ChatMemberChange:
     date: int = field(repr=False)
     old_is_member: bool | None = field(default=None, kw_only=True, repr=False)
     new_is_member: bool | None = field(default=None, kw_only=True, repr=False)
+
+    @property
+    def membership_transition(self) -> Literal["joined", "left", "unchanged"] | None:
+        """Classify the reported Telegram snapshots, not current membership.
+
+        None means membership cannot be determined from both status values.
+        A promotion, demotion or restriction does not itself imply joining
+        or leaving; a restricted snapshot needs an explicit native flag.
+        """
+        def membership(status: str, flag: bool | None) -> bool | None:
+            if type(status) is not str or (flag is not None and type(flag) is not bool):
+                return None
+            if status == "restricted":
+                return flag
+            if status in ("creator", "administrator", "member"):
+                return True if flag is not False else None
+            if status in ("left", "kicked"):
+                return False if flag is not True else None
+            return None
+
+        previous = membership(self.old_status, self.old_is_member)
+        current = membership(self.new_status, self.new_is_member)
+        if previous is None or current is None:
+            return None
+        if previous == current:
+            return "unchanged"
+        return "joined" if current else "left"
 
     @classmethod
     def _from_optional_dict(cls, data: object) -> Self | None:
