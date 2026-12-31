@@ -766,14 +766,16 @@ class Router:
         filters, fallback = ((self._filtered_edited_messages, self._edited_message) if edited else
                              (self._filtered_messages, self._message))
         snapshot = filters.snapshot() if type(filters) is _NativeFilterLane else tuple(filters)
+        if not describe:
+            for predicate, candidate in snapshot:
+                if _filters._matches_sync(predicate, message):
+                    return candidate, None
+            return fallback, None
         for position, (predicate, candidate) in enumerate(snapshot, 1):
             if _filters._matches_sync(predicate, message):
-                matched = (
-                    MessageRoute("filtered", filter_position=position)
-                    if describe and candidate is not None else None
-                )
+                matched = MessageRoute("filtered", filter_position=position) if candidate is not None else None
                 return candidate, matched
-        return fallback, MessageRoute("fallback") if describe and fallback is not None else None
+        return fallback, MessageRoute("fallback") if fallback is not None else None
 
     def command(
         self, name: str, *, aliases: str | Iterable[str] = (), filter: MessageFilter | None = None,
