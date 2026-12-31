@@ -310,6 +310,30 @@ class App:
         desired = _command_menu_snapshot(Router.command_menu(self.router), telegram=telegram)
         return CommandMenuDiff._create(snapshot, desired)
 
+    async def fetch_command_menu_diff(
+        self, *, language_code: str | None = None, scope: dict[str, Any] | None = None,
+    ) -> CommandMenuDiff:
+        """Read one current command menu and compare it to the local intended menu.
+
+        Freeze the validated intended menu and options before the request.
+        The comparison is not a freshness or authorization guarantee and
+        does not publish, clear, retry or change either menu. Telegram-only
+        scope/language select which remote menu is read, not route behavior.
+        """
+        if type(self) is not App or type(self.router) is not Router:
+            raise TypeError("Command menu comparison requires a native App and Router.")
+        bot = self.bot
+        telegram = _webhook_platform(bot) == "telegram"
+        options = {**_telegram_language_options(bot, language_code),
+                   **_telegram_command_scope(bot, scope)}
+        desired = _command_menu_snapshot(Router.command_menu(self.router), telegram=telegram)
+        current = await bot.get_my_commands(**options)
+        try:
+            snapshot = _command_menu_snapshot(current, telegram=telegram)
+        except (TypeError, ValueError):
+            raise ResponseError("getMyCommands returned an unusable command menu comparison.") from None
+        return CommandMenuDiff._create(snapshot, desired)
+
     async def publish_command_menu(
         self, *, clear_if_empty: bool = False,
         language_code: str | None = None, scope: dict[str, Any] | None = None,
