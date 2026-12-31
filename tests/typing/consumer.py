@@ -494,6 +494,16 @@ def use_text_metrics() -> None:
     report.fits(10)  # type: ignore[call-arg]
 
 
+def use_text_preview() -> None:
+    assert_type(bt.truncate_text("سلام 😀 فروشگاه", max_chars=7), str)
+    assert_type(bt.truncate_text("سلام 😀 فروشگاه", max_chars=7, max_utf8_bytes=16,
+                                 max_utf16_units=8, suffix="…"), str)
+    assert_type(bt.truncate_text("preview", max_chars=0, suffix=""), str)
+    bt.truncate_text("text")  # type: ignore[call-arg]
+    bt.truncate_text("text", max_chars="4")  # type: ignore[arg-type]
+    bt.truncate_text("text", max_chars=4, suffix=1)  # type: ignore[arg-type]
+
+
 def use_split_text_budgets() -> None:
     assert_type(bt.split_text("متن 😀", max_chars=4, max_utf8_bytes=12), tuple[str, ...])
     assert_type(bt.split_text("متن 😀", max_chars=4, max_utf16_units=5), tuple[str, ...])

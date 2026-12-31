@@ -48,6 +48,7 @@ from .reply_choice_menu import ReplyChoiceMenu
 from .message_rate_gate import MessageRateBudget, MessageRateDecision, MessageRateGate
 from .text_chunks import split_text
 from .text_metrics import TextMetrics, measure_text
+from .text_preview import truncate_text
 from .text_send_batch import TextSendBatch, TextSendBatchPhase, TextSendProgress, TextSendReceipt
 from .file_download_batch import FileDownloadBatch, FileDownloadBatchPhase, FileDownloadProgress, FileDownloadReceipt
 from .command_tokens import CommandTokens
@@ -85,7 +86,7 @@ __all__ = [
     "ReplyChoiceMenu",
     "MessageRateBudget", "MessageRateDecision", "MessageRateGate",
     "split_text",
-    "TextMetrics", "measure_text",
+    "TextMetrics", "measure_text", "truncate_text",
     "BotProfileSnapshot", "CommandMenuDiff", "CommandTokens", "CommandOptions", "CommandOptionsResult",
     "ChatMenuButton",
     "CommandArguments", "CommandArgumentsResult",
