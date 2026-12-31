@@ -15,6 +15,33 @@ _MAX_DEPTH = 32
 _MAX_INTEGER_DIGITS = 256
 
 
+# The CLI can opt in to a stable coarse reason without re-decoding the body
+# or echoing even a purported parser exception. The public parser continues
+# to raise exactly the existing neutral ValueError messages. These keys are
+# its closed native diagnostics, including the fixed _raw_update_problem
+# results. An unknown message must fail closed to the generic reason.
+_WEBHOOK_BODY_ERROR_REASONS = {
+    "Webhook body exceeds the selected byte limit.": "body_too_large",
+    "Webhook body must be UTF-8 without a BOM.": "utf8_bom",
+    "Invalid or oversized webhook JSON.": "invalid_json_or_bounds",
+    "Webhook body must contain one JSON object.": "not_json_object",
+    "Webhook body contains invalid Unicode.": "invalid_unicode",
+    "Cannot parse an invalid update identifier.": "invalid_update_id",
+    "Cannot parse an update with multiple known event types.": "mixed_known_events",
+    "Cannot parse an invalid message.": "invalid_message",
+    "Cannot parse an invalid edited_message.": "invalid_edited_message",
+    "Cannot parse an invalid callback query.": "invalid_callback_query",
+    "Cannot parse an invalid pre-checkout query.": "invalid_pre_checkout_query",
+}
+
+
+def _webhook_body_error_reason(error: BaseException) -> str:
+    # Do not stringify unknown exceptions or inspect external payloads.
+    if type(error) is ValueError and len(error.args) == 1 and type(error.args[0]) is str:
+        return _WEBHOOK_BODY_ERROR_REASONS.get(error.args[0], "invalid_update")
+    return "invalid_update"
+
+
 def _integer(token: str) -> int:
     if len(token) - int(token.startswith("-")) > _MAX_INTEGER_DIGITS:
         raise ValueError("JSON integer exceeds the local digit limit.")

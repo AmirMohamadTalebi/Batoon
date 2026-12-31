@@ -1095,12 +1095,13 @@ def _doctor(
     return 0 if configured and format_status != "malformed" else 1
 
 
-def _inspect_update() -> int:
+def _inspect_update(*, explain: bool = False) -> int:
     from .update_payload import inspect_update_payload
-    from .webhook_body import _DEFAULT_MAX_BYTES, parse_webhook_body
+    from .webhook_body import _DEFAULT_MAX_BYTES, _webhook_body_error_reason, parse_webhook_body
 
     status = "invalid"
     kind: str | None = None
+    reason: str | None = "input_unavailable"
     try:
         stream = getattr(sys.stdin, "buffer", None)
         if stream is None:
@@ -1115,12 +1116,20 @@ def _inspect_update() -> int:
             if not chunk:
                 break
             body.extend(chunk)
-        info = inspect_update_payload(parse_webhook_body(bytes(body)))
     except (OSError, ValueError, TypeError, AttributeError):
         pass
     else:
-        status, kind = "valid", info.kind
-    print(json.dumps({"status": status, "kind": kind}))
+        try:
+            info = inspect_update_payload(parse_webhook_body(bytes(body)))
+        except (OSError, ValueError, TypeError, AttributeError) as error:
+            if explain:
+                reason = _webhook_body_error_reason(error)
+        else:
+            status, kind, reason = "valid", info.kind, None
+    report: dict[str, str | None] = {"status": status, "kind": kind}
+    if explain:
+        report["reason"] = reason
+    print(json.dumps(report))
     return 0 if status == "valid" else 1
 
 
@@ -1175,6 +1184,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     inspect_update = commands.add_parser("inspect-update", allow_abbrev=False,
                                          help="inspect one UTF-8 JSON update from binary stdin without dispatch")
     inspect_update.redact_command = "inspect-update"
+    inspect_update.add_argument("--explain", action="store_true",
+                                help="include a fixed local validation reason, never raw update content")
     arguments = list(sys.argv[1:] if argv is None else argv)
     first_command = next((argument for argument in arguments if argument in {"init", "doctor", "project-check", "inspect-update"}), None)
     parser.redact_command = first_command
@@ -1292,7 +1303,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _project_check(Path(args.directory), require_test=args.with_test, as_json=args.json,
                               check_import_shadowing=args.check_import_shadowing)
     if args.command == "inspect-update":
-        return _inspect_update()
+        return _inspect_update(explain=True) if args.explain else _inspect_update()
     parser.print_help()
     return 0
 
