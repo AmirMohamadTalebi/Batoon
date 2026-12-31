@@ -13,7 +13,7 @@ import stat
 from tempfile import NamedTemporaryFile
 from threading import Lock
 from time import time
-from types import MethodType, TracebackType
+from types import GetSetDescriptorType, MethodType, TracebackType
 from typing import Any, BinaryIO, Literal, Self, TypeVar, get_args
 from urllib.parse import quote, urlsplit
 import zlib
@@ -371,6 +371,107 @@ def _file_download_retry_after(response: httpx.Response) -> int | None:
     return int(delay) if 0 < len(delay) <= 10 else None
 
 
+# A diagnostic must not add dynamic hooks to a failed response from an
+# injected client. These built-in descriptors let the optional hint inspect
+# known instance storage without calling Response/Headers accessors. Unknown
+# HTTPX representations remain supported by the old error path, without a hint.
+_HTTPX_RESPONSE_CLASS = httpx.Response
+_HTTPX_HEADERS_CLASS = httpx.Headers
+_NATIVE_TYPE_DICT = type.__dict__["__dict__"]
+_NATIVE_TYPE_MRO = type.__dict__["__mro__"]
+_HTTPX_RESPONSE_STORAGE = _NATIVE_TYPE_DICT.__get__(_HTTPX_RESPONSE_CLASS).get("__dict__")
+_HTTPX_HEADERS_STORAGE = _NATIVE_TYPE_DICT.__get__(_HTTPX_HEADERS_CLASS).get("__dict__")
+_HTTPX_HEADERS_RAW = _NATIVE_TYPE_DICT.__get__(_HTTPX_HEADERS_CLASS).get("raw")
+
+
+def _httpx_error_storage(
+    value: object, cls: type, storage_descriptor: object,
+    *, instance_fields: tuple[str, ...], extra_members: dict[str, object],
+) -> dict[str, object] | None:
+    if type(value) is not cls or type(storage_descriptor) is not GetSetDescriptorType:
+        return None
+    expected = {"__dict__": storage_descriptor, "__getattribute__": object.__getattribute__,
+                **extra_members}
+    # Both class and instance checks avoid descriptor execution, including a
+    # metaclass overlay. A class-level field or custom lookup is ineligible.
+    absent = {"__getattr__", *instance_fields}
+    wanted = set(expected) | absent
+    members: dict[str, object] = {}
+    for entry in _NATIVE_TYPE_MRO.__get__(cls):
+        for key, member in _NATIVE_TYPE_DICT.__get__(entry).items():
+            if type(key) is not str:
+                return None
+            if key in wanted and key not in members:
+                members[key] = member
+    if any(key in members for key in absent):
+        return None
+    if any(key not in members or members[key] is not member for key, member in expected.items()):
+        return None
+    storage = storage_descriptor.__get__(value, cls)
+    if type(storage) is not dict:
+        return None
+    snapshot: dict[str, object] = {}
+    for key, member in dict.items(storage):
+        if type(key) is not str:
+            return None
+        if key in extra_members or key in {"__getattribute__", "__getattr__", "__dict__"}:
+            return None
+        if key in instance_fields:
+            snapshot[key] = member
+    return snapshot if len(snapshot) == len(instance_fields) else None
+
+
+def _reported_http_retry_after_seconds(response: httpx.Response) -> int | None:
+    """Read a single positive delay-seconds header; never infer a retry policy."""
+    if (httpx.Response is not _HTTPX_RESPONSE_CLASS or httpx.Headers is not _HTTPX_HEADERS_CLASS
+            or type(_HTTPX_HEADERS_RAW) is not property):
+        return None
+    try:
+        fields = _httpx_error_storage(
+            response, _HTTPX_RESPONSE_CLASS, _HTTPX_RESPONSE_STORAGE,
+            instance_fields=("status_code", "headers"), extra_members={},
+        )
+        if fields is None:
+            return None
+        status = fields["status_code"]
+        if type(status) is not int or status not in {429, 503}:
+            return None
+        header_fields = _httpx_error_storage(
+            fields["headers"], _HTTPX_HEADERS_CLASS, _HTTPX_HEADERS_STORAGE,
+            instance_fields=("_list",), extra_members={"raw": _HTTPX_HEADERS_RAW},
+        )
+        if header_fields is None:
+            return None
+        entries = header_fields["_list"]
+        if type(entries) is not list:
+            return None
+        reported: bytes | None = None
+        # HTTPX 0.28/0.29 retain (original, normalized, value) byte triples.
+        # Do not call raw(), iterate another type, or decode arbitrary data.
+        for item in entries:
+            if type(item) is not tuple or len(item) != 3:
+                return None
+            original, name, value = item
+            if (type(original) is not bytes or type(name) is not bytes or type(value) is not bytes
+                    or original.lower() != name):
+                return None
+            if name == b"retry-after":
+                if reported is not None:
+                    return None
+                reported = value
+    except (AttributeError, KeyError, RuntimeError, TypeError):
+        # Optional diagnostic only: malformed/custom storage cannot replace
+        # the existing provider APIError or lose its original retry metadata.
+        return None
+    if reported is None:
+        return None
+    delay = reported.strip(b" \t")
+    if not delay.isdigit():
+        return None
+    delay = delay.lstrip(b"0")
+    return int(delay) if 0 < len(delay) <= 10 else None
+
+
 def _normalized_download_length(value: str) -> str:
     """Compare HTTP length declarations without converting unbounded integers."""
     expected = None
@@ -387,11 +488,14 @@ def _normalized_download_length(value: str) -> str:
     return expected
 
 
-def _check_file_download_status(status: int, *, retry_after: int | None = None) -> None:
+def _check_file_download_status(
+    status: int, *, retry_after: int | None = None, http_retry_after_seconds: int | None = None,
+) -> None:
     if status in {404, 410}:
         raise FileUnavailableError(status, None, "Bale file is unavailable.")
     if not 200 <= status < 300:
-        raise APIError(status, None, "Bale file download failed.", retry_after=retry_after)
+        raise APIError(status, None, "Bale file download failed.", retry_after=retry_after,
+                       http_retry_after_seconds=http_retry_after_seconds)
     if status != 200:
         raise ResponseError(f"Expected a complete file download (HTTP 200), got HTTP {status}.")
 
@@ -617,11 +721,19 @@ class APIError(BatoonError):
     migrate_to_chat_id is a reported Telegram migration hint on the native
     typed request path, not a verified destination or permission to resend.
     Batoon does not automatically retarget, retry or update stored chat IDs.
+
+    http_retry_after_seconds separately reports a single positive HTTP
+    Retry-After delay (up to ten significant decimal digits) on native
+    private API requests and file downloads returning HTTP 429 or 503.
+    Absent, duplicate, zero, malformed, excessive or HTTP-date values are
+    unknown (None). This does not replace retry_after or change polling,
+    imply that resending is safe, or guarantee when service will resume.
     """
 
     def __init__(
         self, status_code: int, error_code: int | None, description: str, *, retry_after: int | None = None,
         migrate_to_chat_id: int | None = None,
+        http_retry_after_seconds: int | None = None,
     ):
         self.status_code = status_code
         self.error_code = error_code
@@ -630,6 +742,11 @@ class APIError(BatoonError):
         self.migrate_to_chat_id: int | None = (
             migrate_to_chat_id if type(migrate_to_chat_id) is int
             and migrate_to_chat_id != 0 and abs(migrate_to_chat_id) < 2**52 else None
+        )
+        self.http_retry_after_seconds: int | None = (
+            http_retry_after_seconds if type(http_retry_after_seconds) is int
+            and 0 < http_retry_after_seconds <= 9_999_999_999
+            and type(status_code) is int and status_code in {429, 503} else None
         )
         super().__init__(description)
 
@@ -1200,7 +1317,10 @@ class Bot:
         if not isinstance(payload, dict):
             if response.is_error:
                 raise APIError(
-                    response.status_code, None, f"{method} failed (HTTP {response.status_code})."
+                    response.status_code, None, f"{method} failed (HTTP {response.status_code}).",
+                    http_retry_after_seconds=(
+                        _reported_http_retry_after_seconds(response) if block_redirects else None
+                    ),
                 )
             raise ResponseError(f"{method} returned an unexpected response.")
 
@@ -1243,6 +1363,9 @@ class Bot:
                 _redact_token_echo(description, self._token, self._token_path)
                 if isinstance(description, str) else f"{method} failed.",
                 retry_after=retry_after, migrate_to_chat_id=migration,
+                http_retry_after_seconds=(
+                    _reported_http_retry_after_seconds(response) if block_redirects else None
+                ),
             )
 
         if payload.get("ok") is not True or "result" not in payload:
@@ -2305,6 +2428,7 @@ class Bot:
         decoding_failed = False
         rejected_status = None
         retry_after = None
+        http_retry_after_seconds = None
         original_error: BaseException | None = None
         translated_error_notes: list[str] = []
         try:
@@ -2314,6 +2438,7 @@ class Bot:
             async with self._stream_whole_file(url, translated_error_notes) as response:
                 _check_file_download_status(
                     response.status_code, retry_after=_file_download_retry_after(response),
+                    http_retry_after_seconds=_reported_http_retry_after_seconds(response),
                 )
                 if "Content-Range" in response.headers:
                     raise ResponseError("A complete file download must not include Content-Range.")
@@ -2373,6 +2498,7 @@ class Bot:
             # A custom response hook can raise before the stream context is entered.
             rejected_status = error.response.status_code
             retry_after = _file_download_retry_after(error.response)
+            http_retry_after_seconds = _reported_http_retry_after_seconds(error.response)
         except httpx.DecodingError:
             decoding_failed = True
         except httpx.RequestError:
@@ -2395,7 +2521,8 @@ class Bot:
         try:
             if rejected_status is not None:
                 # Do not chain the HTTPX exception; its URL includes the bot token.
-                _check_file_download_status(rejected_status, retry_after=retry_after)
+                _check_file_download_status(rejected_status, retry_after=retry_after,
+                                            http_retry_after_seconds=http_retry_after_seconds)
                 raise ResponseError("The HTTP client rejected the file download response.")
             if decoding_failed:
                 raise ResponseError("File download returned invalid response encoding.")

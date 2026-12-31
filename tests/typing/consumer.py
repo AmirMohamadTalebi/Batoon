@@ -1217,6 +1217,9 @@ async def use_bale_wallet_balance(bot: bt.Bot) -> None:
 
 
 def use_telegram_migration_error(error: bt.APIError) -> None:
+    assert_type(error.http_retry_after_seconds, int | None)
+    assert_type(bt.APIError(429, None, "gateway", http_retry_after_seconds=10), bt.APIError)
+    bt.APIError(429, None, "gateway", http_retry_after_seconds="10")  # type: ignore[arg-type]
     assert_type(error.migrate_to_chat_id, int | None)
     assert_type(error.retry_after, int | None)
     assert_type(bt.APIError(400, 400, "migration reported", migrate_to_chat_id=-1000000000042), bt.APIError)
