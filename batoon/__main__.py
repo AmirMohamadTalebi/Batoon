@@ -317,15 +317,37 @@ _WEBHOOK_TEST_GUIDE = """\
 """
 
 
+_REQUIREMENTS_GUIDE = """\
+- `requirements.txt`: فقط نسخهٔ عمومی دقیق Batoon نصب‌شده در همان مفسری که init را اجرا کرده مشخص می‌کند. خود init بسته‌ای نصب نمی‌کند و به اینترنت وصل نمی‌شود. برای انتقال پروژه به یک محیط تازه، پس از انتخاب مفسر و منبع نصب مورداعتماد، می‌توانید دستی از `python -m pip install -r requirements.txt` استفاده کنید. این pin مستقیم نسخه است، نه قفل وابستگی‌های غیرمستقیم، هش فایل، بستهٔ آفلاین یا تضمین موجود بودن همان نسخه/بایت‌ها.
+"""
+
+
+def _starter_requirement_version() -> str | None:
+    """Read the exact safe public version, without disclosing local build labels."""
+    try:
+        installed = version("batoon")
+    except (PackageNotFoundError, OSError, ValueError, TypeError, KeyError, AttributeError, RuntimeError):
+        return None
+    # Unlike metadata display, pinning must not silently drop a +local
+    # suffix (which may itself reveal a private build/customer identifier).
+    if type(installed) is not str or len(installed) > 128 or not _PUBLIC_PACKAGE_VERSION.fullmatch(installed):
+        return None
+    return installed
+
+
 def _init_project(
     directory: Path, *, with_test: bool = False, variable: str | None = None, with_sqlite: bool = False,
-    with_webhook_example: bool = False, platform: str = "bale",
+    with_webhook_example: bool = False, platform: str = "bale", with_requirements: bool = False,
 ) -> int:
     if platform not in ("bale", "telegram") or (
         variable == ("BALE_BOT_TOKEN" if platform == "telegram" else "TELEGRAM_BOT_TOKEN")
     ):
         print("Invalid starter platform or token variable.", file=sys.stderr)
         return 2
+    requirement_version = _starter_requirement_version() if with_requirements else None
+    if with_requirements and requirement_version is None:
+        print("Cannot pin Batoon: installed public version metadata is missing or unsupported. No directory was created.", file=sys.stderr)
+        return 1
     try:
         directory.mkdir()
     except FileExistsError:
@@ -369,7 +391,11 @@ def _init_project(
         readme += "\n" + _WEBHOOK_GUIDE
         if with_test:
             readme += "\n" + _WEBHOOK_TEST_GUIDE
-    check_options = (" --with-test" if with_test else "") + (" --with-webhook-example" if with_webhook_example else "")
+    if with_requirements:
+        files_heading = "## چه فایل‌هایی داریم؟\n\n"
+        readme = readme.replace(files_heading, files_heading + _REQUIREMENTS_GUIDE + "\n", 1)
+    check_options = ((" --with-test" if with_test else "") + (" --with-webhook-example" if with_webhook_example else "")
+                     + (" --with-requirements" if with_requirements else ""))
     readme += "\n" + _PROJECT_CHECK_GUIDE.format(options=check_options)
     bot_test = _starter_test_py("telegram" if telegram else "bale")
     webhook_test = _WEBHOOK_TEST_PY
@@ -409,6 +435,8 @@ def _init_project(
         (".gitignore", _GITIGNORE),
         ("README.md", readme),
     )
+    if requirement_version is not None:
+        files += (("requirements.txt", f"batoon=={requirement_version}\n"),)
     if with_test:
         files += (("test_bot.py", bot_test),)
     if with_webhook_example:
@@ -432,6 +460,8 @@ def _init_project(
         print("Created bot.py, .gitignore and README.md. Follow README.md to run your bot.")
     if with_webhook_example:
         print("Created webhook_example.py (and test_webhook_example.py when requested). See README.md.")
+    if with_requirements:
+        print("Created requirements.txt with the installed Batoon version pin. No packages were installed.")
     return 0
 
 
@@ -703,6 +733,7 @@ def _project_check(
     path: Path, *, require_test: bool, as_json: bool, check_import_shadowing: bool = False,
     require_webhook_example: bool = False, check_syntax: bool = False,
     check_httpx_shadowing: bool = False, check_stdlib_shadowing: bool = False,
+    require_requirements: bool = False,
 ) -> int:
     # Only the opt-in source mode captures the original directory identity.
     expected_root: os.stat_result | None = None
@@ -719,6 +750,9 @@ def _project_check(
         required += ("webhook_example.py",)
         if require_test:
             required += ("test_webhook_example.py",)
+    if require_requirements:
+        names += ("requirements.txt",)
+        required += ("requirements.txt",)
     files = {
         name: _layout_status(path / name) if directory == "present" else "not_checked"
         for name in names
@@ -755,6 +789,8 @@ def _project_check(
         for name, status in files.items():
             label = " (optional)" if name not in required else ""
             print(f"{name}{label}: {status}")
+        if require_requirements:
+            print("Requirements check is layout only; the pin or file contents were not validated.")
         if syntax is None:
             print("File layout only. No file contents or credentials were read; no project code was executed.")
         else:
@@ -985,6 +1021,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     init.redact_command = "init"
     init.add_argument("directory", metavar="DIRECTORY", help="new project directory; its parent must exist")
     init.add_argument("--with-test", action="store_true", help="also create an offline starter test")
+    init.add_argument("--with-requirements", action="store_true",
+                      help="also write a direct pin of the exact installed public Batoon version")
     init.add_argument("--with-sqlite", action="store_true", help="configure persistent SQLite stores")
     init.add_argument("--with-webhook-example", action="store_true", help="also create a local webhook adapter example")
     init.add_argument("--platform", action="append", metavar="PLATFORM",
@@ -1009,6 +1047,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     project_check.add_argument("directory", nargs="?", default=".", metavar="DIRECTORY",
                                help="starter project directory (default: current directory)")
     project_check.add_argument("--with-test", action="store_true", help="require a starter test file")
+    project_check.add_argument("--with-requirements", action="store_true",
+                               help="require a regular nonempty requirements.txt (layout only)")
     project_check.add_argument("--with-webhook-example", action="store_true", help="require the opt-in webhook example layout")
     project_check.add_argument("--check-import-shadowing", action="store_true",
                                help="inspect two known Batoon-named entries without importing them")
@@ -1059,6 +1099,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         platform = platforms[0] if platforms else "bale"
         if variables and variables[0] == ("BALE_BOT_TOKEN" if platform == "telegram" else "TELEGRAM_BOT_TOKEN"):
             init.error("the token variable belongs to the other platform")
+        if args.with_requirements:
+            return _init_project(Path(args.directory), with_test=args.with_test,
+                                 variable=variables[0] if variables else None, with_sqlite=args.with_sqlite,
+                                 with_webhook_example=args.with_webhook_example, platform=platform,
+                                 with_requirements=True)
         if platform == "telegram":
             return _init_project(Path(args.directory), with_test=args.with_test,
                                  variable=variables[0] if variables else None, with_sqlite=args.with_sqlite,
@@ -1100,6 +1145,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command == "project-check":
         if not args.directory.strip() or "\0" in args.directory:
             project_check.error("supply a valid project directory")
+        if args.with_requirements:
+            return _project_check(Path(args.directory), require_test=args.with_test, as_json=args.json,
+                                  check_import_shadowing=args.check_import_shadowing,
+                                  require_webhook_example=args.with_webhook_example,
+                                  check_syntax=args.check_syntax, check_httpx_shadowing=args.check_httpx_shadowing,
+                                  check_stdlib_shadowing=args.check_stdlib_shadowing, require_requirements=True)
         if args.check_stdlib_shadowing:
             return _project_check(Path(args.directory), require_test=args.with_test, as_json=args.json,
                                   check_import_shadowing=args.check_import_shadowing,
