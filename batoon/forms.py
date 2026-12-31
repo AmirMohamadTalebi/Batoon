@@ -82,7 +82,7 @@ def _parse_iso_date(text: str) -> date | None:
     if len(text) != 10 or text[4] != "-" or text[7] != "-":
         return None
     year, month, day = text[:4], text[5:7], text[8:]
-    if not all(part.isdecimal() for part in (year, month, day)):
+    if not (year.isdecimal() and month.isdecimal() and day.isdecimal()):
         return None
     try:
         # date validates the proleptic Gregorian calendar, including leap
