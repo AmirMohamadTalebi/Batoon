@@ -13,7 +13,8 @@ from typing import Any, Literal, Protocol, TypedDict, TypeVar, cast, overload
 
 from . import filters as _filters
 from .client import (APIError, Bot, NetworkError, ResponseError, _add_cleanup_note,
-                     _NATIVE_BOT_CALL, _NATIVE_BOT_GET_ME, _NATIVE_BOT_REQUEST,
+                     _MAX_UPDATE_BATCH, _NATIVE_BOT_CALL, _NATIVE_BOT_GET_ME, _NATIVE_BOT_REQUEST,
+                     _check_update_batch_size,
                      _validated_update_batch, _webhook_info, _webhook_platform, _telegram_allowed_updates)
 from .filters import MessageFilter, _command_target_parts, _is_bare_username, _is_local_command_token
 from .keyboard import InlineButton, InlineKeyboard, InlineRow, _check_callback_data
@@ -1515,7 +1516,11 @@ async def _polling_request(bot: Bot, method: str, **params: Any) -> Any:
         # replay the request elsewhere (possibly acknowledging another queue).
         # Leave getMe's legacy shape and getUpdates batch validation to the
         # existing polling code, rather than requiring stricter typed models.
-        return await bot._request(method, params, block_redirects=True)
+        result = await bot._request(method, params, block_redirects=True)
+        if method == "getUpdates":
+            # Polling does not set an explicit limit on the wire.
+            _check_update_batch_size(result, _MAX_UPDATE_BATCH)
+        return result
     if method == "getMe":
         return await bot.get_me()
     return await bot.call(method, **params)

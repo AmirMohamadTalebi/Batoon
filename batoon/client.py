@@ -623,6 +623,16 @@ def _webhook_info(result: object, *, platform: Literal["bale", "telegram"] = "ba
     return WebhookInfo(url=url, platform=platform)
 
 
+_MAX_UPDATE_BATCH = 100
+
+
+def _check_update_batch_size(result: object, limit: int) -> None:
+    # Count every returned row, even identical replays or malformed rows. The
+    # whole result must be rejected before validation, binding or dispatch.
+    if isinstance(result, list) and len(result) > limit:
+        raise ResponseError(f"getUpdates returned more than {limit} updates.")
+
+
 def _validated_update_batch(result: object) -> list[dict[str, Any]]:
     """Validate the complete batch before callers route or acknowledge any update."""
     if not isinstance(result, list):
@@ -1196,7 +1206,8 @@ class Bot:
 
         Telegram allowed_updates changes the server-side subscription. None
         leaves it unchanged; an empty sequence selects provider-default types,
-        not an empty queue. Older queued updates may still arrive.
+        not an empty queue. Older queued updates may still arrive. A native
+        response may contain at most limit updates (100 when omitted).
         """
         params: dict[str, Any] = {}
         for key, value in (("offset", offset), ("limit", limit), ("timeout", timeout)):
@@ -1204,15 +1215,18 @@ class Bot:
                 if type(value) is not int:
                     raise TypeError(f"{key} must be an integer.")
                 params[key] = value
-        if limit is not None and not 1 <= limit <= 100:
-            raise ValueError("limit must be between 1 and 100.")
+        if limit is not None and not 1 <= limit <= _MAX_UPDATE_BATCH:
+            raise ValueError(f"limit must be between 1 and {_MAX_UPDATE_BATCH}.")
         if timeout is not None and timeout < 0:
             raise ValueError("timeout must be non-negative.")
 
         subscription = _telegram_allowed_updates(self, allowed_updates)
         if subscription is not None:
             params["allowed_updates"] = list(subscription)
+        native = _native_private_path(self)
         result = await self._private_request("getUpdates", params)
+        if native:
+            _check_update_batch_size(result, _MAX_UPDATE_BATCH if limit is None else limit)
         return [Update.from_dict(self, item) for item in _validated_update_batch(result)]
 
     async def set_webhook(
@@ -2909,8 +2923,10 @@ _NATIVE_PRIVATE_SEND_METHODS = _NATIVE_PRIVATE_METHODS + (("send_message", _NATI
 
 def _native_telegram_private_path(bot: Bot, *, send_message: bool = False) -> bool:
     """Only opt into private request options on the unmodified native path."""
-    if _webhook_platform(bot) != "telegram":
-        return False
+    return _webhook_platform(bot) == "telegram" and _native_private_path(bot, send_message=send_message)
+
+
+def _native_private_path(bot: Bot, *, send_message: bool = False) -> bool:
     # Original identities are immutable; resolve the live bound methods on
     # every call so instance/class overrides still take the legacy seam.
     originals = _NATIVE_PRIVATE_SEND_METHODS if send_message else _NATIVE_PRIVATE_METHODS
