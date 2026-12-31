@@ -113,6 +113,49 @@ class LocaleCoverage:
 
 
 @dataclass(frozen=True, slots=True, init=False)
+class LocaleTemplateIssue:
+    """One configured locale's structural template problem, without text or values.
+
+    A malformed template reports no partial names. A placeholder mismatch
+    reports distinct missing names in caller order and unexpected names in
+    first-occurrence order. The explicit normalized locale tag identifies the
+    configured source, not a user's language.
+    """
+
+    locale: str
+    reason: Literal["malformed", "placeholder_mismatch"]
+    missing_names: tuple[str, ...] = field(repr=False)
+    unexpected_names: tuple[str, ...] = field(repr=False)
+
+    def __init__(self) -> None:
+        raise TypeError("Use LocaleCatalog.inspect_template to obtain an issue.")
+
+    @classmethod
+    def _create(
+        cls, locale: str, reason: Literal["malformed", "placeholder_mismatch"], *,
+        missing_names: tuple[str, ...] = (), unexpected_names: tuple[str, ...] = (),
+    ) -> Self:
+        result = object.__new__(cls)
+        object.__setattr__(result, "locale", locale)
+        object.__setattr__(result, "reason", reason)
+        object.__setattr__(result, "missing_names", missing_names)
+        object.__setattr__(result, "unexpected_names", unexpected_names)
+        return result
+
+    def __copy__(self) -> Self:
+        return self
+
+    def __deepcopy__(self, memo: object) -> Self:
+        return self
+
+    def __reduce_ex__(self, protocol: object) -> NoReturn:
+        raise TypeError("Locale template issues cannot be serialized.")
+
+    def __setstate__(self, state: object) -> None:
+        raise TypeError("Locale template issues cannot be restored.")
+
+
+@dataclass(frozen=True, slots=True, init=False)
 class LocaleCatalog:
     """Explicit local text selection with per-key exact, primary, then default fallback.
 
@@ -236,6 +279,62 @@ class LocaleCatalog:
             raise ValueError("Locale catalog rendered text exceeds its UTF-8 byte limit.")
         parts.append(tail)
         return "".join(parts)
+
+    def inspect_template(
+        self, key: str, *, names: tuple[str, ...],
+    ) -> tuple[LocaleTemplateIssue, ...]:
+        """Check a selected key's configured translations against explicit names.
+
+        Use zero to 128 distinct simple ASCII placeholder names, matching
+        render()'s grammar. Double braces are literal, and repeated valid
+        placeholders count once. An empty tuple means no placeholders are
+        expected. Inspect each locale that explicitly contains the key, in
+        configuration order; an omitted entry needs no separate issue because
+        its configured fallback source is already included. Malformed syntax
+        takes precedence over name mismatches and exposes no partial names.
+
+        An empty result means the configured templates structurally match the
+        requested set. It does not guarantee rendered size, translation
+        accuracy, provider delivery, or suitability for any markup mode.
+        No render values, text, or inferred language are used or returned.
+        """
+        _key_size(key)
+        if key not in self._translations[self.default]:
+            raise KeyError("Locale catalog key is not configured.")
+        if type(names) is not tuple:
+            raise TypeError("Locale template names must be a plain tuple.")
+        if len(names) > _MAX_KEYS:
+            raise ValueError("Locale template names exceed their count limit.")
+        expected: set[str] = set()
+        for name in names:
+            if type(name) is not str:
+                raise TypeError("Locale template names must be strings.")
+            if _RENDER_NAME.fullmatch(name) is None:
+                raise ValueError("Locale templates require simple ASCII names.")
+            if name in expected:
+                raise ValueError("Locale template names must be distinct.")
+            expected.add(name)
+
+        issues: list[LocaleTemplateIssue] = []
+        for locale, messages in self._translations.items():
+            if key not in messages:
+                continue
+            actual: dict[str, None] = {}
+            for match in _RENDER_TOKEN.finditer(messages[key]):
+                if (name := match[1]) is not None:
+                    actual[name] = None
+                elif len(match[0]) != 2:
+                    issues.append(LocaleTemplateIssue._create(locale, "malformed"))
+                    break
+            else:
+                missing = tuple(name for name in names if name not in actual)
+                unexpected = tuple(name for name in actual if name not in expected)
+                if missing or unexpected:
+                    issues.append(LocaleTemplateIssue._create(
+                        locale, "placeholder_mismatch",
+                        missing_names=missing, unexpected_names=unexpected,
+                    ))
+        return tuple(issues)
 
     def coverage(self, *, language_code: object = None) -> LocaleCoverage:
         """Count exact, primary, and default resolutions of all configured keys.

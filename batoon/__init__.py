@@ -36,7 +36,7 @@ from .models import (
 from .invoices import LabeledPrice
 from .message_handle import MessageHandle
 from .offline_scenario import OfflineBotScenario
-from .locale import LocaleCatalog, LocaleCoverage
+from .locale import LocaleCatalog, LocaleCoverage, LocaleTemplateIssue
 from .media_group_buffer import MediaGroupBuffer, MediaGroupItem
 from .webhook_body import parse_webhook_body
 from .telegram_webhook import verify_telegram_webhook_secret
@@ -75,7 +75,7 @@ __all__ = [
     "SQLiteWebhookReceiptStore", "WebhookClaim", "WebhookReceiptCounts", "WebhookReceiptHandle", "WebhookReceiptStatus", "WebhookDispatchOutcome",
     "WorkflowSpec", "WorkflowCaseReport", "ActionSpec", "FilterSpec", "CallbackLane", "CallbackRouteExplanation", "CommandRoute", "CommandRouteExplanation", "KeyboardRouteIssue", "KeyboardRouteReport", "MessageLane", "RouteManifest", "RouteSummary",
     "LabeledPrice", "MessageHandle",
-    "LocaleCatalog", "LocaleCoverage",
+    "LocaleCatalog", "LocaleCoverage", "LocaleTemplateIssue",
     "MediaGroupBuffer", "MediaGroupItem",
     "parse_webhook_body", "verify_telegram_webhook_secret", "UpdatePayloadInfo", "inspect_update_payload",
     "MessageRevisionObservation", "MessageRevisionTracker",
