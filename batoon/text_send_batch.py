@@ -209,6 +209,16 @@ def _receipt(result: object, *, index: int, bot: Bot, chat_id: int, topic: int |
     return TextSendReceipt._create(index, chat_id, message_id)
 
 
+@dataclass(frozen=True, slots=True)
+class TextSendProgress:
+    """One immutable count-only view of a local send, not delivery confirmation."""
+
+    phase: TextSendBatchPhase
+    planned_count: int
+    attempted_count: int
+    completed_count: int
+
+
 class TextSendBatch:
     """One explicit, sequential attempt to send already prepared text parts.
 
@@ -222,7 +232,7 @@ class TextSendBatch:
     do not infer remote delivery or automatically recreate the batch.
     """
 
-    __slots__ = ("_lock", "_bot", "_chat", "_topic", "_reply", "_parts", "_phase", "_attempted", "_receipts")
+    __slots__ = ("_lock", "_bot", "_chat", "_topic", "_reply", "_parts", "_planned", "_phase", "_attempted", "_receipts")
 
     def __init__(
         self, bot: Bot, *, chat_id: int, texts: list[str] | tuple[str, ...], thread_id: int | None = None,
@@ -244,6 +254,7 @@ class TextSendBatch:
         self._topic = topic
         self._reply = reply
         self._parts = parts
+        self._planned = len(parts)
         self._phase: TextSendBatchPhase = "idle"
         self._attempted = 0
         self._receipts: list[TextSendReceipt] = []
@@ -296,6 +307,12 @@ class TextSendBatch:
         """Local send invocations begun, not wire or delivery acknowledgements."""
         with self._lock:
             return self._attempted
+
+    @property
+    def progress(self) -> TextSendProgress:
+        """Read phase and all local counts together without text, IDs or I/O."""
+        with self._lock:
+            return TextSendProgress(self._phase, self._planned, self._attempted, len(self._receipts))
 
     @property
     def receipts(self) -> tuple[TextSendReceipt, ...]:

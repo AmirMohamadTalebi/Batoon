@@ -46,7 +46,7 @@ from .reply_choice_menu import ReplyChoiceMenu
 from .message_rate_gate import MessageRateBudget, MessageRateDecision, MessageRateGate
 from .text_chunks import split_text
 from .text_metrics import TextMetrics, measure_text
-from .text_send_batch import TextSendBatch, TextSendBatchPhase, TextSendReceipt
+from .text_send_batch import TextSendBatch, TextSendBatchPhase, TextSendProgress, TextSendReceipt
 from .file_download_batch import FileDownloadBatch, FileDownloadBatchPhase, FileDownloadProgress, FileDownloadReceipt
 from .command_tokens import CommandTokens
 from .command_options import CommandOptions, CommandOptionsResult
@@ -62,7 +62,7 @@ from .webhook_receipts import SQLiteWebhookReceiptStore, WebhookClaim, WebhookRe
 
 __all__ = [
     "OfflineBotScenario",
-    "TextSendBatch", "TextSendBatchPhase", "TextSendReceipt",
+    "TextSendBatch", "TextSendBatchPhase", "TextSendProgress", "TextSendReceipt",
     "FileDownloadBatch", "FileDownloadBatchPhase", "FileDownloadProgress", "FileDownloadReceipt",
     "ProjectStores",
     "PollingRetryDecision", "explain_polling_retry",
