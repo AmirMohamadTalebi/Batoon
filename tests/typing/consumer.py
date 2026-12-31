@@ -301,6 +301,20 @@ def use_date_range(message: bt.Message) -> None:
     bt.validate_date_range("2024-01-01", "2024-01-02", 1)  # type: ignore[call-arg]
 
 
+def use_time_range(message: bt.Message) -> None:
+    result = assert_type(bt.validate_time_range(message.text, "11:30", maximum_minutes=180),
+                         bt.TimeRangeResult)
+    assert_type(result.ok, bool)
+    assert_type(result.start, str | None)
+    assert_type(result.end, str | None)
+    assert_type(result.minutes, int | None)
+    assert_type(result.overnight, bool | None)
+    bt.validate_time_range("09:00", "12:30", minimum_minutes="1")  # type: ignore[arg-type]
+    bt.validate_time_range("09:00", "12:30", maximum_minutes="2")  # type: ignore[arg-type]
+    bt.validate_time_range("22:00", "02:00", allow_overnight=1)  # type: ignore[arg-type]
+    bt.validate_time_range("09:00", "12:30", 1)  # type: ignore[call-arg]
+
+
 def use_form_schema() -> None:
     schema = bt.FormSchema({
         "quantity": bt.FormField.integer(minimum=0, maximum=10),
