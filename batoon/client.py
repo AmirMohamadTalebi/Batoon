@@ -670,12 +670,36 @@ def _is_webhook_endpoint(url: str, *, platform: Literal["bale", "telegram"] = "b
         return False
 
 
-def _webhook_info(result: object, *, platform: Literal["bale", "telegram"] = "bale") -> WebhookInfo:
+def _webhook_info(
+    result: object, *, platform: Literal["bale", "telegram"] = "bale",
+    include_diagnostics: bool = False,
+) -> WebhookInfo:
     _validate_bot_platform(platform)
     url = result.get("url") if isinstance(result, dict) else None
     if not isinstance(url, str) or (url != "" and not _is_webhook_endpoint(url, platform=platform)):
         raise ResponseError("getWebhookInfo did not return a valid webhook URL string.")
-    return WebhookInfo(url=url, platform=platform)
+    # Keep polling's existing URL-only check and legacy adapter semantics.
+    # These fields are opt-in only for the public status read, and never
+    # infer health from missing or malformed provider diagnostic values.
+    if not include_diagnostics or platform != "telegram" or type(result) is not dict:
+        return WebhookInfo(url=url, platform=platform)
+    diagnostics: dict[str, int] = {}
+    try:
+        for key, value in dict.items(result):
+            # Do not resolve custom dictionary methods or compare custom keys.
+            if (type(key) is str and key in {
+                "pending_update_count", "last_error_date", "last_synchronization_error_date",
+            } and type(value) is int and value >= 0):
+                diagnostics[key] = value
+    except RuntimeError:
+        # An adapter's changing dictionary is not diagnostic evidence.
+        diagnostics.clear()
+    return WebhookInfo(
+        url=url, platform=platform,
+        pending_update_count=diagnostics.get("pending_update_count"),
+        last_error_date=diagnostics.get("last_error_date"),
+        last_synchronization_error_date=diagnostics.get("last_synchronization_error_date"),
+    )
 
 
 _MAX_UPDATE_BATCH = 100
@@ -1350,9 +1374,14 @@ class Bot:
         return result
 
     async def get_webhook_info(self) -> WebhookInfo:
-        """Return the webhook status without changing delivery mode."""
+        """Read webhook status and available Telegram queue/error times once.
+
+        Unknown diagnostics are None; neither the reported count nor times
+        prove delivery, permissions, endpoint health or future behavior.
+        """
         platform = _webhook_platform(self)
-        return _webhook_info(await self._private_request("getWebhookInfo", {}), platform=platform)
+        return _webhook_info(await self._private_request("getWebhookInfo", {}),
+                             platform=platform, include_diagnostics=True)
 
     async def delete_webhook(self) -> bool:
         """Remove the webhook explicitly; do not start polling."""

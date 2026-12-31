@@ -969,6 +969,9 @@ def use_bot_setup_report(user: bt.User) -> None:
 
 
 def use_webhook_delivery_report(info: bt.WebhookInfo) -> None:
+    assert_type(info.pending_update_count, int | None)
+    assert_type(info.last_error_date, int | None)
+    assert_type(info.last_synchronization_error_date, int | None)
     from typing import Literal
     report = assert_type(info.check_delivery(), bt.WebhookDeliveryReport)
     assert_type(report.status, Literal["no_webhook_matches", "webhook_matches", "unexpected_webhook",
@@ -1234,3 +1237,10 @@ def use_offline_network_error() -> None:
     assert_type(script.expect_network_error("getMe", {}, kind="connect"), bt.OfflineBotScenario)
     assert_type(script.expect_network_error("getMe", {}, kind="timeout"), bt.OfflineBotScenario)
     script.expect_network_error("getMe", {}, kind="write")  # type: ignore[arg-type]
+
+
+
+def use_webhook_diagnostics() -> None:
+    info = bt.WebhookInfo("", platform="telegram", pending_update_count=0, last_error_date=123)
+    assert_type(info.pending_update_count, int | None)
+    bt.WebhookInfo("", platform="telegram", last_error_date="123")  # type: ignore[arg-type]

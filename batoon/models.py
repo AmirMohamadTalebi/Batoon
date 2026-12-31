@@ -207,13 +207,32 @@ class WebhookDeliveryReport:
 
 @dataclass(frozen=True, slots=True)
 class WebhookInfo:
-    """Status returned by getWebhookInfo on the selected bot platform."""
+    """Status returned by getWebhookInfo on the selected bot platform.
+
+    Telegram diagnostics are the reported count and most recent error Unix
+    times; None means unknown, not zero or a healthy/reachable webhook.
+    Telegram documents the pending count as required, but Batoon continues
+    to accept legacy URL-only responses. Bale documents only the URL.
+    Equality, hashing and repr retain URL/platform-only behavior.
+    """
     url: str = field(repr=False)
     platform: Literal["bale", "telegram"] = field(default="bale", kw_only=True, repr=False)
+    pending_update_count: int | None = field(default=None, kw_only=True, repr=False, compare=False)
+    last_error_date: int | None = field(default=None, kw_only=True, repr=False, compare=False)
+    last_synchronization_error_date: int | None = field(default=None, kw_only=True, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         from .client import _validate_bot_platform
         _validate_bot_platform(self.platform)
+        for value in (self.pending_update_count, self.last_error_date, self.last_synchronization_error_date):
+            if value is None:
+                continue
+            if self.platform != "telegram":
+                raise ValueError("Webhook queue and error diagnostics are available only on Telegram.")
+            if type(value) is not int:
+                raise TypeError("Webhook diagnostic values must be plain integers or None.")
+            if value < 0:
+                raise ValueError("Webhook diagnostic values must be nonnegative.")
 
     @property
     def is_active(self) -> bool:
