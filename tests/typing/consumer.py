@@ -651,6 +651,8 @@ def use_reply_choice_menu(catalog: bt.LocaleCatalog, data: bt.ConversationState)
                        bt.ReplyChoiceMenu)
     assert_type(menu.labels, dict[str, str])
     assert_type(menu.keyboard(), bt.ReplyKeyboardMarkup)
+    assert_type(menu.with_rows(["help"], ("cancel",)), bt.ReplyChoiceMenu)
+    menu.with_rows("help")  # type: ignore[arg-type]
     result = assert_type(menu.parse("راهنما"), bt.FormResult[str])
     assert_type(result.value, str | None)
     saved = data.data.get("displayed_labels")

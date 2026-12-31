@@ -51,6 +51,7 @@ class ReplyChoiceMenu:
     _options: tuple[tuple[str, str], ...] = field(repr=False)
     _rule: FormField[str] = field(repr=False)
     _columns: int = field(repr=False)
+    _row_sizes: tuple[int, ...] = field(repr=False)
 
     @overload
     def __init__(
@@ -106,6 +107,7 @@ class ReplyChoiceMenu:
         object.__setattr__(self, "_options", tuple(copied))
         object.__setattr__(self, "_rule", rule)
         object.__setattr__(self, "_columns", columns)
+        object.__setattr__(self, "_row_sizes", ())
 
     def __setstate__(self, state: object) -> None:
         raise TypeError("ReplyChoiceMenu cannot be restored by mutating its fields.")
@@ -141,6 +143,39 @@ class ReplyChoiceMenu:
         """Fresh key-to-label snapshot in configured display order."""
         return dict(self._options)
 
+    def with_rows(self, *rows: list[str] | tuple[str, ...]) -> Self:
+        """Return a detached menu with explicit rows of existing stable keys.
+
+        Each configured key must occur exactly once in the supplied nonempty
+        rows. Row order and key order determine display order. Matching rules
+        and captured labels remain unchanged. This layout replaces uniform
+        columns and is persisted as a version-2 snapshot.
+        """
+        if not 1 <= len(rows) <= _MAX_OPTIONS:
+            raise ValueError("Reply choice layout requires between 1 and 64 rows.")
+        labels = self.labels
+        ordered: dict[str, str] = {}
+        sizes: list[int] = []
+        for row in rows:
+            if type(row) not in (list, tuple):
+                raise TypeError("Reply choice layout rows must be plain lists or tuples.")
+            if not 1 <= len(row) <= _MAX_OPTIONS:
+                raise ValueError("Reply choice layout rows require between 1 and 64 keys.")
+            keys = tuple(row[:_MAX_OPTIONS + 1])
+            if not 1 <= len(keys) <= _MAX_OPTIONS:
+                raise ValueError("Reply choice layout rows require between 1 and 64 keys.")
+            for raw_key in keys:
+                key, _ = _menu_key(raw_key)
+                if key not in labels or key in ordered:
+                    raise ValueError("Reply choice layout requires each configured key exactly once.")
+                ordered[key] = labels[key]
+            sizes.append(len(keys))
+        if len(ordered) != len(labels):
+            raise ValueError("Reply choice layout requires each configured key exactly once.")
+        result = type(self)(ordered, trim=self._rule._trim, persian_letters=self._rule._persian_letters)
+        object.__setattr__(result, "_row_sizes", tuple(sizes))
+        return result
+
     def to_dict(self) -> dict[str, _JSONValue]:
         """Return a fresh versioned snapshot of displayed labels and matching settings.
 
@@ -151,6 +186,17 @@ class ReplyChoiceMenu:
         for key, label in self._options:
             pair: list[_JSONValue] = [key, label]
             options.append(pair)
+        if self._row_sizes:
+            rows: list[_JSONValue] = []
+            start = 0
+            for size in self._row_sizes:
+                row: list[_JSONValue] = [key for key, _ in self._options[start:start + size]]
+                rows.append(row)
+                start += size
+            return {
+                "schema_version": 2, "options": options, "rows": rows,
+                "trim": self._rule._trim, "persian_letters": self._rule._persian_letters,
+            }
         return {
             "schema_version": 1, "options": options, "columns": self._columns,
             "trim": self._rule._trim, "persian_letters": self._rule._persian_letters,
@@ -158,12 +204,19 @@ class ReplyChoiceMenu:
 
     @classmethod
     def from_dict(cls, payload: object) -> Self:
-        """Restore only the exact version-1 JSON-compatible snapshot shape."""
-        allowed = {"schema_version", "options", "columns", "trim", "persian_letters"}
+        """Restore exact version-1 (columns) or version-2 (explicit rows) snapshots."""
         if type(payload) is not dict:
             raise TypeError("Reply choice snapshot must be a plain dictionary.")
-        if len(payload) != len(allowed):
+        # Validate keys before selecting the layout shape. Do not compare
+        # unvalidated key or version objects to strings or integers.
+        if len(payload) != 5:
             raise ValueError("Reply choice snapshot requires exactly its supported fields.")
+        for key in payload:
+            if type(key) is not str:
+                raise TypeError("Reply choice snapshot keys must be plain strings.")
+        allowed = {"schema_version", "options", "trim", "persian_letters"}
+        custom_layout = "rows" in payload
+        allowed.add("rows" if custom_layout else "columns")
         record: dict[str, object] = {}
         for key, value in payload.items():
             if type(key) is not str:
@@ -173,11 +226,12 @@ class ReplyChoiceMenu:
             record[key] = value
         if record.keys() != allowed:
             raise ValueError("Reply choice snapshot requires exactly its supported fields.")
-        version, columns = record["schema_version"], record["columns"]
+        version = record["schema_version"]
+        columns = 2 if custom_layout else record["columns"]
         trim, persian = record["trim"], record["persian_letters"]
         if type(version) is not int or type(columns) is not int or type(trim) is not bool or type(persian) is not bool:
             raise TypeError("Reply choice snapshot version, columns and matching options have invalid types.")
-        if version != 1:
+        if version != (2 if custom_layout else 1):
             raise ValueError("Unsupported reply choice snapshot version.")
         raw = record["options"]
         if type(raw) is not list:
@@ -203,11 +257,38 @@ class ReplyChoiceMenu:
             if key in labels:
                 raise ValueError("Reply choice snapshot option keys must be unique.")
             labels[key] = label
-        return cls(labels, columns=columns, trim=trim, persian_letters=persian)
+        menu = cls(labels, columns=columns, trim=trim, persian_letters=persian)
+        if not custom_layout:
+            return menu
+        raw_layout = record["rows"]
+        if type(raw_layout) is not list:
+            raise TypeError("Reply choice snapshot rows must be a plain list.")
+        if not 1 <= len(raw_layout) <= _MAX_OPTIONS:
+            raise ValueError("Reply choice layout requires between 1 and 64 rows.")
+        layout: list[list[str]] = []
+        for raw_row in raw_layout[:_MAX_OPTIONS + 1]:
+            if type(raw_row) is not list:
+                raise TypeError("Reply choice snapshot layout rows must be plain lists.")
+            if not 1 <= len(raw_row) <= _MAX_OPTIONS:
+                raise ValueError("Reply choice layout rows require between 1 and 64 keys.")
+            keys: list[str] = []
+            for raw_key in raw_row[:_MAX_OPTIONS + 1]:
+                key, _ = _menu_key(raw_key)
+                keys.append(key)
+            layout.append(keys)
+        return menu.with_rows(*layout)
 
     def keyboard(self) -> ReplyKeyboardMarkup:
         """Fresh reply keyboard containing only the displayed text labels."""
-        return ReplyKeyboardMarkup.from_buttons(tuple(label for _, label in self._options), columns=self._columns)
+        labels = tuple(label for _, label in self._options)
+        if self._row_sizes:
+            rows: list[tuple[str, ...]] = []
+            start = 0
+            for size in self._row_sizes:
+                rows.append(labels[start:start + size])
+                start += size
+            return ReplyKeyboardMarkup(*rows)
+        return ReplyKeyboardMarkup.from_buttons(labels, columns=self._columns)
 
     def parse(self, value: object) -> FormResult[str]:
         """Match one text input and return the stable configured key, not its label."""
