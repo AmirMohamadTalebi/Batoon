@@ -7,6 +7,7 @@ from threading import Lock
 from typing import Literal, NoReturn, Self
 
 from .client import Bot, ResponseError, _check_sent_topic
+from .message_handle import MessageHandle
 from .models import Chat, Message
 from .text_chunks import split_text
 
@@ -301,6 +302,29 @@ class TextSendBatch:
         """Immutable snapshot of locally completed, validated receipts."""
         with self._lock:
             return tuple(self._receipts)
+
+    @property
+    def completed_handles(self) -> tuple[MessageHandle, ...]:
+        """Create native saved addresses for the locally completed receipts.
+
+        Capture the existing validated receipts together, even during a send
+        or after a partial failure. Each address binds the original Bot and
+        requested chat/topic, but the returned message ID for that completed
+        part (not the batch's original reply target). A None topic remains
+        unspecified; no additional remote metadata is inferred.
+
+        This is a local snapshot, not delivery or current-existence proof.
+        No edit, deletion, cleanup, resend or other request takes place.
+        """
+        with self._lock:
+            receipts = tuple(self._receipts)
+            bot, topic = self._bot, self._topic
+        # Construct the detached addresses outside the lock. The native
+        # handle validates address types/limits without network access.
+        return tuple(
+            MessageHandle(bot, chat_id=receipt.chat_id, message_id=receipt.message_id, thread_id=topic)
+            for receipt in receipts
+        )
 
     def __repr__(self) -> str:
         with self._lock:
