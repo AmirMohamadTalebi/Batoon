@@ -5,7 +5,7 @@ from collections.abc import Sequence
 from dataclasses import FrozenInstanceError
 from enum import Enum
 from pathlib import Path
-from typing import Any, Literal, Self, NoReturn
+from typing import TYPE_CHECKING, Any, Literal, Self, NoReturn
 
 from .album import AlbumPhoto, AlbumVideo
 from .client import (Bot, ResponseError, _check_file_reference, _check_sent_topic,
@@ -17,6 +17,9 @@ from .models import (
     _ordinary_telegram_context, _reported_receipt_identity_conflicts, _validate_wire_text,
 )
 from .state import _JSONValue
+
+if TYPE_CHECKING:
+    from .text_send_batch import TextSendBatch
 
 
 class _HandleMarkupDefault(Enum):
@@ -262,6 +265,23 @@ class MessageHandle:
             params["reply_markup"] = reply_markup
         sent = await self._bot.send_text(self.chat_id, text, **params)
         return MessageHandle._validate_reply_receipt(self, sent, "sendMessage")
+
+    def prepare_reply_text_batch(
+        self, text: str, *, max_chars: int, max_utf8_bytes: int | None = None,
+        max_utf16_units: int | None = None,
+    ) -> TextSendBatch:
+        """Split a saved-message reply locally for a later explicit batch send.
+
+        Every part quotes the same saved message in its stored chat and topic.
+        This does not send, check the remote message, or add automatic retries.
+        """
+        from .text_send_batch import TextSendBatch
+
+        return TextSendBatch.from_text(
+            self._bot, chat_id=self.chat_id, text=text, max_chars=max_chars,
+            max_utf8_bytes=max_utf8_bytes, max_utf16_units=max_utf16_units,
+            thread_id=self.thread_id, reply_to_message_id=self.message_id,
+        )
 
     async def reply_media(
         self, kind: Literal["photo", "video", "document"], media: Path | str, *,

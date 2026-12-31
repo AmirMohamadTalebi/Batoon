@@ -46,7 +46,7 @@ from .message_rate_gate import MessageRateBudget, MessageRateDecision, MessageRa
 from .text_chunks import split_text
 from .text_metrics import TextMetrics, measure_text
 from .text_send_batch import TextSendBatch, TextSendBatchPhase, TextSendReceipt
-from .file_download_batch import FileDownloadBatch, FileDownloadBatchPhase, FileDownloadReceipt
+from .file_download_batch import FileDownloadBatch, FileDownloadBatchPhase, FileDownloadProgress, FileDownloadReceipt
 from .command_tokens import CommandTokens
 from .command_options import CommandOptions, CommandOptionsResult
 from .command_arguments import CommandArguments, CommandArgumentsResult
@@ -61,7 +61,7 @@ from .webhook_receipts import SQLiteWebhookReceiptStore, WebhookClaim, WebhookRe
 
 __all__ = [
     "TextSendBatch", "TextSendBatchPhase", "TextSendReceipt",
-    "FileDownloadBatch", "FileDownloadBatchPhase", "FileDownloadReceipt",
+    "FileDownloadBatch", "FileDownloadBatchPhase", "FileDownloadProgress", "FileDownloadReceipt",
     "ProjectStores",
     "PollingRetryDecision", "explain_polling_retry",
     "CallbackRevision", "CallbackRevisionResult", "CallbackRevisionToken", "InlineMultiSelect", "InlineMultiSelectStep", "InlineMultiSelectCallbackStep", "InlineMenuBinding", "InlineMenuResult", "PromptBinding", "PromptResult",

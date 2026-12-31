@@ -212,46 +212,64 @@ class MessageRateGate:
 
     def admit_update(self, update: Update) -> MessageRateDecision:
         """Consume the same local actor/chat budget from a native Update."""
+        key = MessageRateGate._update_key(update)
+        if key is None:
+            return MessageRateDecision._create("no_current_actor")
+        return MessageRateGate._admit_key(self, *key)
+
+    def inspect_update(self, update: Update) -> MessageRateDecision:
+        """Preview the same reported actor/chat budget without spending it.
+
+        Does not allocate, prune or advance the clock watermark. A permitted
+        preview is not a reservation, authorization or promise of admission.
+        """
+        key = MessageRateGate._update_key(update)
+        if key is None:
+            return MessageRateDecision._create("no_current_actor")
+        return MessageRateGate.inspect(self, chat_id=key[0], user_id=key[1])
+
+    @staticmethod
+    def _update_key(update: Update) -> tuple[int, int] | None:
         if type(update) is not Update:
             raise TypeError("A native Update is required.")
         context = Update.context(update)
         if context is None or context.kind not in ("message", "edited_message", "callback_query"):
-            return MessageRateDecision._create("no_current_actor")
+            return None
         chat_id, user_id = context.chat_id, context.sender_id
         if (
             type(chat_id) is not int or not -(2**63) <= chat_id < 2**63
             or type(user_id) is not int or not -(2**63) <= user_id < 2**63
             or context.sender_chat_id is not None
         ):
-            return MessageRateDecision._create("no_current_actor")
+            return None
         event: Message | CallbackQuery | None
         if context.kind == "callback_query":
             event = update.callback_query
         else:
             event = update.message if context.kind == "message" else update.edited_message
         if event is None or type(event.raw) is not dict:
-            return MessageRateDecision._create("no_current_actor")
+            return None
         telegram, telegram_raw = _telegram_identity_raw(
             event, CallbackQuery if context.kind == "callback_query" else Message,
         )
         if telegram:
             if telegram_raw is None or "sender_chat" in telegram_raw:
-                return MessageRateDecision._create("no_current_actor")
+                return None
             actor = event.sender
             if actor is None or actor.id != user_id:
-                return MessageRateDecision._create("no_current_actor")
-            return MessageRateGate._admit_key(self, chat_id, user_id)
+                return None
+            return chat_id, user_id
         raw = event.raw
         sender = raw.get("from")
         if type(sender) is not dict or type(sender.get("id")) is not int or sender["id"] != user_id:
-            return MessageRateDecision._create("no_current_actor")
+            return None
         if context.kind == "callback_query":
             attached = raw.get("message")
             if type(attached) is not dict or type(attached.get("chat")) is not dict:
-                return MessageRateDecision._create("no_current_actor")
+                return None
         elif raw.get("sender_chat") is not None:
-            return MessageRateDecision._create("no_current_actor")
-        return MessageRateGate._admit_key(self, chat_id, user_id)
+            return None
+        return chat_id, user_id
 
     def _admit_key(self, chat_id: int, user_id: int) -> MessageRateDecision:
         now = self._now()

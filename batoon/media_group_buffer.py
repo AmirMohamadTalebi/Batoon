@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal, TypeVar, NoReturn
 
+from .album import AlbumPhoto, AlbumVideo, _wire_text
 from .client import Bot
 from .file_download_batch import FileDownloadBatch
 from .models import Chat, Message, PhotoSize, Video, _is_http_file_url
@@ -206,6 +207,49 @@ class MediaGroupBuffer:
         key = (_id(chat_id), _identifier(media_group_id, limit=128)[0])
         entries = self._groups.get(key)
         return () if entries is None else tuple(item for item, _ in entries.values())
+
+    def prepare_album(
+        self, *message_ids: int, chat_id: int, media_group_id: str,
+        captions: dict[int, str] | None = None,
+    ) -> tuple[AlbumPhoto | AlbumVideo, ...]:
+        """Prepare explicitly selected album items in the caller's order.
+
+        Select 2–10 distinct retained messages from one exact group. Only
+        explicitly supplied captions are included. Nothing is sent, fetched,
+        removed or read from disk, and no provider availability is inferred.
+        """
+        if not 2 <= len(message_ids) <= 10:
+            raise ValueError("An album requires between 2 and 10 selected messages.")
+        claimed = tuple(_id(mid) for mid in message_ids)
+        selected = set(claimed)
+        if len(selected) != len(claimed):
+            raise ValueError("Album message selections must be distinct.")
+        key = (_id(chat_id), _identifier(media_group_id, limit=128)[0])
+        entries = self._groups.get(key)
+        if entries is None or not selected <= entries.keys():
+            raise ValueError("The album needs selected messages from the retained group.")
+        supplied: dict[int, str] = {}
+        if captions is not None:
+            if type(captions) is not dict:
+                raise TypeError("Album captions must be a plain dictionary.")
+            if len(captions) > len(selected):
+                raise ValueError("Album captions can only refer to selected messages.")
+            for raw_mid, text in captions.items():
+                mid = _id(raw_mid)
+                if mid not in selected:
+                    raise ValueError("Album captions can only refer to selected messages.")
+                if type(text) is not str:
+                    raise TypeError("Album captions must be plain strings.")
+                if len(text) > 1024:
+                    raise ValueError("Album captions cannot exceed 1024 characters.")
+                _wire_text(text, "Album caption")
+                supplied[mid] = text
+        album: list[AlbumPhoto | AlbumVideo] = []
+        for mid in claimed:
+            item, _ = entries[mid]
+            kind = AlbumPhoto if item.kind == "photo" else AlbumVideo
+            album.append(kind(item.file_id, caption=supplied.get(mid)))
+        return tuple(album)
 
     def prepare_download_batch(
         self, bot: Bot, *, chat_id: int, media_group_id: str,
