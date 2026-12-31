@@ -2,17 +2,20 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Literal, Self, TypeVar, overload
 
 from .command_options import CommandOptionsResult
 from .command_tokens import CommandTokens
-from .form_schema import FormSchema
+from .form_draft import _canonical
+from .form_schema import FormSchema, _key
 from .forms import FormField, FormReason
 
 _Rule = FormField[int] | FormField[str]
 _RuleT = TypeVar("_RuleT", bound=_Rule)
 _Value = int | str
+_DefaultT = TypeVar("_DefaultT", bound=_Value)
 _Reason = Literal["invalid_tokens", "wrong_count", "invalid_value"]
 
 
@@ -55,27 +58,79 @@ class CommandArgumentsResult:
 
 @dataclass(frozen=True, slots=True, init=False)
 class CommandArguments:
-    """Describe the argument positions with an ordered dictionary of FormField rules."""
+    """Describe ordered positions with FormField rules and explicit optional defaults.
+
+    Defaults must be a contiguous trailing suffix in the configured field order.
+    Supply already-canonical values (an integer for an integer field, not its
+    text form). No default applies when an explicitly supplied value is invalid.
+    Default text collectively fits the existing command-token size limits.
+    """
 
     _schema: FormSchema = field(repr=False)
+    _defaults: tuple[tuple[str, _Value], ...] = field(repr=False)
 
     @overload
-    def __init__(self, fields: dict[str, _Rule]) -> None: ...
+    def __init__(self, fields: dict[str, _Rule], *, defaults: dict[str, _Value] | None = None) -> None: ...
 
     @overload
-    def __init__(self, fields: dict[str, _RuleT]) -> None: ...
+    def __init__(self, fields: dict[str, _RuleT], *, defaults: dict[str, _Value] | None = None) -> None: ...
 
-    def __init__(self, fields: dict[str, _RuleT]) -> None:
+    @overload
+    def __init__(self, fields: dict[str, _Rule], *, defaults: dict[str, _DefaultT]) -> None: ...
+
+    @overload
+    def __init__(self, fields: dict[str, _RuleT], *, defaults: dict[str, _DefaultT]) -> None: ...
+
+    def __init__(self, fields: dict[str, _RuleT], *, defaults: Mapping[str, _Value] | None = None) -> None:
         if hasattr(self, "_schema"):
             raise TypeError("CommandArguments cannot be initialized more than once.")
-        object.__setattr__(self, "_schema", FormSchema(fields))
+        schema = FormSchema(fields)
+        canonical = CommandArguments._snapshot_defaults(schema, defaults)
+        object.__setattr__(self, "_schema", schema)
+        object.__setattr__(self, "_defaults", canonical)
+
+    @staticmethod
+    def _snapshot_defaults(schema: FormSchema, defaults: Mapping[str, _Value] | None) -> tuple[tuple[str, _Value], ...]:
+        if defaults is None:
+            return ()
+        if type(defaults) is not dict:
+            raise TypeError("Command argument defaults must be a plain dictionary.")
+        entries = schema._fields
+        if len(defaults) > len(entries):
+            raise ValueError("Command argument defaults must match trailing fields.")
+        copied: dict[str, _Value] = {}
+        for raw_key, value in defaults.items():
+            key, _ = _key(raw_key)
+            if len(copied) >= len(entries):
+                raise ValueError("Command argument defaults must match trailing fields.")
+            copied[key] = value
+        suffix = entries[len(entries) - len(copied):]
+        if copied.keys() != {key for key, _ in suffix}:
+            raise ValueError("Command argument defaults must match trailing fields.")
+
+        validated: list[tuple[str, _Value]] = []
+        for key, rule in suffix:
+            try:
+                canonical, _ = _canonical(rule, copied[key])
+            except TypeError:
+                raise TypeError("Command argument defaults must be plain strings or integers.") from None
+            except ValueError:
+                raise ValueError("Command argument defaults must already be canonical for their fields.") from None
+            validated.append((key, canonical))
+
+        # Apply the existing aggregate token budget without interpreting a
+        # configured value as a quoted command or allowing arbitrary adapters.
+        CommandTokens(tuple(str(value) for _, value in validated), None)
+        return tuple(validated)
 
     def __setstate__(self, state: object) -> None:
         raise TypeError("CommandArguments cannot restore serialized state.")
 
     def parse(self, tokens: CommandTokens | CommandOptionsResult) -> CommandArgumentsResult:
-        """Validate only positions, using the existing lexer and exact arity.
+        """Validate positions using the existing lexer and configured arity.
 
+        Only omitted trailing positions receive their configured defaults.
+        With no defaults, the original exact number of arguments is required.
         For an option result, parse only the leftover positional tokens, not
         its named options. Failures return no partial canonical values. This
         does not route a command, authorize the caller or send anything.
@@ -93,13 +148,15 @@ class CommandArguments:
         if parts is None:
             return CommandArgumentsResult._create(None, "invalid_tokens")
         entries = self._schema._fields
-        if len(parts) != len(entries):
+        required = len(entries) - len(self._defaults)
+        if not required <= len(parts) <= len(entries):
             return CommandArgumentsResult._create(None, "wrong_count")
 
         values: list[tuple[str, _Value]] = []
-        for (key, rule), raw in zip(entries, parts, strict=True):
+        for (key, rule), raw in zip(entries[:len(parts)], parts, strict=True):
             parsed = rule.parse(raw)
             if not parsed.ok or parsed.value is None:
                 return CommandArgumentsResult._create(None, "invalid_value", key=key, field_reason=parsed.reason)
             values.append((key, parsed.value))
+        values.extend(self._defaults[len(parts) - required:])
         return CommandArgumentsResult._create(tuple(values), None)
