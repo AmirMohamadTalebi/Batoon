@@ -305,6 +305,32 @@ class InlineKeyboard:
         return cls(*(InlineRow(*flat[index:index + columns]) for index in range(0, len(flat), columns)))
 
     @classmethod
+    def from_callback_choices(
+        cls, choices: dict[str, str], *, namespace: str, columns: int = 2,
+    ) -> Self:
+        """Lay out ordered callback values and labels, without registering a route.
+
+        Each plain string key is the stable grouped callback value; a label
+        can change without changing the wire identifier. Use a plain dictionary
+        of 1–256 values and the same columns as from_buttons().
+        """
+        if type(choices) is not dict:
+            raise TypeError("Callback choices must be a plain dictionary.")
+        if not 1 <= len(choices) <= 256:
+            raise ValueError("Callback choices must contain between 1 and 256 items.")
+        _check_callback_namespace(namespace)
+        if type(columns) is not int:
+            raise TypeError("Inline keyboard columns must be an integer.")
+        if not 1 <= columns <= InlineRow.MAX_BUTTONS:
+            raise ValueError(f"Columns must be between 1 and {InlineRow.MAX_BUTTONS}.")
+        buttons: list[InlineButton] = []
+        for value, label in choices.items():
+            if type(value) is not str or type(label) is not str:
+                raise TypeError("Callback choice values and labels must be plain strings.")
+            buttons.append(InlineButton.callback_group(label, namespace, value))
+        return cls.from_buttons(buttons, columns=columns)
+
+    @classmethod
     def paginate(
         cls, items: Sequence[InlineButton], *, namespace: str, page: int = 1,
         page_size: int = 8, columns: int = 2,

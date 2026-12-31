@@ -14,6 +14,8 @@ _MAX_TOTAL_BYTES = 512 * 1024
 # Deliberately only a small ASCII language[-Script][-REGION] subset.
 # This is syntax normalization, not validation of the full BCP 47 registry.
 _TAG = re.compile(r"[A-Za-z]{2,3}(?:-[A-Za-z]{4})?(?:-(?:[A-Za-z]{2}|[0-9]{3}))?")
+_RENDER_NAME = re.compile(r"[A-Za-z_][A-Za-z_0-9]{0,63}")
+_RENDER_TOKEN = re.compile(r"\{\{|\}\}|\{([A-Za-z_][A-Za-z_0-9]{0,63})\}|[{}]")
 
 
 def _normalized_tag(value: object) -> str | None:
@@ -121,8 +123,8 @@ class LocaleCatalog:
 
     Keys are exact and case-sensitive. The default locale must provide every
     configured key, and a supplied empty string is a valid text, not absence.
-    Text is returned unchanged; this does not translate, format, enforce send
-    limits, or infer a user's identity, permission, or language from anything
+    The text() method returns text unchanged; render() substitutes explicit
+    values. Neither translates, enforces send limits, nor infers a user's identity, permission, or language from anything
     other than the caller's explicit optional hint.
     """
 
@@ -184,6 +186,56 @@ class LocaleCatalog:
             self._translations, default_messages, key, _normalized_tag(language_code)
         )
         return messages[key]
+
+    def render(
+        self, key: str, values: dict[str, str], *, language_code: object = None,
+    ) -> str:
+        """Render simple {name} placeholders with literal caller-supplied text.
+
+        Double braces represent literal braces. Attribute access, indexing,
+        conversions, formatting directives and recursive evaluation are not
+        supported. Use up to 128 plain string entries; the result is capped at
+        16 KiB of UTF-8. Missing names and malformed syntax fail explicitly.
+        """
+        template = self.text(key, language_code=language_code)
+        if type(values) is not dict:
+            raise TypeError("Locale catalog render values must be a plain dictionary.")
+        if len(values) > _MAX_KEYS:
+            raise ValueError("Locale catalog render values exceed their count limit.")
+        replacements: dict[str, tuple[str, int]] = {}
+        for name, value in values.items():
+            if type(name) is not str:
+                raise TypeError("Locale catalog render names must be strings.")
+            if _RENDER_NAME.fullmatch(name) is None:
+                raise ValueError("Locale catalog render requires simple ASCII names.")
+            replacements[name] = (value, _utf8_size(value, limit=_MAX_TEXT_BYTES, label="render value"))
+
+        parts: list[str] = []
+        previous = size = 0
+        for match in _RENDER_TOKEN.finditer(template):
+            literal = template[previous:match.start()]
+            size += len(literal.encode("utf-8"))
+            parts.append(literal)
+            if (name := match[1]) is not None:
+                replacement = replacements.get(name)
+                if replacement is None:
+                    raise KeyError("Locale catalog render value is missing.")
+                value, value_size = replacement
+                size += value_size
+                parts.append(value)
+            elif len(token := match[0]) == 2:
+                size += 1
+                parts.append(token[0])
+            else:
+                raise ValueError("Locale catalog template has invalid placeholder syntax.")
+            if size > _MAX_TEXT_BYTES:
+                raise ValueError("Locale catalog rendered text exceeds its UTF-8 byte limit.")
+            previous = match.end()
+        tail = template[previous:]
+        if size + len(tail.encode("utf-8")) > _MAX_TEXT_BYTES:
+            raise ValueError("Locale catalog rendered text exceeds its UTF-8 byte limit.")
+        parts.append(tail)
+        return "".join(parts)
 
     def coverage(self, *, language_code: object = None) -> LocaleCoverage:
         """Count exact, primary, and default resolutions of all configured keys.

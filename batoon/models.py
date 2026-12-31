@@ -2279,17 +2279,30 @@ class Message:
             return ()
         return tuple(item for item in items if isinstance(item, dict))
 
+    def entity_spans(
+        self, kind: str | None = None, *, caption: bool = False,
+    ) -> tuple[tuple[MessageEntity, str], ...]:
+        """Pair valid typed entities with their exact UTF-16 text, in wire order.
+
+        Select text or caption explicitly. An exact, case-sensitive kind is
+        optional. Keep repeats and metadata; ignore malformed spans instead of
+        guessing their position or text. This does not mutate reported data.
+        """
+        return tuple(self._entity_spans(caption=caption, kind=kind))
+
     def entity_texts(self, kind: str | None = None, *, caption: bool = False) -> tuple[str, ...]:
         """Extract valid spans in wire order, optionally matching one exact entity type."""
-        if kind is not None and not isinstance(kind, str):
-            raise TypeError("kind must be a string or None.")
         return tuple(text for _, text in self._entity_spans(caption=caption, kind=kind))
 
     def entity_types(self, *, caption: bool = False) -> tuple[str, ...]:
         """List distinct entity types with valid spans, in first-appearance order."""
-        return tuple(dict.fromkeys(kind for kind, _ in self._entity_spans(caption=caption)))
+        return tuple(dict.fromkeys(entity.type for entity, _ in self._entity_spans(caption=caption)))
 
-    def _entity_spans(self, *, caption: bool, kind: str | None = None) -> Iterator[tuple[str, str]]:
+    def _entity_spans(
+        self, *, caption: bool, kind: str | None = None,
+    ) -> Iterator[tuple[MessageEntity, str]]:
+        if kind is not None and not isinstance(kind, str):
+            raise TypeError("kind must be a string or None.")
         if type(caption) is not bool:
             raise TypeError("caption must be a boolean.")
         entities = self.typed_caption_entities if caption else self.entities
@@ -2303,7 +2316,7 @@ class Message:
                 continue
             value = entity._extract_utf16(encoded)
             if value is not None:
-                yield entity.type, value
+                yield entity, value
 
     async def download_photo(
         self, destination: Path | str, *, max_size: int | None = None,
