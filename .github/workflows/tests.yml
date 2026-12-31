@@ -1,23 +1,23 @@
-name: Batoon exact manual candidate checks
+name: Pre-tag Batoon diagnostic (never publish)
 
 on:
   workflow_dispatch:
     inputs:
       candidate_sha:
-        description: Full commit SHA matching the dispatched branch
+        description: Full preflight child commit SHA on the isolated reviewed branch
         required: true
         type: string
       expected_version:
-        description: Exact Batoon version the candidate must declare
+        description: Exact prospective 1.0.2 metadata; diagnostic only, not a release
         required: true
         type: string
+
+permissions:
+  contents: read
 
 concurrency:
   group: batoon-04-manager-gate
   cancel-in-progress: false
-
-permissions:
-  contents: read
 
 env:
   PIP_DISABLE_PIP_VERSION_CHECK: '1'
@@ -26,105 +26,90 @@ env:
   CANDIDATE_VERSION: ${{ inputs.expected_version }}
 
 jobs:
-  tests:
-    timeout-minutes: 45
+  canonical:
     runs-on: ubuntu-latest
+    timeout-minutes: 35
+    outputs:
+      artifact_id: ${{ steps.retain.outputs.artifact-id }}
+      manifest_sha: ${{ steps.freeze.outputs.manifest_sha }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # official v4.2.2
         with:
           ref: ${{ github.sha }}
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # official v5.6.0
         with:
           python-version: '3.12'
-      - name: Confirm manual dispatch and exact candidate
-        run: python -I .github/scripts/ci_test_gate.py "$CANDIDATE_SHA" "$CANDIDATE_VERSION"
-      - run: python -m pip install .
-      - name: Run full library and release checks
+      - name: Admit the owner-authorized clean isolated diagnostic child
+        shell: bash
         run: |
-          python -m unittest discover -s tests -v
-          python -m unittest discover -s .github/scripts -p 'test_ci_versions.py' -q
-          python -m unittest discover -s .github/scripts -p 'test_ci_test_gate.py' -q
-          python -m unittest discover -s .github/scripts -p 'test_release_artifact_identity.py' -q
-      - name: Smoke installed wheel outside checkout
+          python -B .github/scripts/pretag_native_gate.py admit \
+            --gate-dir "$RUNNER_TEMP/batoon-pretag-preview" --sha "$CANDIDATE_SHA" --version "$CANDIDATE_VERSION"
+      - name: Prepare existing package verification tools
+        run: python -m pip install 'build>=1.2,<2' 'twine>=6,<7' 'packaging>=24,<27'
+      - name: Run official package and manual-admission regression contracts
+        run: python -B -m unittest discover -s .github/scripts -q
+      - name: Build and freeze one tracked source archive, sdist, wheel and offline ZIP
+        id: freeze
+        shell: bash
         run: |
-          python -m pip install 'packaging>=24,<27'
-          python -m unittest discover -s .github/scripts -p 'test_build_offline_bundle.py' -q
-          python -m unittest discover -s .github/scripts -p 'test_offline_bundle_smoke.py' -q
-          python .github/scripts/wheel_smoke.py --type-smoke --offline-bundle-smoke --installed-full-suite
-      - name: Smoke wheel rebuilt from tracked source distribution
-        run: |
-          python -m pip install 'build>=1.2,<2'
-          python -m unittest discover -s .github/scripts -p 'test_sdist_smoke.py' -q
-          python .github/scripts/sdist_smoke.py
+          python -B .github/scripts/pretag_native_gate.py build \
+            --gate-dir "$RUNNER_TEMP/batoon-pretag-preview" --sha "$CANDIDATE_SHA" --version "$CANDIDATE_VERSION"
+      - name: Retain diagnostic-only material; never use for release
+        id: retain
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # official v6.0.0
+        with:
+          name: pretag-preview-batoon-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/batoon-pretag-preview/artifact/
+          if-no-files-found: error
+          overwrite: false
+          retention-days: 7
+          compression-level: 0
 
-  full-matrix:
+  identical-artifacts:
+    needs: canonical
+    name: Pre-tag diagnostic artifacts / ${{ matrix.os }} / CPython ${{ matrix.python }}
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 45
-    runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        python-version: ['3.11', '3.13']
+        include:
+          - {os: ubuntu-latest, python: '3.11'}
+          - {os: ubuntu-latest, python: '3.12'}
+          - {os: ubuntu-latest, python: '3.13'}
+          - {os: windows-latest, python: '3.12'}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # official v4.2.2
         with:
           ref: ${{ github.sha }}
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # official v5.6.0
         with:
-          python-version: ${{ matrix.python-version }}
-      - name: Confirm manual dispatch and exact candidate
-        run: python -I .github/scripts/ci_test_gate.py "$CANDIDATE_SHA" "$CANDIDATE_VERSION"
-      - name: Verify wheel, offline ZIP, explicit source and installed full suites
-        run: |
-          set -euo pipefail
-          python -m pip install 'packaging>=24,<27'
-          wheelhouse="$(mktemp -d)"
-          python -m pip wheel --no-cache-dir --wheel-dir "$wheelhouse" .
-          wheel="$(python -I - "$wheelhouse" <<'PY'
-          import runpy, sys, tomllib
-          from pathlib import Path
-          helper = runpy.run_path(".github/scripts/wheel_smoke.py")
-          project = tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))["project"]
-          if project["name"] != "batoon":
-              raise SystemExit("The checkout does not declare the Batoon package.")
-          candidate = helper["select_wheel"](Path(sys.argv[1]), project["version"])
-          helper["verify_wheel_artifact"](candidate.name, candidate.read_bytes(), project["version"],
-                                          Path("LICENSE").read_bytes(), project["requires-python"],
-                                          expected_dependencies=project.get("dependencies", []))
-          print(candidate)
-          PY
-          )"
-          # Resolve exact hash-locked ZIP dependencies independently of the runtime wheelhouse.
-          python .github/scripts/offline_bundle_smoke.py "$wheel"
-          python .github/scripts/wheel_smoke.py --installed-full-suite --wheelhouse "$wheelhouse"
-          # The checkout intentionally takes precedence in this separate source lane.
-          python -m pip install --no-index --only-binary=:all: --find-links "$wheelhouse" "$wheel"
-          echo "Running the full library suite against the tracked source checkout."
-          python -m unittest discover -s tests -v
-
-  windows-smoke:
-    timeout-minutes: 45
-    name: Windows full suite (Python 3.12)
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # official v4.2.2
+          python-version: ${{ matrix.python }}
+      - name: Require an explicit diagnostic artifact ID and digest
+        env:
+          CANONICAL_ARTIFACT_ID: ${{ needs.canonical.outputs.artifact_id }}
+          CANONICAL_MANIFEST_SHA: ${{ needs.canonical.outputs.manifest_sha }}
+        run: >-
+          python -I -c "import os,re,sys; sys.exit(0 if re.fullmatch('[1-9][0-9]{0,19}',os.environ.get('CANONICAL_ARTIFACT_ID',''))
+          and re.fullmatch('[0-9a-f]{64}',os.environ.get('CANONICAL_MANIFEST_SHA','')) else
+          'Missing explicit diagnostic artifact ID or manifest digest; not downloading.')"
+      - name: Download the exact same-run diagnostic artifact ID
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # official v8.0.1
         with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # official v5.6.0
-        with:
-          python-version: '3.12'
-      - name: Confirm manual dispatch and exact candidate
+          artifact-ids: ${{ needs.canonical.outputs.artifact_id }}
+          path: ${{ runner.temp }}/batoon-pretag-preview/artifact/
+          digest-mismatch: error
+      - run: python -m pip install 'packaging>=24,<27'
+      - name: Verify bound hashes, install retained ZIP and run full source and installed wheel suites
+        # This is a child of the explicit admission job, not a new release start.
+        # Continue only with that same run's ID, branch SHA and diagnostic manifest hash.
         shell: pwsh
-        run: python -I .github/scripts/ci_test_gate.py "$env:CANDIDATE_SHA" "$env:CANDIDATE_VERSION"
-      - name: Check release artifact identity on Windows
-        shell: pwsh
-        run: python -m unittest discover -s .github/scripts -p 'test_release_artifact_identity.py' -q
-      - name: Verify installed wheel, offline ZIP, and full library suite
-        shell: pwsh
+        env:
+          CANONICAL_MANIFEST_SHA: ${{ needs.canonical.outputs.manifest_sha }}
         run: |
-          python -m pip install 'packaging>=24,<27'
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python .github/scripts/wheel_smoke.py --windows-full-suite --offline-bundle-smoke
+          python -B .github/scripts/pretag_native_gate.py check --gate-dir "$env:RUNNER_TEMP/batoon-pretag-preview" --sha "$env:CANDIDATE_SHA" --version "$env:CANDIDATE_VERSION" --manifest-sha "$env:CANONICAL_MANIFEST_SHA"
           exit $LASTEXITCODE
