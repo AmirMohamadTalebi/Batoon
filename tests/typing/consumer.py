@@ -840,6 +840,11 @@ def use_command_options(message: bt.Message) -> None:
     assert_type(result.field_reason, FormReason | None)
     assert_type(result.values, dict[str, int | str] | None)
     assert_type(result.positionals, tuple[str, ...] | None)
+    assert_type(result.flags, tuple[str, ...] | None)
+    flagged = bt.CommandOptions({"limit": bt.FormField.integer(minimum=1, maximum=10)}, flags=("brief",), defaults={"limit": 1})
+    assert_type(flagged.parse(message.command_tokens()).flags, tuple[str, ...] | None)
+    assert_type(bt.CommandOptions({}, flags=("brief",)), bt.CommandOptions)
+    bt.CommandOptions({}, flags=["brief"])  # type: ignore[call-overload]
     assert_type(result.ok, bool)
 
 

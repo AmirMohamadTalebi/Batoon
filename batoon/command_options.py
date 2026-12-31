@@ -13,7 +13,7 @@ _RuleT = TypeVar('_RuleT', bound=_Rule)
 _Value = int | str
 _DefaultT = TypeVar('_DefaultT', bound=_Value)
 _Reason = Literal['invalid_tokens', 'invalid_option', 'unknown_option', 'duplicate_option',
-                  'missing_value', 'missing_option', 'invalid_value']
+                  'missing_value', 'missing_option', 'invalid_value', 'unexpected_value']
 _MAX_OPTIONS = 32
 
 
@@ -28,6 +28,7 @@ class CommandOptionsResult:
 
     _values: tuple[tuple[str, int | str], ...] | None = field(repr=False)
     positionals: tuple[str, ...] | None = field(repr=False)
+    flags: tuple[str, ...] | None = field(repr=False)
     reason: _Reason | None
     option: str | None = field(repr=False, compare=False)
     field_reason: FormReason | None = field(repr=False, compare=False)
@@ -41,10 +42,12 @@ class CommandOptionsResult:
     @classmethod
     def _create(cls, values: tuple[tuple[str, int | str], ...] | None,
                 positionals: tuple[str, ...] | None, reason: _Reason | None, *,
-                option: str | None = None, field_reason: FormReason | None = None) -> 'CommandOptionsResult':
+                option: str | None = None, field_reason: FormReason | None = None,
+                flags: tuple[str, ...] = ()) -> 'CommandOptionsResult':
         result = object.__new__(cls)
         object.__setattr__(result, '_values', values)
         object.__setattr__(result, 'positionals', positionals)
+        object.__setattr__(result, 'flags', flags if reason is None else None)
         object.__setattr__(result, 'reason', reason)
         object.__setattr__(result, 'option', option)
         object.__setattr__(result, 'field_reason', field_reason)
@@ -69,49 +72,54 @@ class CommandOptions:
     named in the explicit required tuple. Optional names may have explicitly
     configured, already-canonical default values; other omissions remain
     absent. Required names cannot receive defaults, and invalid supplied
-    values never fall back to a default.
+    values never fall back to a default. Presence-only optional flags are
+    configured separately and never consume a following value. Successful
+    flags are returned in configured order; absent flags are not included.
     No shell, route, authorization, automatic reply or state mutation occurs.
     """
 
-    _schema: FormSchema = field(repr=False)
+    _schema: FormSchema | None = field(repr=False)
     _names: frozenset[str] = field(repr=False)
     _required: tuple[str, ...] = field(repr=False)
     _defaults: tuple[tuple[str, _Value], ...] = field(repr=False)
+    _flags: tuple[str, ...] = field(repr=False)
 
     @overload
     def __init__(
         self, fields: dict[str, _Rule], *, required: tuple[str, ...] = (),
-        defaults: dict[str, _Value] | None = None,
+        defaults: dict[str, _Value] | None = None, flags: tuple[str, ...] = (),
     ) -> None: ...
 
     @overload
     def __init__(
         self, fields: dict[str, _RuleT], *, required: tuple[str, ...] = (),
-        defaults: dict[str, _Value] | None = None,
+        defaults: dict[str, _Value] | None = None, flags: tuple[str, ...] = (),
     ) -> None: ...
 
     @overload
     def __init__(
         self, fields: dict[str, _Rule], *, required: tuple[str, ...] = (),
-        defaults: dict[str, _DefaultT],
+        defaults: dict[str, _DefaultT], flags: tuple[str, ...] = (),
     ) -> None: ...
 
     @overload
     def __init__(
         self, fields: dict[str, _RuleT], *, required: tuple[str, ...] = (),
-        defaults: dict[str, _DefaultT],
+        defaults: dict[str, _DefaultT], flags: tuple[str, ...] = (),
     ) -> None: ...
 
     def __init__(
         self, fields: dict[str, _RuleT], *, required: tuple[str, ...] = (),
-        defaults: Mapping[str, _Value] | None = None,
+        defaults: Mapping[str, _Value] | None = None, flags: tuple[str, ...] = (),
     ) -> None:
         if hasattr(self, '_schema'):
             raise TypeError('CommandOptions cannot be initialized more than once.')
         if type(fields) is not dict:
             raise TypeError('Command option fields must be a plain dictionary.')
-        if not 1 <= len(fields) <= _MAX_OPTIONS:
-            raise ValueError('Command options require 1 to 32 fields.')
+        if type(flags) is not tuple:
+            raise TypeError('Command option flags must be a plain tuple.')
+        if not 1 <= len(fields) + len(flags) <= _MAX_OPTIONS:
+            raise ValueError('Command options require 1 to 32 fields and flags combined.')
         copied: dict[str, _RuleT] = {}
         for name, rule in fields.items():
             if type(name) is not str:
@@ -121,6 +129,13 @@ class CommandOptions:
             if len(copied) >= _MAX_OPTIONS:
                 raise ValueError('Command options require 1 to 32 fields.')
             copied[name] = rule
+        flag_names: set[str] = set()
+        for name in flags:
+            if type(name) is not str:
+                raise TypeError('Command option flag names must be plain strings.')
+            if not _valid_name(name) or name in copied or name in flag_names:
+                raise ValueError('Command option flags must be distinct names separate from fields.')
+            flag_names.add(name)
         if type(required) is not tuple:
             raise TypeError('Required command options must be a plain tuple.')
         if len(required) > _MAX_OPTIONS:
@@ -133,22 +148,23 @@ class CommandOptions:
             if not _valid_name(name) or name not in copied or name in seen:
                 raise ValueError('Required command options must be distinct configured names.')
             seen.add(name)
-        schema = FormSchema(copied)
+        schema = FormSchema(copied) if copied else None
         canonical = CommandOptions._snapshot_defaults(schema, seen, defaults)
         object.__setattr__(self, '_schema', schema)
-        object.__setattr__(self, '_names', frozenset(copied))
+        object.__setattr__(self, '_names', frozenset(copied) | flag_names)
+        object.__setattr__(self, '_flags', flags)
         object.__setattr__(self, '_required', mandatory)
         object.__setattr__(self, '_defaults', canonical)
 
     @staticmethod
     def _snapshot_defaults(
-        schema: FormSchema, required: set[str], defaults: Mapping[str, _Value] | None,
+        schema: FormSchema | None, required: set[str], defaults: Mapping[str, _Value] | None,
     ) -> tuple[tuple[str, _Value], ...]:
         if defaults is None:
             return ()
         if type(defaults) is not dict:
             raise TypeError('Command option defaults must be a plain dictionary.')
-        entries = schema._fields
+        entries = schema._fields if schema is not None else ()
         if len(defaults) > len(entries):
             raise ValueError('Command option defaults must match configured optional names.')
         optional = {name for name, _ in entries} - required
@@ -181,6 +197,9 @@ class CommandOptions:
     def parse(self, tokens: CommandTokens) -> CommandOptionsResult:
         """Parse --name value or --name=value; -- ends option recognition.
 
+        A configured flag takes only --name (not --name=value), including
+        when the attached value would be empty. The next token remains
+        available for other options or positional arguments.
         A token not starting with two hyphens is positional unless consumed
         as an option value. A following --token is not a separate value;
         use --name=--literal instead. Explicitly supplied values are validated
@@ -201,6 +220,7 @@ class CommandOptions:
         if parts is None:
             return rejected('invalid_tokens')
         raw: dict[str, str] = {}
+        present_flags: set[str] = set()
         positionals: list[str] = []
         index = 0
         while index < len(parts):
@@ -217,8 +237,13 @@ class CommandOptions:
                 return rejected('invalid_option')
             if name not in self._names:
                 return rejected('unknown_option')
-            if name in raw:
+            if name in raw or name in present_flags:
                 return rejected('duplicate_option', option=name)
+            if name in self._flags:
+                if equals:
+                    return rejected('unexpected_value', option=name)
+                present_flags.add(name)
+                continue
             if not equals:
                 if index == len(parts) or parts[index].startswith('--'):
                     return rejected('missing_value', option=name)
@@ -228,6 +253,9 @@ class CommandOptions:
         for name in self._required:
             if name not in raw:
                 return rejected('missing_option', option=name)
+        flags = tuple(name for name in self._flags if name in present_flags)
+        if self._schema is None:
+            return CommandOptionsResult._create((), tuple(positionals), None, flags=flags)
         validated = self._schema.validate_partial(raw)
         if not validated.ok:
             for issue in validated.issues:
@@ -236,8 +264,8 @@ class CommandOptions:
             return rejected('invalid_value')
         values = validated.values
         if not self._defaults:
-            return CommandOptionsResult._create(tuple(values.items()), tuple(positionals), None)
+            return CommandOptionsResult._create(tuple(values.items()), tuple(positionals), None, flags=flags)
         merged = dict(self._defaults)
         merged.update(values)
         ordered = tuple((name, merged[name]) for name, _ in self._schema._fields if name in merged)
-        return CommandOptionsResult._create(ordered, tuple(positionals), None)
+        return CommandOptionsResult._create(ordered, tuple(positionals), None, flags=flags)
