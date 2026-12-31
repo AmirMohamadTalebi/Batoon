@@ -94,6 +94,7 @@ class _Step:
     params: bytes
     response: bytes
     status_code: int
+    network_error: Literal["read", "connect", "timeout"] | None = None
 
 
 class OfflineBotScenario:
@@ -103,6 +104,8 @@ class OfflineBotScenario:
     all steps must have matched. Any mismatch is sticky, even if a handler
     catches its assertion. An exception escaping the context is not replaced;
     catch expected application/API errors inside the context to check all steps.
+    Synthetic network-error steps raise fixed HTTPX exceptions only after
+    exact request matching. They are not delivery or retry evidence.
     No environment token, live HTTP transport, file
     download/upload simulation, or sandbox for application code is provided.
     """
@@ -152,11 +155,35 @@ class OfflineBotScenario:
             raise ValueError("Offline scenario HTTP status must be an integer from 200 to 599.")
         if len(self._steps) >= _MAX_STEPS:
             raise ValueError("Offline scenario has too many expectations.")
-        request_body, response_body = _encode(params), _encode(response)
-        total = self._total_size + len(request_body) + len(response_body)
+        return self._append_step(_Step(method, _encode(params), _encode(response), status_code))
+
+    def expect_network_error(
+        self, method: str, params: dict[str, Any], *, kind: Literal["read", "connect", "timeout"] = "read",
+    ) -> Self:
+        """Match one JSON POST then raise a fixed synthetic network error.
+
+        The request counts as matched, not delivered. The usual Bot error
+        classification and retry policy still apply; every subsequent
+        request must match another scripted step. No real socket, timeout,
+        caller-supplied exception, or response body is involved.
+        """
+        if self._started:
+            raise RuntimeError("Offline scenario expectations are already sealed.")
+        if type(method) is not str or _METHOD.fullmatch(method) is None:
+            raise ValueError("Offline scenario method must be a simple ASCII API name.")
+        if type(params) is not dict:
+            raise TypeError("Offline scenario request must be a plain JSON object.")
+        if type(kind) is not str or kind not in ("read", "connect", "timeout"):
+            raise ValueError("Offline scenario network error kind must be read, connect or timeout.")
+        if len(self._steps) >= _MAX_STEPS:
+            raise ValueError("Offline scenario has too many expectations.")
+        return self._append_step(_Step(method, _encode(params), b"", 0, kind))
+
+    def _append_step(self, step: _Step) -> Self:
+        total = self._total_size + len(step.params) + len(step.response)
         if total > _MAX_TOTAL:
             raise ValueError("Offline scenario exceeds its combined fixture byte limit.")
-        self._steps.append(_Step(method, request_body, response_body, status_code))
+        self._steps.append(step)
         self._total_size = total
         return self
 
@@ -193,6 +220,12 @@ class OfflineBotScenario:
         if encoded != step.params:
             self._fail("request parameters differ")
         self._matched += 1
+        if step.network_error == "read":
+            raise httpx.ReadError("Synthetic offline network failure.")
+        if step.network_error == "connect":
+            raise httpx.ConnectError("Synthetic offline network failure.")
+        if step.network_error == "timeout":
+            raise httpx.ReadTimeout("Synthetic offline network failure.")
         return httpx.Response(step.status_code, headers={"content-type": "application/json"},
                               content=step.response)
 

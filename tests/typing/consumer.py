@@ -1226,3 +1226,11 @@ async def use_telegram_delete_messages(bot: bt.Bot) -> None:
     assert_type(await bot.delete_messages("@synthetic_chat", range(1, 101)), bool)
     await bot.delete_messages(-43, ["8"])  # type: ignore[list-item]
     await bot.delete_messages(-43, "123")  # type: ignore[arg-type]
+
+
+def use_offline_network_error() -> None:
+    script = bt.OfflineBotScenario()
+    assert_type(script.expect_network_error("getMe", {}), bt.OfflineBotScenario)
+    assert_type(script.expect_network_error("getMe", {}, kind="connect"), bt.OfflineBotScenario)
+    assert_type(script.expect_network_error("getMe", {}, kind="timeout"), bt.OfflineBotScenario)
+    script.expect_network_error("getMe", {}, kind="write")  # type: ignore[arg-type]

@@ -13,10 +13,22 @@ from test_offline_network import block_external_network
 class OfflineScenarioDocsTests(unittest.TestCase):
     def test_literal_guide_uses_real_app_and_synthetic_error_both_providers(self):
         path = Path(__file__).resolve().parents[1] / "docs" / "offline-scenario-preview.md"
-        source, = re.findall(r"^```python\n(.*?)^```$", read_guide(path), re.M | re.S)
+        source, _ = re.findall(r"^```python\n(.*?)^```$", read_guide(path), re.M | re.S)
         scope = {"__name__": "offline_scenario_guide"}
         out = StringIO()
         with block_external_network(), redirect_stdout(out):
             exec(compile(source, str(path), "exec"), scope)
             asyncio.run(scope["main"]())
         self.assertEqual(out.getvalue().splitlines(), ["bale OK", "telegram OK"])
+
+    def test_literal_network_error_example_keeps_partial_receipt(self):
+        path = Path(__file__).resolve().parents[1] / "docs" / "offline-scenario-preview.md"
+        _, source = re.findall(r"^```python\n(.*?)^```$", read_guide(path), re.M | re.S)
+        scope = {"__name__": "offline_network_error_guide"}
+        out = StringIO()
+        with block_external_network(), redirect_stdout(out):
+            exec(compile(source, str(path), "exec"), scope)
+            asyncio.run(scope["main"]())
+        self.assertEqual(out.getvalue().splitlines(), [
+            "bale one receipt, two attempts", "telegram one receipt, two attempts",
+        ])
