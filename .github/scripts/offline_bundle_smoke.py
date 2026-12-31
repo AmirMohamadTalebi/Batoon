@@ -147,14 +147,21 @@ def smoke(scratch, wheel_path, wheelhouse, *, expected_wheel_sha256=None):
     match = re.fullmatch(r"Offline ZIP SHA-256: ([0-9a-f]{64})\s*", result.stdout)
     if match is None:
         raise ValueError("The offline builder did not report a SHA-256 digest.")
+    smoke_retained_zip(scratch, archive, match[1], wheel_path, expected_wheel_sha256=expected_wheel_sha256)
+    return archive, match[1]
+
+
+def smoke_retained_zip(scratch, archive, digest, wheel_path, *, expected_wheel_sha256=None):
+    """Verify and install already-retained ZIP bytes without invoking the builder."""
+    env = clean_environment()
     locks = builder.parse_lock(builder.LOCK.read_text(encoding="utf-8"))
     license_bytes = (builder.ROOT / "LICENSE").read_bytes()
     if expected_wheel_sha256 is None:
-        files = verify_bundle(archive, match[1], wheel_path, locks, license_bytes)
+        files = verify_bundle(archive, digest, wheel_path, locks, license_bytes)
     else:
-        files = verify_bundle(archive, match[1], wheel_path, locks, license_bytes,
+        files = verify_bundle(archive, digest, wheel_path, locks, license_bytes,
                               expected_wheel_sha256=expected_wheel_sha256)
-    print(f"Verified offline ZIP SHA-256: {match[1]}", flush=True)
+    print(f"Verified offline ZIP SHA-256: {digest}", flush=True)
 
     unpacked = scratch / "extracted ZIP with spaces"
     unpacked.mkdir()
@@ -199,7 +206,7 @@ def smoke(scratch, wheel_path, wheelhouse, *, expected_wheel_sha256=None):
     if not re.search(r"\bRan [1-9]\d* tests?\b", report):
         raise ValueError("The generated offline starter command ran no tests.")
     print("Verified offline ZIP installation, doctor, and generated starter.", flush=True)
-    return archive, match[1]
+    return unpacked
 
 
 def retain_verified_zip(archive, destination, digest):

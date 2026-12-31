@@ -1,0 +1,115 @@
+name: Exact retained Batoon release candidate (no publication)
+
+on:
+  workflow_dispatch:
+    inputs:
+      candidate_sha:
+        description: Full source commit matching tagged official main
+        required: true
+        type: string
+      expected_version:
+        description: Exact new candidate version, approved beta or first stable 1.0.0
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: batoon-04-manager-gate
+  cancel-in-progress: false
+
+env:
+  PIP_DISABLE_PIP_VERSION_CHECK: '1'
+  PIP_NO_INPUT: '1'
+  CANDIDATE_SHA: ${{ inputs.candidate_sha }}
+  CANDIDATE_VERSION: ${{ inputs.expected_version }}
+
+jobs:
+  canonical:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    outputs:
+      artifact_id: ${{ steps.retain.outputs.artifact-id }}
+      manifest_sha: ${{ steps.freeze.outputs.manifest_sha }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # official v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # official v5.6.0
+        with:
+          python-version: '3.12'
+      - name: Admit once at 04:00–04:09 Tehran, on the exact clean tagged source
+        shell: bash
+        run: |
+          python -B .github/scripts/canonical_candidate_gate.py admit \
+            --gate-dir "$RUNNER_TEMP/batoon-canonical" --sha "$CANDIDATE_SHA" --version "$CANDIDATE_VERSION"
+      - name: Prepare existing package verification tools
+        run: python -m pip install 'build>=1.2,<2' 'twine>=6,<7' 'packaging>=24,<27'
+      - name: Run official package and time-gate regression contracts
+        run: python -B -m unittest discover -s .github/scripts -q
+      - name: Build and freeze one tracked source archive, sdist, wheel and offline ZIP
+        id: freeze
+        shell: bash
+        run: |
+          python -B .github/scripts/canonical_candidate_gate.py build \
+            --gate-dir "$RUNNER_TEMP/batoon-canonical" --sha "$CANDIDATE_SHA" --version "$CANDIDATE_VERSION"
+      - name: Keep the unapproved canonical candidate for this run only
+        id: retain
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # official v6.0.0
+        with:
+          name: canonical-batoon-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/batoon-canonical/artifact/
+          if-no-files-found: error
+          overwrite: false
+          retention-days: 7
+          compression-level: 0
+
+  identical-artifacts:
+    needs: canonical
+    name: Exact retained artifacts / ${{ matrix.os }} / CPython ${{ matrix.python }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-latest, python: '3.11'}
+          - {os: ubuntu-latest, python: '3.12'}
+          - {os: ubuntu-latest, python: '3.13'}
+          - {os: windows-latest, python: '3.12'}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # official v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # official v5.6.0
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Require an explicit canonical artifact ID and digest
+        env:
+          CANONICAL_ARTIFACT_ID: ${{ needs.canonical.outputs.artifact_id }}
+          CANONICAL_MANIFEST_SHA: ${{ needs.canonical.outputs.manifest_sha }}
+        run: >-
+          python -I -c "import os,re,sys; sys.exit(0 if re.fullmatch('[1-9][0-9]{0,19}',os.environ.get('CANONICAL_ARTIFACT_ID',''))
+          and re.fullmatch('[0-9a-f]{64}',os.environ.get('CANONICAL_MANIFEST_SHA','')) else
+          'Missing explicit canonical artifact ID or manifest digest; not downloading.')"
+      - name: Download the exact same-run canonical artifact ID
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # official v8.0.1
+        with:
+          artifact-ids: ${{ needs.canonical.outputs.artifact_id }}
+          path: ${{ runner.temp }}/batoon-canonical/artifact/
+          digest-mismatch: error
+      - run: python -m pip install 'packaging>=24,<27'
+      - name: Verify bound hashes, install retained ZIP and run full source and installed wheel suites
+        # This is a child of the timely admission job, not a new release start.
+        # Continue after 04:09 only with that same run's ID, SHA, tag and manifest hash.
+        shell: pwsh
+        env:
+          CANONICAL_MANIFEST_SHA: ${{ needs.canonical.outputs.manifest_sha }}
+        run: |
+          python -B .github/scripts/canonical_candidate_gate.py check --gate-dir "$env:RUNNER_TEMP/batoon-canonical" --sha "$env:CANDIDATE_SHA" --version "$env:CANDIDATE_VERSION" --manifest-sha "$env:CANONICAL_MANIFEST_SHA"
+          exit $LASTEXITCODE
