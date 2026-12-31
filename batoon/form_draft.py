@@ -370,6 +370,24 @@ class FormDraft:
         object.__setattr__(draft, "_bytes", total)
         return FormDraftStep._create(draft, key, None)
 
+    def bind_prompt(self, prompt: Message, *, user_id: int) -> FormDraftPromptBinding:
+        """Bind this draft's next field to an ordinary reported prompt receipt.
+
+        Capture the exact reported bot/chat/message/topic (including the
+        absence of a topic) using PromptBinding.from_message(). The actor is
+        always explicit. A completed draft cannot bind another field.
+        """
+        index = len(self._values)
+        if index == len(self._schema._fields):
+            raise ValueError("A completed FormDraft has no next field to bind.")
+        key, rule = self._schema._fields[index]
+        binding: PromptBinding[int] | PromptBinding[str]
+        if rule._kind == "integer":
+            binding = PromptBinding.from_message(prompt, user_id=user_id, field=cast(FormField[int], rule))
+        else:
+            binding = PromptBinding.from_message(prompt, user_id=user_id, field=cast(FormField[str], rule))
+        return FormDraftPromptBinding._create(self, key, binding)
+
     def submit_reply(
         self, message: Message, *, bot: Bot, chat_id: int, prompt_id: int,
         user_id: int, thread_id: int | None = None,
@@ -414,3 +432,64 @@ class FormDraft:
 
     def __setstate__(self, state: object) -> NoReturn:
         raise TypeError("FormDraft cannot be restored.")
+
+
+@dataclass(frozen=True, slots=True, init=False, repr=False)
+class FormDraftPromptBinding:
+    """One immutable draft and its next field's reported prompt receipt.
+
+    submit() reuses PromptBinding's local reported metadata correlation and
+    current field validation, then the draft's normal canonical byte budget.
+    A successful submission returns a new draft; this binding is not consumed.
+    The caller must independently authorize and atomically persist changes,
+    then bind the new draft to its next prompt. No identity/authentication,
+    freshness, replay prevention, implicit reply, storage or I/O occurs.
+    """
+
+    _draft: FormDraft = field(repr=False)
+    _key: str = field(repr=False)
+    _binding: PromptBinding[int] | PromptBinding[str] = field(repr=False)
+
+    def __init__(self) -> None:
+        raise TypeError("Use FormDraft.bind_prompt() to create a binding.")
+
+    @classmethod
+    def _create(
+        cls, draft: FormDraft, key: str, binding: PromptBinding[int] | PromptBinding[str],
+    ) -> FormDraftPromptBinding:
+        result = object.__new__(cls)
+        object.__setattr__(result, "_draft", draft)
+        object.__setattr__(result, "_key", key)
+        object.__setattr__(result, "_binding", binding)
+        return result
+
+    def __repr__(self) -> str:
+        return "FormDraftPromptBinding()"
+
+    def submit(self, message: Message) -> FormDraftReplyStep:
+        """Validate a reported reply and return the usual immutable draft step."""
+        decoded = self._binding.decode(message)
+        if decoded.reason is not None:
+            return FormDraftReplyStep._create(None, self._key, decoded.reason, decoded.field_reason)
+        canonical = decoded.value
+        assert canonical is not None
+        step = FormDraft._accept(self._draft, self._key, canonical)
+        return FormDraftReplyStep._create(step.draft, step.key, step.reason, step.field_reason)
+
+    def __copy__(self) -> FormDraftPromptBinding:
+        return self
+
+    def __deepcopy__(self, memo: object) -> FormDraftPromptBinding:
+        return self
+
+    def __getstate__(self) -> NoReturn:
+        raise TypeError("FormDraftPromptBinding cannot be serialized.")
+
+    def __reduce_ex__(self, protocol: object) -> NoReturn:
+        raise TypeError("FormDraftPromptBinding cannot be serialized.")
+
+    def __reduce__(self) -> NoReturn:
+        raise TypeError("FormDraftPromptBinding cannot be serialized.")
+
+    def __setstate__(self, state: object) -> NoReturn:
+        raise TypeError("FormDraftPromptBinding cannot be restored.")

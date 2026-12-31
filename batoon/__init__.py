@@ -4,7 +4,7 @@ from .action_spec import ActionSpec
 from .filter_spec import FilterSpec
 from .forms import FormField, FormResult
 from .form_schema import FormIssue, FormSchema, FormSchemaResult
-from .form_draft import FormDraft, FormDraftReplyStep, FormDraftStep
+from .form_draft import FormDraft, FormDraftReplyStep, FormDraftStep, FormDraftPromptBinding
 from .date_range import DateRangeResult, validate_date_range
 from .time_range import TimeRangeResult, validate_time_range
 from .workflow_spec import WorkflowCaseReport, WorkflowSpec
@@ -76,7 +76,7 @@ __all__ = [
     "CallbackAcknowledgement", "CallbackAcknowledgementPhase",
     "WebAppJSONResult",
     "FormField", "FormResult",
-    "FormIssue", "FormSchema", "FormSchemaResult", "FormDraft", "FormDraftStep", "FormDraftReplyStep",
+    "FormIssue", "FormSchema", "FormSchemaResult", "FormDraft", "FormDraftStep", "FormDraftReplyStep", "FormDraftPromptBinding",
     "DateRangeResult", "validate_date_range",
     "TimeRangeResult", "validate_time_range",
     "SQLiteWebhookReceiptStore", "WebhookClaim", "WebhookReceiptCounts", "WebhookReceiptHandle", "WebhookReceiptStatus", "WebhookDispatchOutcome",

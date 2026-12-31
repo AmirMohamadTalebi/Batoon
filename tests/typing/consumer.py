@@ -1473,3 +1473,11 @@ def use_inline_choice_pager_binding(pager: bt.InlineChoicePager, message: bt.Mes
     assert_type(result.page_number, int | None)
     assert_type(result.ok, bool)
     pager.bind_message(message, user_id="7")  # type: ignore[arg-type]
+
+def use_form_draft_prompt_binding(draft: bt.FormDraft, prompt: bt.Message, message: bt.Message) -> None:
+    bound = assert_type(draft.bind_prompt(prompt, user_id=7), bt.FormDraftPromptBinding)
+    step = assert_type(bound.submit(message), bt.FormDraftReplyStep)
+    assert_type(step.draft, bt.FormDraft | None)
+    assert_type(step.key, str | None)
+    assert_type(step.ok, bool)
+    draft.bind_prompt(prompt, user_id="7")  # type: ignore[arg-type]
