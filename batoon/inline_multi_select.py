@@ -2,12 +2,14 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from itertools import islice
 from typing import Literal, NoReturn, Self
 
 from .callback_revision import CallbackRevision
 from .client import Bot
 from .inline_menu_binding import InlineMenuBinding
 from .keyboard import InlineButton, InlineKeyboard, _check_button_text
+from .locale import LocaleCatalog
 from .models import CallbackQuery
 from .state import _JSONValue
 
@@ -23,6 +25,30 @@ def _item_id(value: object) -> int:
     if not -(2**63) <= value < 2**63:
         raise ValueError("Multi-select item IDs must fit signed 64-bit integers.")
     return value
+
+
+def _catalog_labels(
+    catalog: LocaleCatalog, items: dict[int, str], *, language_code: object,
+) -> dict[int, str]:
+    if type(catalog) is not LocaleCatalog:
+        raise TypeError("Multi-select catalog items require a native LocaleCatalog.")
+    if type(items) is not dict:
+        raise TypeError("Multi-select items must be a plain dictionary.")
+    if not 1 <= len(items) <= _MAX_ITEMS:
+        raise ValueError("Multi-select requires between 1 and 64 items.")
+    entries = tuple(islice(items.items(), _MAX_ITEMS + 1))
+    if not 1 <= len(entries) <= _MAX_ITEMS:
+        raise ValueError("Multi-select requires between 1 and 64 items.")
+    keys: dict[int, str] = {}
+    for raw_id, key in entries:
+        item_id = _item_id(raw_id)
+        if type(key) is not str:
+            raise TypeError("Multi-select catalog keys must be plain strings.")
+        keys[item_id] = key
+    return {
+        item_id: catalog.text(key, language_code=language_code)
+        for item_id, key in keys.items()
+    }
 
 
 def _check_render_budget(options: tuple[tuple[int, str], ...], codec: CallbackRevision) -> None:
@@ -186,6 +212,28 @@ class InlineMultiSelect:
         object.__setattr__(self, "_columns", columns)
         object.__setattr__(self, "_codec", codec)
 
+    @classmethod
+    def from_catalog(
+        cls, catalog: LocaleCatalog, items: dict[int, str], *,
+        namespace: str, revision: int, language_code: object = None,
+        selected: tuple[int, ...] = (), minimum: int = 0,
+        maximum: int | None = None, columns: int = 2,
+    ) -> Self:
+        """Create a local selection menu from stable IDs and catalog text keys.
+
+        Resolve each label by the catalog's exact, primary, then default
+        fallback for the explicit language hint. Preserve item order and
+        validate the resulting labels, callback data, selection and limits
+        through the normal constructor. An unknown key raises KeyError;
+        a blank or oversized resolved label is rejected, not replaced.
+        Labels are captured now; no translation, sending or persistence occurs.
+        """
+        labels = _catalog_labels(catalog, items, language_code=language_code)
+        return cls(
+            labels, namespace=namespace, revision=revision, selected=selected,
+            minimum=minimum, maximum=maximum, columns=columns,
+        )
+
     @property
     def labels(self) -> dict[int, str]:
         return dict(self._options)
@@ -321,6 +369,25 @@ class InlineMultiSelect:
             items, namespace=self._codec.namespace, revision=next_revision,
             selected=self._selected, minimum=self._minimum, maximum=self._maximum, columns=self._columns,
         )
+
+    def replace_catalog_items(
+        self, catalog: LocaleCatalog, items: dict[int, str], *,
+        next_revision: int, language_code: object = None,
+    ) -> Self:
+        """Refresh or reorder localized labels at an explicit newer revision.
+
+        Use the same catalog resolution as from_catalog(). Preserve the
+        namespace, selected IDs, effective selection bounds and columns;
+        selected order follows the supplied option order. Earlier callbacks
+        become stale. The existing menu remains unchanged if a key, label,
+        selection, count, revision or render budget is invalid.
+        """
+        if type(next_revision) is not int:
+            raise TypeError("Next multi-select revision must be an integer.")
+        if next_revision <= self._codec.revision:
+            raise ValueError("Next multi-select revision must be strictly higher.")
+        labels = _catalog_labels(catalog, items, language_code=language_code)
+        return self.replace_items(labels, next_revision=next_revision)
 
     def _next_codec(self, next_revision: int) -> CallbackRevision:
         if type(next_revision) is not int:

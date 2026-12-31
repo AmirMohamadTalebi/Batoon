@@ -1106,6 +1106,15 @@ def use_inline_multi_select(menu: bt.InlineMultiSelect) -> None:
     assert_type(step.menu, bt.InlineMultiSelect | None)
 
 
+def use_localized_multi_select(catalog: bt.LocaleCatalog) -> None:
+    keys: dict[int, str] = {3: "fruit", 8: "tea"}
+    menu = assert_type(bt.InlineMultiSelect.from_catalog(
+        catalog, keys, namespace="shop", revision=1, language_code="fa",
+    ), bt.InlineMultiSelect)
+    assert_type(menu.replace_catalog_items(catalog, keys, next_revision=2, language_code="en"),
+                bt.InlineMultiSelect)
+
+
 def use_update_batch_parser(app: bt.App) -> None:
     updates = assert_type(app.parse_update_batch([{"update_id": 1}]), tuple[bt.Update, ...])
     assert_type(updates[0].update_id, int)
