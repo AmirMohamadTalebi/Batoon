@@ -1429,3 +1429,14 @@ def use_offline_file_response() -> None:
     assert_type(script.expect_file_response("media/example", content=b"test"), bt.OfflineBotScenario)
     assert_type(script.expect_file_response("media/example", content=b"", status_code=404), bt.OfflineBotScenario)
     script.expect_file_response("media/example", content="wrong")  # type: ignore[arg-type]
+
+def use_inline_choice_pager_binding(pager: bt.InlineChoicePager, message: bt.Message,
+                                    callback: bt.CallbackQuery) -> None:
+    from typing import Literal
+    binding = assert_type(pager.bind_message(message, user_id=7), bt.InlineChoicePagerBinding)
+    result = assert_type(binding.decode(callback), bt.InlineChoiceClick)
+    assert_type(result.kind, Literal["item", "navigation"] | None)
+    assert_type(result.item_key, str | None)
+    assert_type(result.page_number, int | None)
+    assert_type(result.ok, bool)
+    pager.bind_message(message, user_id="7")  # type: ignore[arg-type]

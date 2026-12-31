@@ -225,8 +225,31 @@ def _decode_inline_menu(
     self: InlineMenuBinding, callback: CallbackQuery, *,
     receipt_bound: bool = False, chat_type: str | None = None,
 ) -> InlineMenuResult:
-    def rejected(reason: _Reason) -> InlineMenuResult:
+    data, reason = _correlate_inline_menu(self, callback, receipt_bound=receipt_bound, chat_type=chat_type)
+    if reason is not None:
         return InlineMenuResult._create(None, reason)
+    assert data is not None
+    decoded = self._codec.decode(data)
+    if decoded.reason is None and self._allowed is not None and decoded.value not in self._allowed:
+        return InlineMenuResult._create(None, 'unknown_item')
+    return InlineMenuResult._create(decoded.value, decoded.reason)
+
+
+def _correlate_receipt_menu(binding: InlineMenuBinding, callback: CallbackQuery) -> tuple[str | None, _Reason | None]:
+    """Share receipt-bound correlation without interpreting callback payloads."""
+    if type(binding) is not _ReceiptInlineMenuBinding:
+        raise TypeError('Receipt correlation requires a native receipt-bound menu.')
+    chat_type: str | None = _RECEIPT_CHAT_TYPE_SLOT.__get__(binding, _ReceiptInlineMenuBinding)
+    return _correlate_inline_menu(binding, callback, receipt_bound=True, chat_type=chat_type)
+
+
+def _correlate_inline_menu(
+    self: InlineMenuBinding, callback: CallbackQuery, *,
+    receipt_bound: bool = False, chat_type: str | None = None,
+) -> tuple[str | None, _Reason | None]:
+    """The existing callback shape, reported target and explicit actor checks."""
+    def rejected(reason: _Reason) -> tuple[None, _Reason]:
+        return None, reason
 
     if type(callback) is not CallbackQuery:
         return rejected('malformed')
@@ -295,7 +318,4 @@ def _decode_inline_menu(
             or type(actor.get('id')) is not int or actor['id'] != self._user
         ):
             return rejected('wrong_actor')
-    decoded = self._codec.decode(data)
-    if decoded.reason is None and self._allowed is not None and decoded.value not in self._allowed:
-        return rejected('unknown_item')
-    return InlineMenuResult._create(decoded.value, decoded.reason)
+    return data, None

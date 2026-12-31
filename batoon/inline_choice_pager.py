@@ -1,14 +1,16 @@
 """Bounded immutable callback-choice pages with explicit revisioned navigation."""
 from dataclasses import dataclass, field
 from itertools import islice
-from typing import NoReturn, Self, cast
+from typing import Literal, NoReturn, Self, cast
 
 from .callback_revision import CallbackRevision, CallbackRevisionResult
 from .inline_keyboard_snapshot import _MAX_BUTTONS, _MAX_STRING_CHARS, _MAX_TOTAL_BYTES
+from .inline_menu_binding import InlineMenuBinding, _Reason as _ClickReason, _correlate_receipt_menu
 from .keyboard import (
     InlineButton, InlineKeyboard, InlineRow, _check_button_text,
     _check_callback_namespace, callback_value,
 )
+from .models import CallbackQuery, Message
 
 _Choice = tuple[str, str]
 _Pairs = list[_Choice] | tuple[_Choice, ...]
@@ -88,9 +90,10 @@ class InlineChoicePager:
 
     All pages are prevalidated under native InlineKeyboard snapshot limits and
     all item labels/callback data together fit 512 KiB UTF-8. There is no
-    current-page state, automatic send/edit, persistence, actor/target check
-    or authorization. A page or decoded selection is not proof of a real tap,
-    current existence or remote service acceptance.
+    current-page state or automatic send/edit, persistence or authorization.
+    Raw decoding does not check actor/target; bind_message() optionally adds
+    the existing receipt-bound correlation. A page or decoded selection is
+    not proof of a real tap, current existence or remote service acceptance.
     """
 
     _pages: tuple[InlineChoicePage, ...] = field(repr=False)
@@ -205,6 +208,18 @@ class InlineChoicePager:
         value = callback_value(data, namespace=self._item_namespace)
         return value if value is not None and value in self._keys else None
 
+    def bind_message(self, message: Message, *, user_id: int) -> "InlineChoicePagerBinding":
+        """Correlate this pager with one reported menu receipt and explicit actor.
+
+        The same native bot, message/chat/topic and actor checks as
+        InlineMenuBinding.from_message() are applied on later decode. It does
+        not inspect displayed markup or prove a real tap/current menu.
+        """
+        if type(self) is not InlineChoicePager:
+            raise TypeError("Pager binding requires a native InlineChoicePager.")
+        receipt = InlineMenuBinding.from_message(message, user_id=user_id, codec=self._codec)
+        return InlineChoicePagerBinding._create(self, receipt)
+
     def __copy__(self) -> Self:
         return self
 
@@ -216,3 +231,97 @@ class InlineChoicePager:
 
     def __setstate__(self, state: object) -> NoReturn:
         raise TypeError("Inline choice pagers cannot be restored.")
+
+
+@dataclass(frozen=True, slots=True, init=False)
+class InlineChoiceClick:
+    """A local correlated item or page result, or neutral rejection.
+
+    Exactly one of item_key/page_number is present on success; neither is
+    exposed on failure. Repr hides identifiers and values.
+    """
+
+    kind: Literal["item", "navigation"] | None
+    item_key: str | None = field(repr=False)
+    page_number: int | None = field(repr=False)
+    reason: _ClickReason | None
+
+    def __init__(self) -> None:
+        raise TypeError("Use InlineChoicePagerBinding.decode() to obtain a result.")
+
+    @classmethod
+    def _create(
+        cls, *, kind: Literal["item", "navigation"] | None = None,
+        item_key: str | None = None, page_number: int | None = None,
+        reason: _ClickReason | None = None,
+    ) -> Self:
+        result = object.__new__(cls)
+        object.__setattr__(result, "kind", kind)
+        object.__setattr__(result, "item_key", item_key)
+        object.__setattr__(result, "page_number", page_number)
+        object.__setattr__(result, "reason", reason)
+        return result
+
+    @property
+    def ok(self) -> bool:
+        return self.reason is None
+
+    def __setstate__(self, state: object) -> NoReturn:
+        raise TypeError("Inline choice click results cannot be restored.")
+
+
+@dataclass(frozen=True, slots=True, init=False, repr=False)
+class InlineChoicePagerBinding:
+    """Receipt-bound local pager callback decoder.
+
+    The caller supplies a pager, an ordinary Message receipt and explicit
+    actor. Reported metadata is correlated before data interpretation.
+    Item keys remain stable and nonrevisioned across the whole choice list;
+    navigation uses the pager's configured revision/range. No current-page
+    check, authentication, authorization, replay prevention, proof of live
+    markup, implicit acknowledgement, edit, persistence or I/O occurs.
+    """
+
+    _pager: InlineChoicePager = field(repr=False)
+    _receipt: InlineMenuBinding = field(repr=False)
+
+    def __init__(self) -> None:
+        raise TypeError("Use InlineChoicePager.bind_message() to bind a menu.")
+
+    @classmethod
+    def _create(cls, pager: InlineChoicePager, receipt: InlineMenuBinding) -> Self:
+        binding = object.__new__(cls)
+        object.__setattr__(binding, "_pager", pager)
+        object.__setattr__(binding, "_receipt", receipt)
+        return binding
+
+    def __repr__(self) -> str:
+        return "InlineChoicePagerBinding()"
+
+    def decode(self, callback: CallbackQuery) -> InlineChoiceClick:
+        """Correlate metadata, then distinguish item data from navigation."""
+        data, reason = _correlate_receipt_menu(self._receipt, callback)
+        if reason is not None:
+            return InlineChoiceClick._create(reason=reason)
+        assert data is not None
+        item = callback_value(data, namespace=self._pager._item_namespace)
+        if item is not None:
+            if item not in self._pager._keys:
+                return InlineChoiceClick._create(reason="unknown_item")
+            return InlineChoiceClick._create(kind="item", item_key=item)
+        navigation = self._pager.decode_navigation(data)
+        if navigation.reason is not None:
+            return InlineChoiceClick._create(reason=navigation.reason)
+        return InlineChoiceClick._create(kind="navigation", page_number=navigation.value)
+
+    def __copy__(self) -> Self:
+        return self
+
+    def __deepcopy__(self, memo: object) -> Self:
+        return self
+
+    def __reduce_ex__(self, protocol: object) -> NoReturn:
+        raise TypeError("Inline choice pager bindings cannot be serialized.")
+
+    def __setstate__(self, state: object) -> NoReturn:
+        raise TypeError("Inline choice pager bindings cannot be restored.")

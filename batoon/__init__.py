@@ -11,7 +11,7 @@ from .app import App
 from .command_menu_diff import CommandMenuDiff
 from .callback_revision import CallbackRevision, CallbackRevisionResult, CallbackRevisionToken
 from .inline_multi_select import InlineMultiSelect, InlineMultiSelectCallbackStep, InlineMultiSelectStep
-from .inline_choice_pager import InlineChoicePage, InlineChoicePager
+from .inline_choice_pager import InlineChoicePage, InlineChoicePager, InlineChoiceClick, InlineChoicePagerBinding
 from .inline_menu_binding import InlineMenuBinding, InlineMenuResult
 from .inline_article import InlineArticle
 from .prompt_binding import PromptBinding, PromptResult
@@ -70,7 +70,7 @@ __all__ = [
     "FileDownloadBatch", "FileDownloadBatchPhase", "FileDownloadProgress", "FileDownloadReceipt", "FileDownloadPreview",
     "ProjectStores",
     "PollingRetryDecision", "explain_polling_retry",
-    "InlineChoicePage", "InlineChoicePager",
+    "InlineChoicePage", "InlineChoicePager", "InlineChoiceClick", "InlineChoicePagerBinding",
     "CallbackRevision", "CallbackRevisionResult", "CallbackRevisionToken", "InlineMultiSelect", "InlineMultiSelectStep", "InlineMultiSelectCallbackStep", "InlineMenuBinding", "InlineMenuResult", "PromptBinding", "PromptResult",
     "CallbackAcknowledgement", "CallbackAcknowledgementPhase",
     "WebAppJSONResult",
