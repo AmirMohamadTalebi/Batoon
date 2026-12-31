@@ -35,21 +35,20 @@ class TextMetrics:
         not validation of markup, authorization, a send operation or a
         platform's length policy.
         """
-        limits = (
-            (self.codepoints, max_codepoints),
-            (self.utf8_bytes, max_utf8_bytes),
-            (self.utf16_units, max_utf16_units),
-        )
-        if all(limit is None for _, limit in limits):
+        if max_codepoints is None and max_utf8_bytes is None and max_utf16_units is None:
             raise ValueError("Text metrics require at least one explicit limit.")
         # Validate all supplied limits even when another limit already fails.
-        for _, limit in limits:
+        for limit in (max_codepoints, max_utf8_bytes, max_utf16_units):
             if limit is not None:
                 if type(limit) is not int:
                     raise TypeError("Text metric limits must be plain integers or None.")
                 if limit < 0:
                     raise ValueError("Text metric limits must be nonnegative.")
-        return all(limit is None or measured <= limit for measured, limit in limits)
+        return (
+            (max_codepoints is None or self.codepoints <= max_codepoints)
+            and (max_utf8_bytes is None or self.utf8_bytes <= max_utf8_bytes)
+            and (max_utf16_units is None or self.utf16_units <= max_utf16_units)
+        )
 
 
 def measure_text(text: str) -> TextMetrics:
