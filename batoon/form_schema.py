@@ -4,8 +4,8 @@ from datetime import date
 from typing import Literal, Self, TypeVar, overload
 
 from .forms import (
-    FormField, FormReason, FormResult, _format_fixed_decimal, _inspect_text,
-    _MAX_CHOICES, _MAX_DECIMAL_SCALE, _MAX_INTEGER,
+    FormField, FormReason, FormResult, _format_clock_time, _format_fixed_decimal, _inspect_text,
+    _MAX_CHOICES, _MAX_CLOCK_MINUTE, _MAX_DECIMAL_SCALE, _MAX_INTEGER,
 )
 
 _Rule = FormField[int] | FormField[str]
@@ -81,6 +81,13 @@ def _copy_rule(rule: _Rule, *, budget: int) -> tuple[_Rule, int]:
             minimum=date.fromordinal(minimum).isoformat(),
             maximum=date.fromordinal(maximum).isoformat(),
             trim=trim,
+        ), 0
+    if kind == "clock_time" and not choices:
+        if (type(minimum) is not int or type(maximum) is not int
+                or not 0 <= minimum <= maximum <= _MAX_CLOCK_MINUTE):
+            raise ValueError("Form schema clock time rule has invalid bounds.")
+        return FormField.clock_time(
+            minimum=_format_clock_time(minimum), maximum=_format_clock_time(maximum), trim=trim,
         ), 0
     if kind != "choice" or type(minimum) is not int or type(maximum) is not int or minimum != 0 or maximum != 0:
         raise ValueError("Form schema rule has invalid configuration.")

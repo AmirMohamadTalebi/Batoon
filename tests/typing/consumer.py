@@ -278,6 +278,17 @@ def use_iso_date_field(message: bt.Message) -> None:
     bt.FormField.iso_date("2024-01-01")  # type: ignore[call-arg]
 
 
+def use_clock_time_field(message: bt.Message) -> None:
+    rule = assert_type(bt.FormField.clock_time(minimum="09:00", maximum="17:00", trim=True),
+                       bt.FormField[str])
+    result = assert_type(rule.parse(message.text), bt.FormResult[str])
+    assert_type(result.value, str | None)
+    assert_type(bt.FormSchema({"at": rule}).validate({"at": "12:30"}), bt.FormSchemaResult)
+    bt.FormField.clock_time(minimum=900)  # type: ignore[arg-type]
+    bt.FormField.clock_time(trim="yes")  # type: ignore[arg-type]
+    bt.FormField.clock_time("09:00")  # type: ignore[call-arg]
+
+
 def use_date_range(message: bt.Message) -> None:
     result = assert_type(bt.validate_date_range(message.text, "2024-03-01", maximum_days=30),
                          bt.DateRangeResult)

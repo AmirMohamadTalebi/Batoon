@@ -7,22 +7,23 @@ from ._persian_letters import _fold_persian_letters
 from ._phone_text import _MAX_PHONE_DIGITS, _MAX_PHONE_TEXT_CHARS, _normalize_phone_number
 
 _ValueT = TypeVar("_ValueT", int, str)
-_Kind = Literal["integer", "text", "choice", "iso_date", "fixed_decimal", "phone_number"]
+_Kind = Literal["integer", "text", "choice", "iso_date", "fixed_decimal", "phone_number", "clock_time"]
 FormReason = Literal[
     "missing", "not_text", "invalid_unicode", "input_too_large", "invalid_integer",
     "out_of_range", "too_short", "too_long", "not_a_choice", "invalid_date", "invalid_decimal",
-    "invalid_phone_number",
+    "invalid_phone_number", "invalid_time",
 ]
 _REASONS = (
     "missing", "not_text", "invalid_unicode", "input_too_large", "invalid_integer",
     "out_of_range", "too_short", "too_long", "not_a_choice", "invalid_date", "invalid_decimal",
-    "invalid_phone_number",
+    "invalid_phone_number", "invalid_time",
 )
 _MAX_INPUT_CHARS = 4096
 _MAX_INPUT_BYTES = 16 * 1024
 _MAX_INTEGER_DIGITS = 64
 _MAX_INTEGER = 10**_MAX_INTEGER_DIGITS - 1
 _MAX_DECIMAL_SCALE = 6
+_MAX_CLOCK_MINUTE = 24 * 60 - 1
 _MAX_CHOICES = 128
 _MAX_CHOICE_BYTES = 512 * 1024
 
@@ -104,6 +105,35 @@ def _date_bound(value: object, default: date) -> date:
     return result
 
 
+def _parse_clock_time(text: str) -> int | None:
+    """Parse exact two-digit hours and minutes with an ASCII colon."""
+    if len(text) != 5 or text[2] != ":":
+        return None
+    hour, minute = text[:2], text[3:]
+    if not hour.isdecimal() or not minute.isdecimal():
+        return None
+    hours, minutes = int(hour), int(minute)
+    if hours >= 24 or minutes >= 60:
+        return None
+    return hours * 60 + minutes
+
+
+def _format_clock_time(minutes: int) -> str:
+    hour, minute = divmod(minutes, 60)
+    return f"{hour:02d}:{minute:02d}"
+
+
+def _clock_bound(value: object, default: int) -> int:
+    if value is None:
+        return default
+    if type(value) is not str:
+        raise TypeError("Form clock time bounds must be plain strings or None.")
+    parsed = _parse_clock_time(value)
+    if parsed is None:
+        raise ValueError("Form clock time bounds must be valid 24-hour HH:MM values.")
+    return parsed
+
+
 def _parse_fixed_decimal(text: str, scale: int) -> int | None:
     """Parse bounded human decimal text into signed scaled integer units."""
     # At most 64 digits after padding, plus an optional sign and dot.
@@ -160,7 +190,8 @@ class FormField(Generic[_ValueT]):
     def __init__(self) -> None:
         raise TypeError(
             "Use FormField.integer(), FormField.text(), FormField.choice(), "
-            "FormField.iso_date(), FormField.fixed_decimal(), or FormField.phone_number()."
+            "FormField.iso_date(), FormField.clock_time(), FormField.fixed_decimal(), "
+            "or FormField.phone_number()."
         )
 
     @staticmethod
@@ -303,6 +334,29 @@ class FormField(Generic[_ValueT]):
         ))
 
     @staticmethod
+    def clock_time(
+        *, minimum: str | None = None, maximum: str | None = None, trim: bool = False,
+    ) -> "FormField[str]":
+        """Validate a local 24-hour clock value and return canonical ASCII HH:MM.
+
+        Input and optional inclusive bounds require exactly two Unicode
+        decimal digits, ASCII colon, and two Unicode decimal digits. Persian
+        and mixed scripts are accepted; valid times range from 00:00 to
+        23:59. Bounds are ordered within one day, never wrapping midnight.
+        trim=True strips surrounding whitespace only from submitted text.
+        Neither seconds, AM/PM, offsets, date, timezone, daylight saving,
+        scheduling decisions nor elapsed duration are inferred.
+        """
+        _check_trim(trim)
+        lower = _clock_bound(minimum, 0)
+        upper = _clock_bound(maximum, _MAX_CLOCK_MINUTE)
+        if lower > upper:
+            raise ValueError("Form clock time bounds must be ordered within one day.")
+        return cast("FormField[str]", FormField._create(
+            "clock_time", minimum=lower, maximum=upper, trim=trim,
+        ))
+
+    @staticmethod
     def fixed_decimal(
         *, scale: int, minimum: str, maximum: str, trim: bool = False,
     ) -> "FormField[str]":
@@ -356,6 +410,13 @@ class FormField(Generic[_ValueT]):
             if not self._minimum <= parsed.toordinal() <= self._maximum:
                 return FormResult(value=None, reason="out_of_range")
             return FormResult(value=cast(_ValueT, parsed.isoformat()), reason=None)
+        if self._kind == "clock_time":
+            minutes = _parse_clock_time(text)
+            if minutes is None:
+                return FormResult(value=None, reason="invalid_time")
+            if not self._minimum <= minutes <= self._maximum:
+                return FormResult(value=None, reason="out_of_range")
+            return FormResult(value=cast(_ValueT, _format_clock_time(minutes)), reason=None)
         if self._kind == "fixed_decimal":
             units = _parse_fixed_decimal(text, self._scale)
             if units is None:
