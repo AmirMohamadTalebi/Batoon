@@ -49,6 +49,7 @@ from .text_send_batch import TextSendBatch, TextSendBatchPhase, TextSendReceipt
 from .file_download_batch import FileDownloadBatch, FileDownloadBatchPhase, FileDownloadReceipt
 from .command_tokens import CommandTokens
 from .command_options import CommandOptions, CommandOptionsResult
+from .command_arguments import CommandArguments, CommandArgumentsResult
 from .offset_store import AdvancingOffsetStore, OffsetCheckpoint, SQLiteOffsetStore
 from .project_stores import ProjectStores
 from .route_manifest import CallbackLane, CallbackRouteExplanation, CommandRoute, CommandRouteExplanation, KeyboardRouteIssue, KeyboardRouteReport, MessageLane, RouteManifest, RouteSummary
@@ -81,6 +82,7 @@ __all__ = [
     "split_text",
     "TextMetrics", "measure_text",
     "BotProfileSnapshot", "CommandMenuDiff", "CommandTokens", "CommandOptions", "CommandOptionsResult",
+    "CommandArguments", "CommandArgumentsResult",
     "AlbumPhoto", "AlbumVideo",
     "APIError", "App", "BatoonError", "Bot", "BotCommand", "BotSetupField", "BotSetupReport", "ButtonStyle", "CallbackQuery", "Chat", "ChatAction",
     "ChatFullInfo", "ChatJoinRequest", "ChatMember", "ChatMemberChange", "ChatPermissionName", "ChatPermissionReport", "ChatPhoto", "Document", "InlineButton",

@@ -7,6 +7,7 @@ from typing import Any, Generic, Literal, NoReturn, TypeVar, cast
 from .client import Bot
 from .form_schema import _copy_rule, _MAX_CONFIG_BYTES
 from .forms import FormField, FormReason
+from .message_handle import MessageHandle
 from .models import Chat, Message, _context_message_coordinates, _ordinary_telegram_context, _telegram_identity_raw
 
 _T = TypeVar('_T', int, str)
@@ -130,6 +131,7 @@ class PromptBinding(Generic[_T]):
     _user: int = field(repr=False)
     _thread: int | None = field(repr=False)
     _field: FormField[_T] = field(repr=False)
+    _match_unthreaded: bool = field(repr=False)
 
     def __init__(
         self, bot: Bot, *, chat_id: int, prompt_id: int, user_id: int,
@@ -147,8 +149,41 @@ class PromptBinding(Generic[_T]):
         object.__setattr__(self, '_prompt', prompt)
         object.__setattr__(self, '_user', user)
         object.__setattr__(self, '_thread', thread)
+        object.__setattr__(self, '_match_unthreaded', False)
         # The native rule-copy factory preserves the configured value type.
         object.__setattr__(self, '_field', cast(FormField[_T], detached))
+
+    @classmethod
+    def from_message(
+        cls, prompt: Message, *, user_id: int, field: FormField[_T],
+    ) -> PromptBinding[_T]:
+        """Bind to an existing typed prompt and the caller's explicit actor and rule.
+
+        Capture the prompt's own Bot and reported chat/message IDs and topic.
+        With no reported topic, this factory requires that both reply sides
+        have no topic, unlike the constructor's optional wildcard. No send,
+        identity inference, authorization, or state changes occur.
+        """
+        if type(prompt) is not Message:
+            raise TypeError('PromptBinding requires a native Message.')
+        try:
+            handle = MessageHandle.from_message(prompt)
+            raw, chat = prompt.raw, prompt.chat
+        except AttributeError:
+            raise ValueError('PromptBinding requires an initialized prompt.') from None
+        if (type(chat) is not Chat
+                or not _reported_target(raw, handle.chat_id, handle.message_id)
+                or not Message._ordinary_context(prompt)):
+            raise ValueError('PromptBinding requires a consistent reported prompt.')
+        valid_type, _ = _reported_chat_type(raw, chat, telegram=_telegram_identity_raw(prompt, Message)[0])
+        if not valid_type:
+            raise ValueError('PromptBinding requires a consistent reported chat type.')
+        result = cls(
+            handle._bot, chat_id=handle.chat_id, prompt_id=handle.message_id,
+            thread_id=handle.thread_id, user_id=user_id, field=field,
+        )
+        object.__setattr__(result, '_match_unthreaded', handle.thread_id is None)
+        return result
 
     def __getstate__(self) -> NoReturn:
         raise TypeError('PromptBinding cannot be serialized.')
@@ -195,8 +230,11 @@ class PromptBinding(Generic[_T]):
         if (not current_valid or not original_valid
                 or (current_type is not None and original_type is not None and current_type != original_type)):
             return rejected('wrong_target')
-        if not (_topic_matches(raw.get('message_thread_id'), self._thread)
-                and _topic_matches(attached.raw.get('message_thread_id'), self._thread)):
+        current_thread = raw.get('message_thread_id')
+        original_thread = attached.raw.get('message_thread_id')
+        if self._match_unthreaded and (current_thread is not None or original_thread is not None):
+            return rejected('wrong_target')
+        if not (_topic_matches(current_thread, self._thread) and _topic_matches(original_thread, self._thread)):
             return rejected('wrong_target')
         if telegram:
             actor_user = message.sender

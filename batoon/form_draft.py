@@ -53,7 +53,7 @@ def _canonical(rule: _Rule, value: object) -> tuple[_Value, int]:
 
 @dataclass(frozen=True, slots=True, init=False)
 class FormDraftStep:
-    """A local next-field result; on rejection no new draft is returned."""
+    """A local submission or correction; on rejection no new draft is returned."""
 
     draft: FormDraft | None = field(repr=False)
     key: str | None = field(repr=False)
@@ -61,7 +61,7 @@ class FormDraftStep:
     field_reason: FormReason | None
 
     def __init__(self) -> None:
-        raise TypeError("Use FormDraft.submit to obtain a step.")
+        raise TypeError("Use FormDraft.submit or FormDraft.revise to obtain a step.")
 
     @classmethod
     def _create(
@@ -222,6 +222,31 @@ class FormDraft:
                 object.__setattr__(draft, "_bytes", total)
                 return draft
         raise ValueError("FormDraft rewind requires an already-filled field.")
+
+    def revise(self, key: str, raw: object) -> FormDraftStep:
+        """Validate one filled field again, retaining all other answers and order.
+
+        No condition is inferred between fields; use rewind() instead if
+        changing this answer should invalidate or recalculate later answers.
+        """
+        name, _ = _key(key)
+        for index, (stored, previous) in enumerate(self._values):
+            if stored != name:
+                continue
+            rule = self._schema._fields[index][1]
+            parsed = rule.parse(raw)
+            canonical = parsed.value
+            if not parsed.ok or canonical is None:
+                return FormDraftStep._create(None, name, "invalid_input", parsed.reason)
+            total = self._bytes - len(str(previous).encode("utf-8")) + len(str(canonical).encode("utf-8"))
+            if total > _MAX_BYTES:
+                return FormDraftStep._create(None, name, "draft_too_large")
+            draft = object.__new__(FormDraft)
+            object.__setattr__(draft, "_schema", self._schema)
+            object.__setattr__(draft, "_values", (*self._values[:index], (name, canonical), *self._values[index + 1:]))
+            object.__setattr__(draft, "_bytes", total)
+            return FormDraftStep._create(draft, name, None)
+        raise ValueError("FormDraft revise requires an already-filled field.")
 
     def submit(self, value: object) -> FormDraftStep:
         index = len(self._values)
