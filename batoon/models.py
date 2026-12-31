@@ -4564,15 +4564,24 @@ def _single_telegram_unknown_lane(data: object) -> str | None:
 
 def _has_mixed_update_types(event: Update | dict[str, Any]) -> bool:
     """Check only known, non-null event lanes. Preserve unknown fields for inspection."""
+    # Retain the original isinstance decisions and all field access ordering
+    # for custom Update/dict subclasses, not just exact native instances.
     raw = event.raw if isinstance(event, Update) else event
-    present = {lane for lane in _UPDATE_LANES if raw.get(lane) is not None}
+    message_lane, edit_lane, callback_lane, checkout_lane = _UPDATE_LANES
+    message = raw.get(message_lane) is not None
+    edited = raw.get(edit_lane) is not None
+    callback = raw.get(callback_lane) is not None
+    checkout = raw.get(checkout_lane) is not None
     if isinstance(event, Update):
         # A caller can build a typed Update independently of its raw dictionary.
-        for name, value in (("message", event.message), ("edited_message", event.edited_message),
-                            ("callback_query", event.callback_query)):
-            if value is not None:
-                present.add(name)
-    return len(present) > 1
+        # Read all fields after raw lookups; each logical lane counts only once.
+        typed_message, typed_edit, typed_callback = event.message, event.edited_message, event.callback_query
+        message = message or typed_message is not None
+        edited = edited or typed_edit is not None
+        callback = callback or typed_callback is not None
+    # At least two lanes are present within either pair or across both pairs.
+    return ((message and edited) or (callback and checkout)
+            or ((message or edited) and (callback or checkout)))
 
 
 def _valid_update_id(value: object) -> bool:
