@@ -317,6 +317,61 @@ class MessageHandle:
             method = "sendDocument"
         return MessageHandle._validate_reply_receipt(self, sent, method)
 
+    async def reply_audio(
+        self, audio: Path | str, *, caption: str | None = None, reply_markup: _SendMarkup | None = None,
+    ) -> Message:
+        """Explicitly send audio to the saved chat/topic, quoting the saved message."""
+        return await MessageHandle._reply_documented_media(
+            self, "audio", audio, caption=caption, reply_markup=reply_markup,
+        )
+
+    async def reply_voice(
+        self, voice: Path | str, *, caption: str | None = None, reply_markup: _SendMarkup | None = None,
+    ) -> Message:
+        """Explicitly send a voice message quoting the saved message."""
+        return await MessageHandle._reply_documented_media(
+            self, "voice", voice, caption=caption, reply_markup=reply_markup,
+        )
+
+    async def reply_animation(
+        self, animation: Path | str, *, reply_markup: _SendMarkup | None = None,
+    ) -> Message:
+        """Explicitly send an animation quoting the saved message."""
+        return await MessageHandle._reply_documented_media(
+            self, "animation", animation, caption=None, reply_markup=reply_markup,
+        )
+
+    async def _reply_documented_media(
+        self, kind: Literal["audio", "voice", "animation"], media: Path | str, *,
+        caption: str | None, reply_markup: _SendMarkup | None,
+    ) -> Message:
+        # Match the existing saved-media preflight. Provider-specific
+        # constraints and upload handling remain in the native send methods.
+        if not isinstance(media, (Path, str)):
+            raise TypeError("Media must be a pathlib.Path or a string.")
+        params: dict[str, Any] = {"reply_to_message_id": self.message_id}
+        if self.thread_id is not None:
+            params["message_thread_id"] = self.thread_id
+        if caption is not None:
+            _validate_wire_text(caption, "caption")
+            params["caption"] = caption
+        if reply_markup is not None:
+            if not isinstance(reply_markup, (InlineKeyboard, ReplyKeyboardMarkup, ReplyKeyboardRemove, dict)):
+                raise TypeError("reply_markup must be a supported keyboard or dictionary.")
+            params["reply_markup"] = reply_markup
+        if type(media) is str:
+            _check_file_reference(media, kind)
+        if kind == "audio":
+            sent = await self._bot.send_audio(self.chat_id, media, **params)
+            method = "sendAudio"
+        elif kind == "voice":
+            sent = await self._bot.send_voice(self.chat_id, media, **params)
+            method = "sendVoice"
+        else:
+            sent = await self._bot.send_animation(self.chat_id, media, **params)
+            method = "sendAnimation"
+        return MessageHandle._validate_reply_receipt(self, sent, method)
+
     async def reply_media_group(self, media: Sequence[AlbumPhoto | AlbumVideo]) -> list[Message]:
         """Reply to a saved message, including a supported Telegram destination topic."""
         if self.thread_id is not None and _snapshot_platform(self._bot) != "telegram":
