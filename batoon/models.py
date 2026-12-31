@@ -2229,6 +2229,22 @@ class Message:
         return Document.from_dict(data) if data is not None else None
 
     @property
+    def document_thumbnail(self) -> PhotoSize | None:
+        """Inspect the optional provider-reported thumbnail of a usable document.
+
+        Malformed or absent metadata is unknown. This local inspection neither
+        changes the Document model nor downloads or verifies the preview.
+        """
+        document = self.raw.get("document")
+        if type(document) is not dict or _media_item(document) is None:
+            return None
+        value = document.get("thumbnail")
+        if type(value) is not dict:
+            return None
+        thumbnail = _media_item(value, ints=("width", "height"))
+        return PhotoSize.from_dict(thumbnail) if thumbnail is not None else None
+
+    @property
     def audio(self) -> Audio | None:
         data = _media_item(self.raw.get("audio"), ints=("duration",))
         return Audio.from_dict(data) if data is not None else None
