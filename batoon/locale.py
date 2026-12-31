@@ -11,6 +11,10 @@ _MAX_KEY_BYTES = 128
 _MAX_TEXT_BYTES = 16 * 1024
 _MAX_TOTAL_BYTES = 512 * 1024
 
+# Exactly the ASCII C0 controls and DEL; non-ASCII code points keep their
+# previous validation and whitespace behavior.
+_KEY_CONTROL = re.compile(r"[\x00-\x1f\x7f]")
+
 # Deliberately only a small ASCII language[-Script][-REGION] subset.
 # This is syntax normalization, not validation of the full BCP 47 registry.
 _TAG = re.compile(r"[A-Za-z]{2,3}(?:-[A-Za-z]{4})?(?:-(?:[A-Za-z]{2}|[0-9]{3}))?")
@@ -52,7 +56,7 @@ def _utf8_size(value: object, *, limit: int, label: str) -> int:
 
 def _key_size(key: str) -> int:
     size = _utf8_size(key, limit=_MAX_KEY_BYTES, label="key")
-    if not key.strip() or any(ord(char) < 32 or ord(char) == 127 for char in key):
+    if not key.strip() or _KEY_CONTROL.search(key) is not None:
         raise ValueError("Locale catalog keys must be nonblank text without ASCII control characters.")
     return size
 
