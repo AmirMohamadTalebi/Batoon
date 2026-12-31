@@ -1306,3 +1306,9 @@ def use_offline_retry_header() -> None:
     assert_type(script.expect_response("getMe", {}, response={"ok": False}, status_code=503,
                                       headers=(("Retry-After", "17"),)), bt.OfflineBotScenario)
     script.expect_response("getMe", {}, response={}, headers=[("Retry-After", "17")])  # type: ignore[arg-type]
+
+def use_offline_file_response() -> None:
+    script = bt.OfflineBotScenario()
+    assert_type(script.expect_file_response("media/example", content=b"test"), bt.OfflineBotScenario)
+    assert_type(script.expect_file_response("media/example", content=b"", status_code=404), bt.OfflineBotScenario)
+    script.expect_file_response("media/example", content="wrong")  # type: ignore[arg-type]
