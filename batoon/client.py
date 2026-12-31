@@ -3,6 +3,7 @@ from collections.abc import AsyncIterator, Callable, Iterator, Mapping, Sequence
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import replace
 from errno import ENOTDIR
+from inspect import getattr_static
 from itertools import islice
 import os
 from pathlib import Path
@@ -611,15 +612,25 @@ def _check_sent_topic(method: str, raw: object, expected: object) -> None:
 
 
 class APIError(BatoonError):
-    """Bale rejected the request."""
+    """The provider rejected the request.
+
+    migrate_to_chat_id is a reported Telegram migration hint on the native
+    typed request path, not a verified destination or permission to resend.
+    Batoon does not automatically retarget, retry or update stored chat IDs.
+    """
 
     def __init__(
         self, status_code: int, error_code: int | None, description: str, *, retry_after: int | None = None,
+        migrate_to_chat_id: int | None = None,
     ):
         self.status_code = status_code
         self.error_code = error_code
         self.description = description
         self.retry_after: int | None = retry_after if type(retry_after) is int and retry_after > 0 else None
+        self.migrate_to_chat_id: int | None = (
+            migrate_to_chat_id if type(migrate_to_chat_id) is int
+            and migrate_to_chat_id != 0 and abs(migrate_to_chat_id) < 2**52 else None
+        )
         super().__init__(description)
 
 
@@ -1174,6 +1185,15 @@ class Bot:
             description = payload.get("description")
             parameters = payload.get("parameters")
             retry_after = parameters.get("retry_after") if isinstance(parameters, dict) else None
+            migration = None
+            # A Telegram ResponseParameters hint is only retained from an
+            # explicit failed native typed envelope (duplicate JSON fields
+            # have already been rejected). Never infer it from error text,
+            # HTTP headers, raw calls, or a Bale-specific response.
+            if (block_redirects and payload.get("ok") is False
+                    and isinstance(parameters, dict) and "migrate_to_chat_id" in parameters
+                    and _native_telegram_migration_error_path(self)):
+                migration = parameters["migrate_to_chat_id"]
             error_type = APIError
             if (
                 files is None
@@ -1198,7 +1218,7 @@ class Bot:
                 error_code if type(error_code) is int else None,
                 _redact_token_echo(description, self._token, self._token_path)
                 if isinstance(description, str) else f"{method} failed.",
-                retry_after=retry_after,
+                retry_after=retry_after, migrate_to_chat_id=migration,
             )
 
         if payload.get("ok") is not True or "result" not in payload:
@@ -3256,11 +3276,52 @@ _NATIVE_BOT_REQUEST = Bot._request
 _NATIVE_BOT_GET_ME = Bot.get_me
 _NATIVE_BOT_SEND_MESSAGE = Bot.send_message
 _NATIVE_BOT_PRIVATE_REQUEST = Bot._private_request
+_NATIVE_BOT_STORAGE = Bot.__dict__["__dict__"]
+_NATIVE_BOT_PLATFORM = Bot.__dict__["platform"]
 _NATIVE_PRIVATE_METHODS: tuple[tuple[str, object], ...] = (
     ("call", _NATIVE_BOT_CALL), ("_request", _NATIVE_BOT_REQUEST),
     ("_private_request", _NATIVE_BOT_PRIVATE_REQUEST),
 )
 _NATIVE_PRIVATE_SEND_METHODS = _NATIVE_PRIVATE_METHODS + (("send_message", _NATIVE_BOT_SEND_MESSAGE),)
+
+
+def _native_telegram_migration_error_path(bot: Bot) -> bool:
+    """Check the optional error hint without resolving application descriptors."""
+    cls = type(bot)
+    # Eligibility is deliberately narrower than existing dispatch. An
+    # optional diagnostic must never invoke custom lookup while replacing
+    # the original provider error. Reject custom metaclasses before inspect.
+    if type(cls) is not type:
+        return False
+    missing = object()
+    platform: object = missing
+    try:
+        if (getattr_static(cls, "__getattribute__", missing) is not object.__getattribute__
+                or getattr_static(cls, "__getattr__", missing) is not missing
+                or getattr_static(cls, "__dict__", missing) is not _NATIVE_BOT_STORAGE
+                or getattr_static(cls, "platform", missing) is not _NATIVE_BOT_PLATFORM
+                or getattr_static(cls, "_platform", missing) is not missing):
+            return False
+        if any(getattr_static(cls, name, missing) is not original
+               for name, original in _NATIVE_PRIVATE_METHODS):
+            return False
+        # Read the captured native instance storage, not an overridable
+        # attribute; even an instance shadow with an identical function fails.
+        storage = _NATIVE_BOT_STORAGE.__get__(bot, Bot)
+        if type(storage) is not dict:
+            return False
+        for key, value in dict.items(storage):
+            if type(key) is not str:
+                return False
+            if key == "_platform":
+                platform = value
+            elif key in ("call", "_request", "_private_request", "platform"):
+                return False
+    except (AttributeError, KeyError, RuntimeError, TypeError):
+        # Concurrent attribute changes or unavailable static metadata must
+        # not replace the provider's original APIError.
+        return False
+    return type(platform) is str and platform == "telegram"
 
 
 def _native_telegram_private_path(bot: Bot, *, send_message: bool = False) -> bool:

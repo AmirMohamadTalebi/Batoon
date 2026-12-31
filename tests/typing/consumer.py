@@ -1211,3 +1211,10 @@ async def use_bale_wallet_balance(bot: bt.Bot) -> None:
     assert_type(snapshot.currency, Literal["IRR"])
     assert_type(snapshot.daily_cashout_enabled, bool)
     assert_type(snapshot.iban, str | None)
+
+
+def use_telegram_migration_error(error: bt.APIError) -> None:
+    assert_type(error.migrate_to_chat_id, int | None)
+    assert_type(error.retry_after, int | None)
+    assert_type(bt.APIError(400, 400, "migration reported", migrate_to_chat_id=-1000000000042), bt.APIError)
+    bt.APIError(400, 400, "invalid", migrate_to_chat_id="42")  # type: ignore[arg-type]
