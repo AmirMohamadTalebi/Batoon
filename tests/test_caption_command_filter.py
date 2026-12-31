@@ -45,6 +45,29 @@ class CaptionCommandFilterTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(f.caption_command("upload").matches(self.message(None, text="/upload")))
         self.assertEqual(self.bot.mock_calls, [])
 
+    def test_local_token_and_bare_username_unicode_distinctions(self):
+        for name, username in (("legacy:path", "Tehran_Bot"), ("upload\x00", "ربات_من"),
+                               ("بررسی", "BOT✅"), ("👋", "BOT")):
+            self.assertTrue(bt.filters.caption_command(name, username=username)
+                            .matches(self.message(f"/{name}@{username}")))
+        for invalid_name in ("", "x@y", "x\ud800", "x\x1c", "x\u0085", "x\u202f"):
+            with self.subTest(name=invalid_name), self.assertRaises(ValueError):
+                bt.filters.caption_command(invalid_name)
+        for invalid_username in ("", "x@y", "x/y", "x:y", "x\\y", "x\x00", "x\u200c",
+                                 "x\u2003", "x y", "x\udfff"):
+            with self.subTest(username=invalid_username), self.assertRaises(ValueError):
+                bt.filters.caption_command("upload", username=invalid_username)
+
+    def test_local_token_preserves_custom_str_iteration(self):
+        from batoon.filters import _is_bare_username, _is_local_command_token
+
+        class CommandName(str):
+            def __iter__(self):
+                return iter("valid")
+
+        self.assertTrue(_is_local_command_token(CommandName("@")))
+        self.assertFalse(_is_bare_username(CommandName("valid")))
+
     def test_caption_args_valid_syntax_only_independent_from_text(self):
         caption = "/UpLoAd@OtherBot\u2003  آموزش پایتون \t"
         message = self.message(caption, text="/help text-only")

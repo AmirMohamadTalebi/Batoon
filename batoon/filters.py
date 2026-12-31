@@ -482,16 +482,21 @@ def chat_type(value: str) -> MessageFilter:
     return MessageFilter(lambda message: message.chat.type == value)
 
 
+_BARE_USERNAME_INVALID = re.compile(r"[\s@/\\:]")
+_LOCAL_COMMAND_TOKEN_INVALID = re.compile(r"[\s@\ud800-\udfff]")
+
+
 def _is_bare_username(value: object) -> TypeGuard[str]:
     # Validate routing syntax, not the platform's account naming or ownership rules.
-    return (
-        type(value) is str and bool(value) and value.isprintable()
-        and not any(char.isspace() or char in "@/\\:" for char in value)
-    )
+    return (type(value) is str and bool(value) and value.isprintable()
+            and _BARE_USERNAME_INVALID.search(value) is None)
 
 
 def _is_local_command_token(value: str) -> bool:
     """A reachable local key, not the platform's more restrictive published-menu name."""
+    if type(value) is str:
+        return bool(value) and _LOCAL_COMMAND_TOKEN_INVALID.search(value) is None
+    # Keep observable iteration hooks for custom command parser results.
     return bool(value) and not any(
         char == "@" or char.isspace() or 0xD800 <= ord(char) <= 0xDFFF for char in value
     )
