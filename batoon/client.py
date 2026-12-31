@@ -13,7 +13,7 @@ import stat
 from tempfile import NamedTemporaryFile
 from threading import Lock
 from time import time
-from types import GetSetDescriptorType, MethodType, TracebackType
+from types import FunctionType, GetSetDescriptorType, MethodType, TracebackType
 from typing import Any, BinaryIO, Literal, Self, TypeVar, get_args
 from urllib.parse import quote, urlsplit
 import zlib
@@ -398,6 +398,10 @@ _NATIVE_TYPE_MRO = type.__dict__["__mro__"]
 _HTTPX_RESPONSE_STORAGE = _NATIVE_TYPE_DICT.__get__(_HTTPX_RESPONSE_CLASS).get("__dict__")
 _HTTPX_HEADERS_STORAGE = _NATIVE_TYPE_DICT.__get__(_HTTPX_HEADERS_CLASS).get("__dict__")
 _HTTPX_HEADERS_RAW = _NATIVE_TYPE_DICT.__get__(_HTTPX_HEADERS_CLASS).get("raw")
+_HTTPX_RESPONSE_JSON = _NATIVE_TYPE_DICT.__get__(_HTTPX_RESPONSE_CLASS).get("json")
+_HTTPX_RESPONSE_CONTENT = _NATIVE_TYPE_DICT.__get__(_HTTPX_RESPONSE_CLASS).get("content")
+_NATIVE_JSON_LOADS = json.loads
+_NATIVE_JSON_DECODER = json.JSONDecoder
 
 
 def _httpx_error_storage(
@@ -435,6 +439,30 @@ def _httpx_error_storage(
         if key in instance_fields:
             snapshot[key] = member
     return snapshot if len(snapshot) == len(instance_fields) else None
+
+
+def _native_httpx_buffered_json_response(response: httpx.Response) -> bool:
+    """Use new JSON decoder options only on the original buffered parser."""
+    if (httpx.Response is not _HTTPX_RESPONSE_CLASS or type(response) is not _HTTPX_RESPONSE_CLASS
+            or type(_HTTPX_RESPONSE_JSON) is not FunctionType
+            or _HTTPX_RESPONSE_JSON.__module__ != "httpx._models"
+            or _HTTPX_RESPONSE_JSON.__qualname__ != "Response.json"
+            or _HTTPX_RESPONSE_JSON.__globals__.get("jsonlib") is not json
+            or type(_HTTPX_RESPONSE_CONTENT) is not property
+            or type(_HTTPX_RESPONSE_CONTENT.fget) is not FunctionType
+            or _HTTPX_RESPONSE_CONTENT.fget.__module__ != "httpx._models"
+            or _HTTPX_RESPONSE_CONTENT.fget.__qualname__ != "Response.content"
+            or json.loads is not _NATIVE_JSON_LOADS or json.JSONDecoder is not _NATIVE_JSON_DECODER):
+        return False
+    try:
+        fields = _httpx_error_storage(
+            response, _HTTPX_RESPONSE_CLASS, _HTTPX_RESPONSE_STORAGE,
+            instance_fields=("_content",),
+            extra_members={"json": _HTTPX_RESPONSE_JSON, "content": _HTTPX_RESPONSE_CONTENT},
+        )
+    except (AttributeError, KeyError, RuntimeError, TypeError):
+        return False
+    return fields is not None and type(fields["_content"]) is bytes
 
 
 def _reported_http_retry_after_seconds(response: httpx.Response) -> int | None:
@@ -1344,10 +1372,27 @@ class Bot:
             raise ResponseError(f"{method} returned an unexpected HTTP status ({response.status_code}).")
 
         invalid_json = False
+        invalid_success_constant = False
         try:
             if method.lower() == "getupdates" and not response.is_error:
                 payload = response.json(object_pairs_hook=_unique_json_object,
                                         parse_constant=_reject_update_json_constant)
+            # Polling uses the existing raw startup contract. The typed
+            # getWebhookInfo decoder also deliberately maps malformed
+            # optional diagnostics to unknown instead of failing the URL.
+            elif (block_redirects and hide_error_description and type(method) is str
+                    and method.lower() not in ("getupdates", "getwebhookinfo")
+                    and _native_httpx_buffered_json_response(response)):
+                def note_non_json_constant(token: str) -> float:
+                    # Keep the Python decoder's value for the established
+                    # failure-envelope classifications; prohibit only an
+                    # otherwise accepted success (RFC 8259 section 6).
+                    nonlocal invalid_success_constant
+                    invalid_success_constant = True
+                    return float(token)
+
+                payload = response.json(object_pairs_hook=_unique_json_object,
+                                        parse_constant=note_non_json_constant)
             elif block_redirects or method.lower() in {"getupdates", "getwebhookinfo", "getme"}:
                 payload = response.json(object_pairs_hook=_unique_json_object)
             else:
@@ -1423,6 +1468,10 @@ class Bot:
             # do not turn that rejection into a confirmed operation.
             # No retry: a remote mutation may already have taken effect.
             raise ResponseError("The HTTP client rejected the API response; the operation outcome is uncertain.")
+        if invalid_success_constant:
+            # Never accept a malformed success as a confirmed typed operation.
+            # Do not retry or retain the response body or decoder diagnostics.
+            raise ResponseError("The API success contained a non-JSON numeric literal; the operation outcome is uncertain.")
         return result
 
     async def _administrative_change(self, method: str, **params: Any) -> Any:
