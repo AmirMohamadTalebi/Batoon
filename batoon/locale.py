@@ -343,14 +343,33 @@ class LocaleCatalog:
         language hint. This does not assess translation quality.
         """
         tag = _normalized_tag(language_code)
-        default_messages = self._translations[self.default]
-        exact = primary = default = 0
-        for key in default_messages:
-            source, _ = _resolve_locale_messages(self._translations, default_messages, key, tag)
-            if source == "exact":
-                exact += 1
-            elif source == "primary":
-                primary += 1
+        translations = self._translations
+        total = len(translations[self.default])
+        if tag is None:
+            return LocaleCoverage._create(0, 0, total)
+
+        # Every locale is an immutable subset of the default key set. Count
+        # each fallback once rather than resolving every key independently.
+        exact_messages = translations.get(tag)
+        exact = len(exact_messages) if exact_messages is not None else 0
+        if exact == total:
+            return LocaleCoverage._create(total, 0, 0)
+
+        separator = tag.find("-")
+        if separator < 0:
+            return LocaleCoverage._create(exact, 0, total - exact)
+        primary_messages = translations.get(tag[:separator])
+        if not primary_messages:
+            return LocaleCoverage._create(exact, 0, total - exact)
+        primary = len(primary_messages)
+        if exact_messages:
+            if primary == total:
+                primary -= exact
+            elif primary == 1:
+                primary = 0 if next(iter(primary_messages)) in exact_messages else 1
+            elif exact == 1:
+                if next(iter(exact_messages)) in primary_messages:
+                    primary -= 1
             else:
-                default += 1
-        return LocaleCoverage._create(exact, primary, default)
+                primary -= len(primary_messages.keys() & exact_messages.keys())
+        return LocaleCoverage._create(exact, primary, total - exact - primary)
