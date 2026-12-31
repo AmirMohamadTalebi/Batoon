@@ -137,7 +137,7 @@ Batoon تحت [Batoon License 1.0](LICENSE) منتشر می‌شود؛ مجوز 
 
 ## English
 
-Batoon is an async Python SDK for building bots on **Bale**. It supports command and callback routing, message and media helpers, keyboards, polling/webhooks, and optional SQLite state. Requires **Python 3.11+**. This beta also offers opt-in, experimental Telegram support through the common App and Router APIs; see the [Telegram guide](https://mintra.ir/telegram/) for platform differences and limitations. Full live Telegram compatibility is not claimed.
+Batoon is an async Python SDK for building bots on **Bale**. It supports command and callback routing, message and media helpers, keyboards, polling/webhooks, and optional SQLite state. Requires **Python 3.11+**. This release also offers opt-in, experimental Telegram support through the common App and Router APIs; see the [Telegram guide](https://mintra.ir/telegram/) for platform differences and limitations. Full live Telegram compatibility is not claimed.
 
 - **Get started:** choose an installation method for the version you need, or use the matching source checkout with the commands above. Follow the [offline start exercise](https://mintra.ir/quickstart/#cli-init-with-test), which uses synthetic events without a real token or Bale connection.
 - **Package status:** check the [releases page](https://mintra.ir/releases/) for the current publication status and exact package version. PyPI, wheel and offline ZIP installation guides apply when the corresponding version or artifact is available. Check your installed version with `python -m batoon --version`.
