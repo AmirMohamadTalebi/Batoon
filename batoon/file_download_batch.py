@@ -1,25 +1,38 @@
 """One explicit local attempt to save a caller-supplied collection of files."""
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 import os
 from pathlib import Path, PurePath, PureWindowsPath
 from threading import Lock
-from typing import Literal, NoReturn, TypeVar
+from typing import Literal, NoReturn, Protocol, Self, TypeVar, cast, get_args, overload
 
 from .client import Bot, ResponseError, _check_download_parameters, _checked_download_target
+from .message_handle import MessageHandle
+from .models import Chat, Message, _MediaKind, _is_telegram_bot
 
 
 FileDownloadBatchPhase = Literal["idle", "checking", "saving", "complete", "rejected", "uncertain"]
 _Row = tuple[str, Path | str, int]
 _RowT = TypeVar("_RowT", bound=_Row)
+_MessageRow = tuple[Message, _MediaKind, Path | str, int]
+_MessageRowT = TypeVar("_MessageRowT", bound=_MessageRow)
+_BatchT = TypeVar("_BatchT", bound="FileDownloadBatch", covariant=True)
 _Plan = tuple[str, Path, int]
 _MAX_FILES = 32
+_MAX_PHOTO_VARIANTS = 128
+_MEDIA_KINDS = get_args(_MediaKind)
+_PLAIN_WIRE_TYPES = (type(None), bool, int, float, str, dict, list, tuple)
 _MAX_IDENTIFIER_CHARS = 1024
 _MAX_PATH_CHARS = 4096
 _MAX_TEXT_BYTES = 256 * 1024
 _MAX_SIZE = 2 ** 63 - 1
 _NATIVE_PATH = type(Path())
+
+
+class _PlannedBatchFactory(Protocol[_BatchT]):
+    def __call__(self, bot: Bot, files: list[_Row], *, max_total_size: int) -> _BatchT: ...
 
 
 def _size(value: object) -> int:
@@ -105,6 +118,71 @@ def _plan(files: object, max_total: int) -> tuple[_Plan, ...]:
     return tuple(result)
 
 
+def _plain_wire_value(value: object) -> bool:
+    return any(type(value) is native for native in _PLAIN_WIRE_TYPES)
+
+
+def _guard_media_mapping(value: object) -> None:
+    # The native inventory ignores absent/invalid ordinary JSON variants,
+    # but this factory must not invoke a custom mapping, string or object
+    # while retrieving a file ID from caller-provided native Message data.
+    if not _plain_wire_value(value):
+        raise TypeError("Message attachment metadata must use plain wire values.")
+    if type(value) is dict and (
+        any(type(key) is not str for key in value)
+        or any(not _plain_wire_value(item) for item in value.values())
+    ):
+        raise TypeError("Message attachment metadata must use plain wire values.")
+
+
+def _message_inventory(bot: Bot, message: Message) -> dict[_MediaKind, str]:
+    if type(message) is not Message:
+        raise TypeError("Download selections require native Messages.")
+    try:
+        raw, chat, source_bot = message.raw, message.chat, message._bot
+        message_id, text = message.message_id, message.text
+    except AttributeError:
+        raise ValueError("Download selections require initialized Messages.") from None
+    if source_bot is not bot:
+        raise ValueError("Download selections must belong to the same Bot.")
+    if (type(raw) is not dict or any(type(key) is not str for key in raw)
+            or type(chat) is not Chat or (text is not None and type(text) is not str)):
+        raise ValueError("Download selections require ordinary reported message metadata.")
+    reported = raw.get("chat")
+    if (type(reported) is not dict or any(type(key) is not str for key in reported)
+            or type(raw.get("message_id")) is not int or type(message_id) is not int
+            or raw["message_id"] != message_id or type(reported.get("id")) is not int):
+        raise ValueError("Download selections require consistent reported message coordinates.")
+    try:
+        if type(chat.id) is not int or chat.id != reported["id"]:
+            raise ValueError("Download selections require consistent reported chat coordinates.")
+        telegram = _is_telegram_bot(bot)
+        if "type" not in reported:
+            if telegram or chat.type is not None:
+                raise ValueError("Download selections require consistent reported chat type.")
+        else:
+            kind = reported["type"]
+            allowed = ("private", "group", "supergroup", "channel") if telegram else ("private", "group", "channel")
+            if type(kind) is not str or kind not in allowed or type(chat.type) is not str or chat.type != kind:
+                raise ValueError("Download selections require consistent reported chat type.")
+        # Use the native ordinary address validation, without sending or
+        # retaining a handle. This also rejects special Telegram contexts.
+        MessageHandle.from_message(message)
+    except AttributeError:
+        raise ValueError("Download selections require initialized Messages.") from None
+    for kind in _MEDIA_KINDS:
+        value = raw.get(kind)
+        _guard_media_mapping(value)
+        if kind == "photo" and (type(value) is list or type(value) is tuple):
+            if len(value) > _MAX_PHOTO_VARIANTS:
+                raise ValueError("Message selections cannot exceed 128 reported photo variants.")
+            for variant in value:
+                _guard_media_mapping(variant)
+        elif kind == "animation" and type(value) is dict:
+            _guard_media_mapping(value.get("thumbnail"))
+    return {item.kind: item.file_id for item in Message.inspect_media(message)}
+
+
 @dataclass(frozen=True, slots=True, init=False)
 class FileDownloadReceipt:
     """One native successful return, with the reserved maximum (not actual size)."""
@@ -185,6 +263,76 @@ class FileDownloadBatch:
         self._phase: FileDownloadBatchPhase = "idle"
         self._attempted = 0
         self._receipts: list[FileDownloadReceipt] = []
+
+    @overload
+    @classmethod
+    def from_messages(
+        cls, bot: Bot, rows: list[_MessageRow] | tuple[_MessageRow, ...], *,
+        max_total_size: int,
+    ) -> Self: ...
+
+    @overload
+    @classmethod
+    def from_messages(
+        cls, bot: Bot, rows: list[_MessageRowT] | tuple[_MessageRowT, ...], *,
+        max_total_size: int,
+    ) -> Self: ...
+
+    @classmethod
+    def from_messages(
+        cls, bot: Bot, rows: Sequence[_MessageRow], *, max_total_size: int,
+    ) -> Self:
+        """Prepare one ordered batch of explicitly selected native attachments.
+
+        Each of 1–32 plain rows is (message, kind, destination, max_size).
+        Messages must have consistent ordinary reported addresses and the
+        exact supplied Bot; kinds are photo, video, document, audio, voice,
+        animation or sticker. The existing native inventory selects the best
+        photo, and malformed/missing selected media is rejected. Up to 128
+        reported photo variants per source message are inspected. No filename,
+        file unique ID, alternative kind or access permission is inferred.
+
+        Read each source inventory once, then use the existing native batch
+        validation, path anchoring, size budgets and lexical conflict checks.
+        The resulting batch retains only its usual file IDs, paths and caps;
+        source messages are not kept. No download, target stat, directory or
+        file creation occurs here. Only a later explicit save() attempts I/O.
+        As with native media inspection, callers must not concurrently mutate
+        source metadata. Reported IDs are not proof of authorization, file
+        availability or safety.
+        """
+        if type(bot) is not Bot:
+            raise TypeError("Download selections require a native Bot.")
+        if type(rows) is not list and type(rows) is not tuple:
+            raise TypeError("Download selections must be a plain list or tuple.")
+        if not 1 <= len(rows) <= _MAX_FILES:
+            raise ValueError("Download selections require 1 to 32 rows.")
+        snapshot = tuple(rows[:_MAX_FILES + 1])
+        if not 1 <= len(snapshot) <= _MAX_FILES:
+            raise ValueError("Download selections require 1 to 32 rows.")
+        total = _size(max_total_size)
+        inventories: dict[int, dict[_MediaKind, str]] = {}
+        plan: list[_Row] = []
+        for row in snapshot:
+            if type(row) is not tuple or len(row) != 4:
+                raise TypeError("Each download selection must be a plain (message, kind, destination, max_size) tuple.")
+            message, kind, destination, limit = row
+            if type(message) is not Message:
+                raise TypeError("Download selections require native Messages.")
+            if type(kind) is not str or kind not in _MEDIA_KINDS:
+                raise ValueError("Download selections require a supported explicit media kind.")
+            identity = id(message)
+            inventory = inventories.get(identity)
+            if inventory is None:
+                inventory = _message_inventory(bot, message)
+                inventories[identity] = inventory
+            file_id = inventory.get(cast(_MediaKind, kind))
+            if file_id is None:
+                raise ValueError("A download selection has no usable media of the requested type.")
+            plan.append((file_id, destination, limit))
+        # The generic constructor accepts this exact normalized row type.
+        # Keep normal classmethod dispatch and its keyword-only limit.
+        return cast(_PlannedBatchFactory[Self], cls)(bot, plan, max_total_size=total)
 
     @property
     def phase(self) -> FileDownloadBatchPhase:
