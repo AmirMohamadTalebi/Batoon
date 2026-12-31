@@ -79,6 +79,16 @@ def _text_problem(text: object) -> CommandTokenReason | None:
 
 def _tokenize(argument: str) -> CommandTokens:
     """Parse an already bounded, valid-Unicode raw command remainder."""
+    if type(argument) is str and "\\" not in argument and "'" not in argument and '"' not in argument:
+        # The plain path has the same Unicode whitespace rules as isspace().
+        # One extra result detects overflow without creating a list for all
+        # of the remaining words. Syntax-sensitive input stays with the lexer
+        # so invalid escapes/quotes keep their original failure precedence.
+        plain_tokens = argument.split(None, _MAX_TOKENS)
+        if len(plain_tokens) > _MAX_TOKENS:
+            return CommandTokens(None, "too_many_tokens")
+        return CommandTokens(tuple(plain_tokens), None)
+
     tokens: list[str] = []
     current: list[str] = []
     quote: str | None = None

@@ -112,6 +112,25 @@ class CommandTokensTests(unittest.IsolatedAsyncioTestCase):
         # A long command token itself consumes the total budget, not just arguments.
         self.assert_failure('/' + 'x' * 4096, "input_too_large")
 
+    def test_plain_path_whitespace_and_syntax_near_token_cap(self):
+        self.assert_tokens("/cmd برای\x1cمتن\u2028ساده\t😀\u200cنه\u0085", ("برای", "متن", "ساده", "😀\u200cنه"))
+        prefix = "/cmd " + " ".join(map(str, range(32)))
+        self.assert_tokens(prefix + "\u2029\x1c\t ", tuple(map(str, range(32))))
+        self.assert_failure(prefix + " extra", "too_many_tokens")
+        self.assert_failure(prefix + ' "unterminated', "malformed_quote")
+        self.assert_failure(prefix + r" \q", "invalid_escape")
+        self.assert_failure(prefix + " extra " + r"\q", "too_many_tokens")
+        self.assert_failure(prefix + " extra\ud800", "invalid_unicode")
+
+    def test_internal_lexer_keeps_custom_string_iteration(self):
+        from batoon.command_tokens import _tokenize
+
+        class LegacyArguments(str):
+            def __iter__(self):
+                return iter('"legacy flow"')
+
+        self.assertEqual(_tokenize(LegacyArguments("native spelling")).tokens, ("legacy flow",))
+
     def test_result_immutable_repr_neutral_and_old_integer_or_raw_helpers_unchanged(self):
         msg = self.message('/cmd "synthetic-private-marker" ""')
         result = msg.command_tokens()
