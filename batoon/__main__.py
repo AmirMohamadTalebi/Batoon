@@ -186,6 +186,7 @@ _PROJECT_CHECK_GUIDE = """\
 
 اگر محیط مجازی جای دیگری است، مسیر پایتون را مثل فرمان‌های بالا اصلاح کنید. نتیجهٔ سالم فقط چیدمان فایل‌ها را تأیید می‌کند، نه صحت کد یا توکن.
 اگر هنگام import خطا می‌گیرید، به همان فرمان‌های بالا گزینه‌های `--check-import-shadowing --check-httpx-shadowing` را اضافه کنید. فقط نام‌های ثابت `batoon.py`، `batoon/__init__.py`، `httpx.py` و `httpx/__init__.py` در پوشهٔ پروژه از نظر احتمال تداخل یا وضعیت نامطمئن بررسی می‌شوند؛ هیچ ماژول محلی import نمی‌شود و نتیجهٔ سالم، مسیر واقعی import را تضمین نمی‌کند.
+برای بررسی شش نام رایج کتابخانهٔ استاندارد پایتون نیز `--check-stdlib-shadowing` را اضافه کنید: asyncio، json، typing، logging، unittest و pathlib. فقط فایل .py و پوشهٔ دارای __init__.py با همین نام‌های ثابت در ریشهٔ پروژه بررسی می‌شوند؛ رفتار بزرگی/کوچکی حروف به فایل‌سیستم بستگی دارد. این بررسی فقط احتمال تداخل را نشان می‌دهد، نه مسیر واقعی import.
 """
 
 _SQLITE_GUIDE = """\
@@ -405,10 +406,21 @@ def _layout_status(path: Path, *, directory: bool = False) -> str:
     return "present" if entry.st_size else "empty"
 
 
+_ShadowName = Literal["batoon", "httpx", "asyncio", "json", "typing", "logging", "unittest", "pathlib"]
+_STDLIB_SHADOW_NAMES: tuple[_ShadowName, ...] = (
+    "asyncio", "json", "typing", "logging", "unittest", "pathlib",
+)
+
+
 class _ShadowReport(TypedDict):
     ok: bool
     package_directory: str
     candidates: dict[str, str]
+
+
+class _StdlibShadowReport(TypedDict):
+    ok: bool
+    modules: dict[str, _ShadowReport]
 
 
 def _shadow_candidate(path: Path) -> str:
@@ -418,7 +430,7 @@ def _shadow_candidate(path: Path) -> str:
 
 
 def _import_shadowing(
-    path: Path, directory: str, *, name: Literal["batoon", "httpx"] = "batoon",
+    path: Path, directory: str, *, name: _ShadowName = "batoon",
 ) -> _ShadowReport:
     package_directory = "not_checked"
     module = package = "not_checked"
@@ -436,6 +448,11 @@ def _import_shadowing(
         "package_directory": package_directory,
         "candidates": {f"{name}.py": module, f"{name}/__init__.py": package},
     }
+
+
+def _stdlib_shadowing(path: Path, directory: str) -> _StdlibShadowReport:
+    modules: dict[str, _ShadowReport] = {name: _import_shadowing(path, directory, name=name) for name in _STDLIB_SHADOW_NAMES}
+    return {"ok": all(report["ok"] for report in modules.values()), "modules": modules}
 
 
 # Opt-in starter syntax inspection. Keep the default layout check metadata-only.
@@ -638,7 +655,7 @@ def _starter_syntax_report(
 def _project_check(
     path: Path, *, require_test: bool, as_json: bool, check_import_shadowing: bool = False,
     require_webhook_example: bool = False, check_syntax: bool = False,
-    check_httpx_shadowing: bool = False,
+    check_httpx_shadowing: bool = False, check_stdlib_shadowing: bool = False,
 ) -> int:
     # Only the opt-in source mode captures the original directory identity.
     expected_root: os.stat_result | None = None
@@ -666,6 +683,7 @@ def _project_check(
         layout_ok = layout_ok and files["test_webhook_example.py"] in {"present", "missing"}
     shadow = _import_shadowing(path, directory) if check_import_shadowing else None
     httpx_shadow = _import_shadowing(path, directory, name="httpx") if check_httpx_shadowing else None
+    stdlib_shadow = _stdlib_shadowing(path, directory) if check_stdlib_shadowing else None
     syntax = _starter_syntax_report(path, directory, files, required, expected_root) if check_syntax else None
     if as_json:
         report: dict[str, object] = {
@@ -679,6 +697,8 @@ def _project_check(
             report["import_shadowing"] = shadow
         if httpx_shadow is not None:
             report["httpx_shadowing"] = httpx_shadow
+        if stdlib_shadow is not None:
+            report["stdlib_shadowing"] = stdlib_shadow
         if syntax is not None:
             report["syntax_check"] = syntax
         print(json.dumps(report))
@@ -716,13 +736,25 @@ def _project_check(
             print("Use isolated Python (-I) to run this check without relying on local imports.")
             if not httpx_shadow["ok"]:
                 print("Inspect potential or uncertain HTTPX-named entries before running the bot.")
+        if stdlib_shadow is not None:
+            print("Standard library shadowing: " + ("no checked candidate found" if stdlib_shadow["ok"] else "needs attention"))
+            for module_name, details in stdlib_shadow["modules"].items():
+                print(f"{module_name} directory: {details['package_directory']}")
+                for name, status in details["candidates"].items():
+                    print(f"{name}: {status}")
+            print("Only six fixed lowercase module/source-package names at the project root were checked.")
+            print("Filesystem case behavior may vary. Python import resolution was not tested.")
+            print("Use isolated Python (-I) to run this check without relying on local imports.")
+            if not stdlib_shadow["ok"]:
+                print("Inspect possible or uncertain standard-library-named entries before running the bot or tests.")
         if directory != "present":
             print("Next: open or select the actual starter directory and check its path and permissions.")
         elif not layout_ok:
             print("Next: restore missing, empty or unavailable files from your backup; check file types and permissions.")
             print("If you need a new starter, use init with a new directory rather than replacing your existing project.")
         elif ((shadow is not None and not shadow["ok"])
-              or (httpx_shadow is not None and not httpx_shadow["ok"])):
+              or (httpx_shadow is not None and not httpx_shadow["ok"])
+              or (stdlib_shadow is not None and not stdlib_shadow["ok"])):
             print("Next: resolve the possible local import collision or check unavailable entry types and permissions.")
         elif syntax is not None and not syntax["ok"]:
             print("Next: inspect the reported source position or file status in your editor. Syntax checking does not validate bot behavior or credentials.")
@@ -732,6 +764,7 @@ def _project_check(
             print("Next: follow README.md for offline testing or setup. Layout status does not validate bot code.")
     return 0 if (layout_ok and (shadow is None or shadow["ok"])
                  and (httpx_shadow is None or httpx_shadow["ok"])
+                 and (stdlib_shadow is None or stdlib_shadow["ok"])
                  and (syntax is None or syntax["ok"])) else 1
 
 
@@ -934,6 +967,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                                help="inspect two known Batoon-named entries without importing them")
     project_check.add_argument("--check-httpx-shadowing", action="store_true",
                                help="inspect two known HTTPX-named entries without importing them")
+    project_check.add_argument("--check-stdlib-shadowing", action="store_true",
+                               help="inspect six fixed standard library source-module/package names without importing them")
     project_check.add_argument("--check-syntax", action="store_true",
                                help="check fixed UTF-8 starter Python files in memory, without executing them")
     project_check.add_argument("--json", action="store_true", help="print machine-readable status only")
@@ -1018,6 +1053,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command == "project-check":
         if not args.directory.strip() or "\0" in args.directory:
             project_check.error("supply a valid project directory")
+        if args.check_stdlib_shadowing:
+            return _project_check(Path(args.directory), require_test=args.with_test, as_json=args.json,
+                                  check_import_shadowing=args.check_import_shadowing,
+                                  require_webhook_example=args.with_webhook_example,
+                                  check_syntax=args.check_syntax, check_httpx_shadowing=args.check_httpx_shadowing,
+                                  check_stdlib_shadowing=True)
         if args.check_httpx_shadowing:
             return _project_check(Path(args.directory), require_test=args.with_test, as_json=args.json,
                                   check_import_shadowing=args.check_import_shadowing,
