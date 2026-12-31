@@ -15,6 +15,7 @@ from ._phone_text import _normalize_phone_number
 from .command_tokens import CommandTokens, _text_problem, _tokenize
 from .keyboard import InlineKeyboard, ReplyKeyboardMarkup, ReplyKeyboardRemove, callback_int, callback_value
 from .web_app_json import WebAppJSONResult, _parse_web_app_json
+from .telegram_link_preview import TelegramLinkPreviewOptions
 
 if TYPE_CHECKING:
     from .client import Bot, ChatAction
@@ -2419,6 +2420,19 @@ class Message:
         This convenience does not change entity coordinates or command routing.
         """
         return self.text if isinstance(self.text, str) else self.caption
+
+    @property
+    def link_preview_options(self) -> TelegramLinkPreviewOptions | None:
+        """Read reported Telegram text link-preview options without any I/O.
+
+        Missing or malformed objects, non-text messages and Bale return None.
+        Explicit empty metadata has unknown fields, not inferred defaults.
+        This does not verify whether a preview was displayed or visit its URL.
+        """
+        telegram, raw = _telegram_identity_raw(self, Message)
+        if not telegram or raw is None or type(raw.get("text")) is not str:
+            return None
+        return TelegramLinkPreviewOptions._from_optional_dict(raw.get("link_preview_options"))
 
     @property
     def entities(self) -> tuple[MessageEntity, ...]:

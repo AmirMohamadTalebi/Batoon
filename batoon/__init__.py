@@ -25,6 +25,7 @@ from .client import (
 from .bot_profile_snapshot import BotProfileSnapshot
 from .chat_menu_button import ChatMenuButton
 from .chat_default_permissions import TelegramChatDefaultPermissions
+from .telegram_link_preview import TelegramLinkPreviewOptions
 from .keyboard import (
     ButtonStyle, InlineButton, InlineKeyboard, InlineRow, KeyboardButton,
     ReplyKeyboardMarkup, ReplyKeyboardRemove,
@@ -92,6 +93,7 @@ __all__ = [
     "TextMetrics", "measure_text", "truncate_text",
     "BotProfileSnapshot", "CommandMenuDiff", "CommandTokens", "CommandOptions", "CommandOptionsResult",
     "ChatMenuButton", "TelegramChatDefaultPermissions",
+    "TelegramLinkPreviewOptions",
     "CommandArguments", "CommandArgumentsResult",
     "AlbumPhoto", "AlbumVideo", "AlbumDocument", "AlbumAudio",
     "APIError", "App", "BatoonError", "Bot", "BotCommand", "BotSetupField", "BotSetupReport", "ButtonStyle", "CallbackQuery", "Chat", "ChatAction",
