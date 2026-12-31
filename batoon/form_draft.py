@@ -297,6 +297,58 @@ class FormDraft:
         object.__setattr__(draft, "_bytes", total)
         return FormDraftStep._create(draft, None, None)
 
+    def submit_many(self, values: dict[str, _RawT]) -> FormDraftStep:
+        """Atomically submit raw answers for a consecutive prefix of remaining fields.
+
+        Supply between one and 32 answers in a plain dictionary. Its exact keys
+        must be the next unfilled fields, with no omissions, regardless of the
+        dictionary's order. Validate in schema order using the same rules and
+        canonical byte budget as submit(). Invalid input or a budget failure
+        identifies the first rejected field without returning a partial draft.
+        A complete draft returns reason="complete". A successful batch returns
+        a new draft and key=None, preserving all previously accepted answers.
+
+        This does not infer cross-field dependencies, authorize the sender,
+        persist anything, or perform I/O. Use revise_many() for corrections.
+        """
+        if type(values) is not dict:
+            raise TypeError("FormDraft submissions must be a plain dictionary.")
+        count = len(values)
+        if not 1 <= count <= 32:
+            raise ValueError("FormDraft submissions require between one and 32 answers.")
+        index = len(self._values)
+        if index == len(self._schema._fields):
+            return FormDraftStep._create(None, None, "complete")
+        remaining = self._schema._fields[index:index + count]
+        if len(remaining) != count:
+            raise ValueError("FormDraft submissions must match the next unfilled fields.")
+        expected = {key for key, _ in remaining}
+        supplied: dict[str, object] = {}
+        for raw_key, raw_value in values.items():
+            key, _ = _key(raw_key)
+            if key not in expected or key in supplied:
+                raise ValueError("FormDraft submissions must match the next unfilled fields.")
+            supplied[key] = raw_value
+        if supplied.keys() != expected:
+            raise ValueError("FormDraft submissions must match the next unfilled fields.")
+
+        total = self._bytes
+        accepted: list[tuple[str, _Value]] = []
+        for key, rule in remaining:
+            parsed = rule.parse(supplied[key])
+            canonical = parsed.value
+            if not parsed.ok or canonical is None:
+                return FormDraftStep._create(None, key, "invalid_input", parsed.reason)
+            total += len(key.encode("utf-8")) + len(str(canonical).encode("utf-8"))
+            if total > _MAX_BYTES:
+                return FormDraftStep._create(None, key, "draft_too_large")
+            accepted.append((key, canonical))
+        draft = object.__new__(FormDraft)
+        object.__setattr__(draft, "_schema", self._schema)
+        object.__setattr__(draft, "_values", (*self._values, *accepted))
+        object.__setattr__(draft, "_bytes", total)
+        return FormDraftStep._create(draft, None, None)
+
     def submit(self, value: object) -> FormDraftStep:
         index = len(self._values)
         if index == len(self._schema._fields):

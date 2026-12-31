@@ -1009,6 +1009,9 @@ async def use_form_draft(schema: bt.FormSchema, state: bt.BoundState) -> None:
     assert_type(draft.next_key, str | None)
     assert_type(draft.complete, bool)
     step = assert_type(draft.submit("message"), bt.FormDraftStep)
+    answers: dict[str, str] = {"quantity": "2", "date": "2027-01-02"}
+    batch = assert_type(draft.submit_many(answers), bt.FormDraftStep)
+    assert_type(batch.draft, bt.FormDraft | None)
     assert_type(step.draft, bt.FormDraft | None)
     if step.draft is not None:
         await state.update_data(step.draft.values, expected="collect")
