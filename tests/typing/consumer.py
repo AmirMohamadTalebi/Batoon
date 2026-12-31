@@ -1191,3 +1191,13 @@ def use_caption_command_filter_spec() -> None:
     spec = assert_type(bt.FilterSpec.caption_command("upload", username="MyBot"), bt.FilterSpec)
     assert_type(spec.compile(), bt.filters.MessageFilter)
     assert_type(bt.FilterSpec.caption_command("upload"), bt.FilterSpec)
+
+
+async def use_telegram_user_profile_photos(bot: bt.Bot) -> None:
+    page = assert_type(await bot.get_user_profile_photos(42, offset=0, limit=10), bt.UserProfilePhotos)
+    assert_type(page.total_count, int)
+    assert_type(page.photos, tuple[tuple[bt.PhotoSize, ...], ...])
+    for group in page.photos:
+        if group:
+            assert_type(group[0].file_id, str)
+            assert_type(group[0].file_size, int | None)

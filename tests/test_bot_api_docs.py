@@ -43,6 +43,7 @@ HELPERS = {
     "decline_chat_join_request": "bot.decline_chat_join_request",
     "restrict_chat_member": "bot.restrict_chat_member",
     "edit_chat_invite_link": "bot.edit_chat_invite_link",
+    "get_user_profile_photos": "bot.get_user_profile_photos",  # Telegram-only.
     "download_file": "bot.download_file",
     "download_chat_photo": "bot.download_chat_photo",
     "unpin_latest_chat_message": "bot.unpin_latest_chat_message",

@@ -22,7 +22,7 @@ import httpx
 from ._upload import _open_upload_stream
 from .keyboard import InlineKeyboard, ReplyKeyboardMarkup, ReplyKeyboardRemove
 from .models import (
-    BotCommand, ChatFullInfo, ChatMember, ChatPhoto, File, ForumTopic, Message, Poll, ReactionType, Transaction, Update, User, WalletTransaction, WebhookInfo,
+    BotCommand, ChatFullInfo, ChatMember, ChatPhoto, File, ForumTopic, Message, Poll, ReactionType, Transaction, Update, User, UserProfilePhotos, WalletTransaction, WebhookInfo, PhotoSize,
     _TELEGRAM_DICE_MAX, _TELEGRAM_REACTION_EMOJI, _check_bound_telegram_context_params,
     _is_http_file_url, _ordinary_telegram_context, _raw_update_problem,
 )
@@ -1615,6 +1615,63 @@ class Bot:
         if transaction is None or transaction.id != transaction_id:
             raise ResponseError("inquireTransaction did not return the requested transaction.")
         return transaction
+
+    async def get_user_profile_photos(
+        self, user_id: int, *, offset: int | None = None, limit: int | None = None,
+    ) -> UserProfilePhotos:
+        """Read one Telegram profile-photo metadata page without downloading a file.
+
+        The reported total and groups of up to four photo sizes preserve the
+        response's order, including empty groups with no available sizes.
+        Neither the user's identity nor the current profile
+        photo is independently verified; the page can be shorter than limit.
+        """
+        if _webhook_platform(self) != "telegram":
+            raise ValueError("get_user_profile_photos is available only for Telegram.")
+        _check_exact_id(user_id, "user_id")
+        if not 0 < user_id < 2**52:
+            raise ValueError("user_id must be a positive Telegram user identifier.")
+        params: dict[str, Any] = {"user_id": user_id}
+        if offset is not None:
+            _check_exact_id(offset, "offset")
+            if not 0 <= offset < 2**63:
+                raise ValueError("offset must be a non-negative signed 64-bit integer.")
+            params["offset"] = offset
+        if limit is not None:
+            _check_exact_id(limit, "limit")
+            if not 1 <= limit <= 100:
+                raise ValueError("limit must be between 1 and 100.")
+            params["limit"] = limit
+        raw = await self._private_request("getUserProfilePhotos", params)
+        if type(raw) is not dict:
+            raise ResponseError("getUserProfilePhotos did not return a valid photo page.")
+        total, photos = raw.get("total_count"), raw.get("photos")
+        if (type(total) is not int or total < 0 or type(photos) is not list
+                or len(photos) > min(total, 100 if limit is None else limit)):
+            raise ResponseError("getUserProfilePhotos did not return a valid photo page.")
+        groups = []
+        for variants in photos:
+            if type(variants) is not list or len(variants) > 4:
+                raise ResponseError("getUserProfilePhotos returned an invalid photo group.")
+            parsed = []
+            for variant in variants:
+                if type(variant) is not dict:
+                    raise ResponseError("getUserProfilePhotos returned an invalid photo size.")
+                file_id, unique = variant.get("file_id"), variant.get("file_unique_id")
+                width, height = variant.get("width"), variant.get("height")
+                size = variant.get("file_size")
+                if (
+                    type(file_id) is not str or not file_id.strip()
+                    or not _wire_unicode(file_id) or _is_http_file_url(file_id)
+                    or file_id.lstrip().casefold().startswith("attach://")
+                    or type(unique) is not str or not unique.strip() or not _wire_unicode(unique)
+                    or type(width) is not int or width <= 0 or type(height) is not int or height <= 0
+                    or ("file_size" in variant and (type(size) is not int or size < 0))
+                ):
+                    raise ResponseError("getUserProfilePhotos returned an invalid photo size.")
+                parsed.append(PhotoSize(file_id, unique, width, height, size))
+            groups.append(tuple(parsed))
+        return UserProfilePhotos(total, tuple(groups))
 
     async def get_wallet_transactions(
         self, provider_token: str, *, page_number: int | None = None, page_size: int | None = None,

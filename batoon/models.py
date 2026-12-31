@@ -1467,6 +1467,14 @@ class PhotoSize:
 
 
 @dataclass(frozen=True, slots=True)
+class UserProfilePhotos:
+    """One reported Telegram profile-photo page; empty groups have no reported sizes."""
+
+    total_count: int
+    photos: tuple[tuple[PhotoSize, ...], ...] = field(repr=False)
+
+
+@dataclass(frozen=True, slots=True)
 class File:
     file_id: str = field(repr=False)
     file_unique_id: str = field(repr=False)
