@@ -705,6 +705,33 @@ class ResponseError(BatoonError):
     """The provider returned a response outside the expected format."""
 
 
+def _file_metadata(result: object, method: str, *, exact: bool = False) -> File:
+    """Decode reported File fields; preserve the legacy getFile adapter path."""
+    if (exact and (type(result) is not dict or any(type(key) is not str for key in result))
+            or not isinstance(result, dict)):
+        raise ResponseError(f"{method} did not return file metadata.")
+    returned_id = result.get("file_id")
+    unique_id = result.get("file_unique_id")
+    if ((exact and (type(returned_id) is not str or type(unique_id) is not str))
+            or not isinstance(returned_id, str) or not isinstance(unique_id, str)
+            or not returned_id.strip() or not unique_id.strip()
+            or returned_id.lstrip().casefold().startswith("attach://")
+            or _is_http_file_url(returned_id)
+            or not _wire_unicode(returned_id) or not _wire_unicode(unique_id)):
+        raise ResponseError(f"{method} did not return the required file identifiers.")
+    size = result.get("file_size")
+    path = result.get("file_path")
+    return File(
+        file_id=returned_id,
+        file_unique_id=unique_id,
+        file_size=size if (type(size) is int and size >= 0
+                           and (not exact or size < 2**52)) else None,
+        file_path=path if ((not exact or type(path) is str) and isinstance(path, str)
+                           and _remote_file_parts(path) is not None) else None,
+        raw=result,
+    )
+
+
 def _check_sent_topic(method: str, raw: object, expected: object) -> None:
     if type(expected) is not int or not isinstance(raw, dict):
         return
@@ -2328,25 +2355,7 @@ class Bot:
     async def get_file(self, file_id: str) -> File:
         _check_download_file_id(file_id)
         result = await self._private_request("getFile", {"file_id": file_id})
-        if not isinstance(result, dict):
-            raise ResponseError("getFile did not return file metadata.")
-        returned_id = result.get("file_id")
-        unique_id = result.get("file_unique_id")
-        if (not isinstance(returned_id, str) or not isinstance(unique_id, str)
-                or not returned_id.strip() or not unique_id.strip()
-                or returned_id.lstrip().casefold().startswith("attach://")
-                or _is_http_file_url(returned_id)
-                or not _wire_unicode(returned_id) or not _wire_unicode(unique_id)):
-            raise ResponseError("getFile did not return the required file identifiers.")
-        size = result.get("file_size")
-        path = result.get("file_path")
-        return File(
-            file_id=returned_id,
-            file_unique_id=unique_id,
-            file_size=size if type(size) is int and size >= 0 else None,
-            file_path=path if isinstance(path, str) and _remote_file_parts(path) is not None else None,
-            raw=result,
-        )
+        return _file_metadata(result, "getFile")
 
     @asynccontextmanager
     async def _stream_whole_file(
@@ -3281,6 +3290,20 @@ class Bot:
                 "uploadStickerFile", params,
                 files={"sticker": (sticker.name, stream)},
             )
+
+    async def upload_sticker_file_info(self, user_id: int, sticker: Path) -> File:
+        """Explicitly upload once and validate the reported File receipt.
+
+        Uses the existing platform-specific upload (including Telegram format
+        selection), without another metadata request. A malformed receipt
+        does not mean the upload failed; never automatically replay it.
+        The reported IDs do not guarantee that the file can be reused.
+        Absent or malformed optional fields, including sizes outside the
+        provider's reported 52-bit range, remain unknown (None).
+        upload_sticker_file remains available for the unvalidated raw result.
+        """
+        result = await self.upload_sticker_file(user_id, sticker)
+        return _file_metadata(result, "uploadStickerFile", exact=True)
 
     async def create_new_sticker_set(
         self, user_id: int, name: str, title: str, stickers: Sequence[Mapping[str, Any]],

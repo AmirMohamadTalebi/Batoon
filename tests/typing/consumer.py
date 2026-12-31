@@ -1196,6 +1196,17 @@ def use_caption_command_filter_spec() -> None:
     assert_type(bt.FilterSpec.caption_command("upload"), bt.FilterSpec)
 
 
+async def use_typed_sticker_receipt(bot: bt.Bot, path: Path) -> None:
+    receipt = assert_type(await bot.upload_sticker_file_info(42, path), bt.File)
+    assert_type(receipt.file_id, str)
+    assert_type(receipt.file_unique_id, str)
+    assert_type(receipt.file_size, int | None)
+    assert_type(receipt.file_path, str | None)
+    assert_type(await bot.upload_sticker_file(42, path), Any)
+    await bot.upload_sticker_file_info("42", path)  # type: ignore[arg-type]
+    await bot.upload_sticker_file_info(42, "path")  # type: ignore[arg-type]
+
+
 async def use_telegram_user_profile_photos(bot: bt.Bot) -> None:
     page = assert_type(await bot.get_user_profile_photos(42, offset=0, limit=10), bt.UserProfilePhotos)
     assert_type(page.total_count, int)

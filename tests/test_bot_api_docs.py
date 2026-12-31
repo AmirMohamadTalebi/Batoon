@@ -30,6 +30,7 @@ HELPERS = {
     "aclose": "bot.aclose",
     "call": "bot.call",
     "get_me_user": "bot.get_me_user",
+    "upload_sticker_file_info": "bot.upload_sticker_file_info",
     "send_text": "bot.send_text",
     "send_message_draft": "bot.send_message_draft",  # Telegram-only; not a Bale API name.
     "forward_messages": "bot.forward_messages",  # Telegram-only.
