@@ -47,13 +47,15 @@ class _TextParser:
     def text(self, value: object) -> str:
         if type(value) is not str:
             raise TypeError(f"{self.label} text fields must be plain strings.")
-        if len(value) > _MAX_STRING_CHARS:
+        chars = len(value)
+        if chars > _MAX_STRING_CHARS:
             raise ValueError(f"{self.label} text exceeds its size limit.")
-        size: int | None = None
-        try:
-            size = len(value.encode("utf-8"))
-        except UnicodeError:
-            pass
+        size: int | None = chars if value.isascii() else None
+        if size is None:
+            try:
+                size = len(value.encode("utf-8"))
+            except UnicodeError:
+                pass
         if size is None or size > _MAX_STRING_BYTES:
             raise ValueError(f"{self.label} text requires bounded, valid UTF-8.")
         self.total_bytes += size

@@ -114,6 +114,34 @@ class InlineKeyboardRestoreTests(unittest.TestCase):
         self.assertNotIn(_MARKER, repr(private._rows[0]))
         self.assertNotIn(_MARKER, repr(private._rows[0].buttons[0]))
 
+    def test_native_button_hooks_and_exact_ascii_snapshot_budgets(self):
+        class CustomText(str):
+            def __len__(self):
+                raise AssertionError("validator must use the underlying string")
+
+            def isascii(self):
+                raise AssertionError("validator must not call subclass methods")
+
+            def encode(self, *args, **kwargs):
+                raise AssertionError("validator must use the underlying string")
+
+        text = CustomText("ascii label")
+        callback = CustomText("x" * 64)
+        copy = CustomText("x" * 256)
+        self.assertIs(bt.InlineButton.callback(text, callback).to_dict()["callback_data"], callback)
+        self.assertIs(bt.InlineButton.copy_text(text, copy).to_dict()["copy_text"]["text"], copy)
+        with self.assertRaisesRegex(ValueError, "valid UTF-8"):
+            bt.InlineButton.callback(text, CustomText("x\ud800"))
+        with self.assertRaisesRegex(ValueError, "exactly one action"):
+            bt.InlineButton(text, callback_data=callback, is_disabled=True)
+
+        # 128 × 4096 ASCII units exactly fill the complete snapshot budget.
+        row = [{"text": "x" * 4096, "disabled": {}}] * 4
+        exact_budget = {"inline_keyboard": [row] * 32}
+        self.assertEqual(bt.InlineKeyboard.from_dict(exact_budget).to_dict(), exact_budget)
+        with self.assertRaisesRegex(ValueError, "total UTF-8 text limit"):
+            bt.InlineKeyboard.from_dict({"inline_keyboard": [row] * 32 + [[{"text": "x", "disabled": {}}]]})
+
     def test_invalid_colliding_key_does_not_invoke_custom_equality(self):
         class Collision:
             armed = False

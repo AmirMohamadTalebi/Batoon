@@ -37,6 +37,8 @@ def _check_callback_data(data: str) -> None:
         raise TypeError("Inline callback data must be a string.")
     if not 1 <= str.__len__(data) <= _CALLBACK_DATA_MAX_BYTES:
         raise ValueError("Inline callback data must contain 1 to 64 UTF-8 bytes.")
+    if type(data) is str and data.isascii():
+        return  # Its validated character count is also its UTF-8 byte count.
     try:
         byte_size = len(str.encode(data, "utf-8"))
     except UnicodeEncodeError:
@@ -103,6 +105,8 @@ def callback_int(data: object, *, namespace: str, minimum: int, maximum: int) ->
 def _check_button_text(value: object, label: str) -> None:
     if not isinstance(value, str):
         raise TypeError(f"{label} must be a string.")
+    if type(value) is str and value.isascii():
+        return
     try:
         str.encode(value, "utf-8")
     except UnicodeEncodeError:
@@ -117,6 +121,8 @@ def _check_copy_text(value: str) -> None:
         raise TypeError("Copy text must be a string.")
     if not 1 <= str.__len__(value) <= 256:
         raise ValueError("Copy text must contain between 1 and 256 characters.")
+    if type(value) is str and value.isascii():
+        return
     try:
         str.encode(value, "utf-8")
     except UnicodeEncodeError:
@@ -142,8 +148,11 @@ class InlineButton:
         _check_button_text(self.text, "Inline button text")
         if type(self.is_disabled) is not bool:
             raise TypeError("Inline button is_disabled must be a boolean.")
-        actions = (self.callback_data, self.url, self.copy_value, self.web_app_url)
-        if sum(action is not None for action in actions) + self.is_disabled != 1:
+        actions = (
+            self.callback_data is not None, self.url is not None, self.copy_value is not None,
+            self.web_app_url is not None, self.is_disabled,
+        )
+        if sum(actions) != 1:
             raise ValueError("An inline button needs exactly one action.")
         if self.style is not None and self.style not in ("primary", "success", "danger"):
             raise ValueError("Button style must be primary, success, or danger.")
