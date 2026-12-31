@@ -25,6 +25,45 @@ def original_match(content, value, contains, starts_with, ends_with, ignore_case
 
 
 class TextFilterCasefoldTests(unittest.TestCase):
+    def test_case_sensitive_pattern_identity_and_short_circuit_order(self):
+        calls = []
+
+        class Pattern(str):
+            def casefold(self):
+                raise AssertionError("case-sensitive match must not normalize patterns")
+
+        class Content(str):
+            def __eq__(self, other):
+                calls.append(("equals", other))
+                return other is exact
+
+            def __contains__(self, other):
+                calls.append(("contains", other))
+                return other is part
+
+            def startswith(self, other):
+                calls.append(("startswith", other))
+                return other is beginning
+
+            def endswith(self, other):
+                calls.append(("endswith", other))
+                return other is ending
+
+        exact, part, beginning, ending = map(Pattern, ("abc", "b", "a", "c"))
+        for which in ("text", "caption"):
+            calls.clear()
+            msg = SimpleNamespace(**{which: Content("abc")})
+            factory = getattr(bt.filters, which)
+            self.assertTrue(factory(exact, contains=part, starts_with=beginning, ends_with=ending).matches(msg))
+            self.assertEqual([name for name, _ in calls], ["equals", "contains", "startswith", "endswith"])
+            for (_, observed), expected in zip(calls, (exact, part, beginning, ending)):
+                self.assertIs(observed, expected)
+            calls.clear()
+            distinct = Pattern("abc")
+            self.assertFalse(factory(distinct, contains=part, starts_with=beginning, ends_with=ending).matches(msg))
+            self.assertEqual(len(calls), 1)
+            self.assertIs(calls[0][1], distinct)
+
     def test_literal_differential(self):
         literals = (None, "", "Straße", "STRASSE", "İ", "i\u0307",
                     "Σ", "ς", "كتاب", "ﬃ")

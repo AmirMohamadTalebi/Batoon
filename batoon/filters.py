@@ -179,10 +179,24 @@ class _TextFilter(MessageFilter):
         if type(ignore_case) is not bool:
             raise TypeError("ignore_case must be a boolean.")
 
+        if not ignore_case:
+            def matches_literal(message: Message) -> bool:
+                content = self._get_value(message)
+                if not isinstance(content, str):
+                    return False
+                return (
+                    (value is None or content == value)
+                    and (contains is None or contains in content)
+                    and (starts_with is None or content.startswith(starts_with))
+                    and (ends_with is None or content.endswith(ends_with))
+                )
+
+            return MessageFilter(matches_literal)
+
         # Only small immutable built-in patterns can be folded eagerly. Retain
         # the originals for custom incoming content, whose folded result may
         # observe the identity or evaluation order of freshly folded patterns.
-        if ignore_case and all(
+        if all(
             pattern is None or (type(pattern) is str and len(pattern) <= 256)
             for pattern in (value, contains, starts_with, ends_with)
         ):
@@ -212,19 +226,16 @@ class _TextFilter(MessageFilter):
 
             return MessageFilter(matches_folded)
 
-        def normalize(text: str) -> str:
-            return text.casefold() if ignore_case else text
-
         def matches(message: Message) -> bool:
             content = self._get_value(message)
             if not isinstance(content, str):
                 return False
-            actual = normalize(content)
+            actual = content.casefold()
             return (
-                (value is None or actual == normalize(value))
-                and (contains is None or normalize(contains) in actual)
-                and (starts_with is None or actual.startswith(normalize(starts_with)))
-                and (ends_with is None or actual.endswith(normalize(ends_with)))
+                (value is None or actual == value.casefold())
+                and (contains is None or contains.casefold() in actual)
+                and (starts_with is None or actual.startswith(starts_with.casefold()))
+                and (ends_with is None or actual.endswith(ends_with.casefold()))
             )
 
         return MessageFilter(matches)
