@@ -1142,6 +1142,20 @@ def use_localized_multi_select(catalog: bt.LocaleCatalog) -> None:
                 bt.InlineMultiSelect)
 
 
+def use_inline_choice_pager(data: str) -> None:
+    choices: list[tuple[str, str]] = [("tea", "Tea"), ("coffee", "Coffee")]
+    pager = assert_type(bt.InlineChoicePager(
+        choices, item_namespace="product", navigation_namespace="pages", revision=1,
+    ), bt.InlineChoicePager)
+    page = assert_type(pager.page(1), bt.InlineChoicePage)
+    assert_type(page.number, int)
+    assert_type(page.item_keys, tuple[str, ...])
+    assert_type(page.keyboard(), bt.InlineKeyboard)
+    assert_type(pager.decode_navigation(data), bt.CallbackRevisionResult)
+    assert_type(pager.decode_item(data), str | None)
+    pager.page("1")  # type: ignore[arg-type]
+
+
 def use_update_batch_parser(app: bt.App) -> None:
     updates = assert_type(app.parse_update_batch([{"update_id": 1}]), tuple[bt.Update, ...])
     assert_type(updates[0].update_id, int)
