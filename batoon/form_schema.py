@@ -8,6 +8,8 @@ from .forms import (
     _MAX_CHOICES, _MAX_CLOCK_MINUTE, _MAX_DECIMAL_SCALE, _MAX_INTEGER,
 )
 
+from .state import _JSONValue
+
 _Rule = FormField[int] | FormField[str]
 _Result = FormResult[int] | FormResult[str]
 _RuleT = TypeVar("_RuleT", bound=_Rule)
@@ -107,6 +109,141 @@ def _copy_rule(rule: _Rule, *, budget: int) -> tuple[_Rule, int]:
         if size > budget:
             raise ValueError("Form schema exceeds its total configuration byte limit.")
     return FormField.choice(choices, trim=trim, persian_letters=persian_letters), size
+
+
+# Strict, public factory-style shape, deliberately independent of internal
+# ordinal/scaled-int representation. Only the explicitly enumerated factories
+# below are restored, never Python names, imports, or callbacks.
+_SNAPSHOT_FIELDS = {
+    "integer": {"minimum", "maximum", "trim"},
+    "text": {"min_length", "max_length", "trim"},
+    "choice": {"choices", "trim", "persian_letters"},
+    "iso_date": {"minimum", "maximum", "trim"},
+    "clock_time": {"minimum", "maximum", "trim"},
+    "fixed_decimal": {"minimum", "maximum", "scale", "trim"},
+    "phone_number": {"min_digits", "max_digits"},
+    "email_address": {"trim"},
+}
+
+
+def _snapshot_rule(key: str, rule: _Rule) -> dict[str, _JSONValue]:
+    kind = rule._kind
+    result: dict[str, _JSONValue] = {"key": key, "kind": kind}
+    if kind == "phone_number":
+        result.update(min_digits=rule._minimum, max_digits=rule._maximum)
+        return result
+    result["trim"] = rule._trim
+    if kind == "integer":
+        result.update(minimum=rule._minimum, maximum=rule._maximum)
+    elif kind == "text":
+        result.update(min_length=rule._minimum, max_length=rule._maximum)
+    elif kind == "choice":
+        result["choices"] = list(rule._choices)
+        result["persian_letters"] = rule._persian_letters
+    elif kind == "iso_date":
+        result.update(minimum=date.fromordinal(rule._minimum).isoformat(),
+                      maximum=date.fromordinal(rule._maximum).isoformat())
+    elif kind == "clock_time":
+        result.update(minimum=_format_clock_time(rule._minimum), maximum=_format_clock_time(rule._maximum))
+    elif kind == "fixed_decimal":
+        result.update(scale=rule._scale, minimum=_format_fixed_decimal(rule._minimum, rule._scale),
+                      maximum=_format_fixed_decimal(rule._maximum, rule._scale))
+    elif kind != "email_address":
+        raise ValueError("Unsupported form schema field kind.")
+    return result
+
+
+def _snapshot_record(raw: object, *, minimum: int, maximum: int) -> dict[str, object]:
+    if type(raw) is not dict:
+        raise TypeError("Form schema snapshot records must be plain dictionaries.")
+    if not minimum <= len(raw) <= maximum:
+        raise ValueError("Form schema snapshot record has invalid shape.")
+    record: dict[str, object] = {}
+    for key, value in raw.items():
+        if type(key) is not str:
+            raise TypeError("Form schema snapshot property names must be plain strings.")
+        if not 1 <= len(key) <= 32 or len(record) >= maximum:
+            raise ValueError("Form schema snapshot record has invalid shape.")
+        record[key] = value
+    return record
+
+
+def _snapshot_int(record: dict[str, object], name: str) -> int:
+    value = record[name]
+    if type(value) is not int:
+        raise TypeError("Form schema snapshot bounds must be plain integers.")
+    return value
+
+
+def _snapshot_text(record: dict[str, object], name: str) -> str:
+    value = record[name]
+    if type(value) is not str:
+        raise TypeError("Form schema snapshot text bounds must be plain strings.")
+    return value
+
+
+def _snapshot_bool(record: dict[str, object], name: str) -> bool:
+    value = record[name]
+    if type(value) is not bool:
+        raise TypeError("Form schema snapshot matching settings must be plain booleans.")
+    return value
+
+
+def _restore_rule(record: dict[str, object], *, key: str, kind: str, budget: int) -> tuple[_Rule, int]:
+    expected = _SNAPSHOT_FIELDS.get(kind)
+    if expected is None:
+        raise ValueError("Unsupported form schema snapshot field kind.")
+    if record.keys() != expected | {"key", "kind"}:
+        raise ValueError("Form schema snapshot field has invalid shape.")
+    size = 0
+    rule: _Rule
+    if kind == "phone_number":
+        rule = FormField.phone_number(min_digits=_snapshot_int(record, "min_digits"),
+                                      max_digits=_snapshot_int(record, "max_digits"))
+    else:
+        trim = _snapshot_bool(record, "trim")
+        if kind == "integer":
+            rule = FormField.integer(minimum=_snapshot_int(record, "minimum"),
+                                     maximum=_snapshot_int(record, "maximum"), trim=trim)
+        elif kind == "text":
+            rule = FormField.text(min_length=_snapshot_int(record, "min_length"),
+                                  max_length=_snapshot_int(record, "max_length"), trim=trim)
+        elif kind == "choice":
+            raw = record["choices"]
+            if type(raw) is not list:
+                raise TypeError("Form schema snapshot choices must be a plain list.")
+            if not 1 <= len(raw) <= _MAX_CHOICES:
+                raise ValueError("Form schema snapshot choice rule has invalid entry count.")
+            choices: list[str] = []
+            for choice in raw[:_MAX_CHOICES + 1]:
+                if type(choice) is not str:
+                    raise TypeError("Form schema snapshot choices must be plain strings.")
+                reason, count = _inspect_text(choice)
+                if reason is not None:
+                    raise ValueError("Form schema snapshot choices must contain bounded, valid text.")
+                size += count
+                if size > budget:
+                    raise ValueError("Form schema exceeds its total configuration byte limit.")
+                choices.append(choice)
+            rule = FormField.choice(choices, trim=trim,
+                                    persian_letters=_snapshot_bool(record, "persian_letters"))
+        elif kind == "iso_date":
+            rule = FormField.iso_date(minimum=_snapshot_text(record, "minimum"),
+                                      maximum=_snapshot_text(record, "maximum"), trim=trim)
+        elif kind == "clock_time":
+            rule = FormField.clock_time(minimum=_snapshot_text(record, "minimum"),
+                                        maximum=_snapshot_text(record, "maximum"), trim=trim)
+        elif kind == "fixed_decimal":
+            rule = FormField.fixed_decimal(scale=_snapshot_int(record, "scale"),
+                                           minimum=_snapshot_text(record, "minimum"),
+                                           maximum=_snapshot_text(record, "maximum"), trim=trim)
+        elif kind == "email_address":
+            rule = FormField.email_address(trim=trim)
+        else:
+            raise ValueError("Unsupported form schema snapshot field kind.")
+    if _snapshot_rule(key, rule) != record:
+        raise ValueError("Form schema snapshot field configuration must be canonical.")
+    return rule, size
 
 
 _IssueKind = Literal["missing", "invalid", "unknown"]
@@ -278,6 +415,60 @@ class FormSchema:
             total += size
             copied.append((key, detached))
         object.__setattr__(self, "_fields", tuple(copied))
+
+    def to_dict(self) -> dict[str, _JSONValue]:
+        """Return fresh version-1 JSON-compatible configured validation rules.
+
+        Field order is retained in an explicit list. Bounds are canonical
+        factory arguments, not internal ordinal or scaled integer storage.
+        Configured keys and choices are explicit; no submitted answers, I/O,
+        persistence or arbitrary callable behavior is included.
+        """
+        fields: list[_JSONValue] = [_snapshot_rule(key, rule) for key, rule in self._fields]
+        return {"schema_version": 1, "fields": fields}
+
+    @classmethod
+    def from_dict(cls, payload: object) -> Self:
+        """Rebuild exact version-1 rules through their supported factories.
+
+        Reject unknown properties/kinds, noncanonical bounds, duplicate keys
+        and unsupported versions. Existing count and configuration-byte limits
+        apply. No code evaluation or automatic storage occurs.
+        """
+        record = _snapshot_record(payload, minimum=2, maximum=2)
+        if record.keys() != {"schema_version", "fields"}:
+            raise ValueError("Form schema snapshot requires exactly its supported fields.")
+        version = record["schema_version"]
+        if type(version) is not int:
+            raise TypeError("Form schema snapshot version must be a plain integer.")
+        if version != 1:
+            raise ValueError("Unsupported form schema snapshot version.")
+        raw_fields = record["fields"]
+        if type(raw_fields) is not list:
+            raise TypeError("Form schema snapshot fields must be a plain list.")
+        if not 1 <= len(raw_fields) <= _MAX_FIELDS:
+            raise ValueError("Form schema requires between 1 and 32 fields.")
+        total = 0
+        fields: dict[str, _Rule] = {}
+        for raw in raw_fields[:_MAX_FIELDS + 1]:
+            config = _snapshot_record(raw, minimum=3, maximum=6)
+            if "key" not in config or "kind" not in config:
+                raise ValueError("Form schema snapshot field has invalid shape.")
+            key, size = _key(config["key"])
+            if key in fields:
+                raise ValueError("Form schema snapshot keys must be unique.")
+            total += size
+            if total > _MAX_CONFIG_BYTES:
+                raise ValueError("Form schema exceeds its total configuration byte limit.")
+            kind = config["kind"]
+            if type(kind) is not str:
+                raise TypeError("Form schema snapshot field kind must be a plain string.")
+            if len(kind) > 32:
+                raise ValueError("Unsupported form schema snapshot field kind.")
+            rule, size = _restore_rule(config, key=key, kind=kind, budget=_MAX_CONFIG_BYTES - total)
+            total += size
+            fields[key] = rule
+        return cls(fields)
 
     def validate(self, values: dict[str, _RawT]) -> FormSchemaResult:
         """Independently validate supplied known fields in configured order.

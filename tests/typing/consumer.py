@@ -624,6 +624,16 @@ def use_rename_callbacks(menu: bt.InlineKeyboard, labels: dict[str, str]) -> Non
     assert_type(menu.rename_callbacks(labels), bt.InlineKeyboard)
 
 
+async def use_form_schema_snapshot(schema: bt.FormSchema, state: bt.BoundState) -> None:
+    from batoon.state import _JSONValue
+    saved = assert_type(schema.to_dict(), dict[str, _JSONValue])
+    restored = assert_type(bt.FormSchema.from_dict(saved), bt.FormSchema)
+    assert_type(bt.FormDraft(restored), bt.FormDraft)
+    await state.set("collect", data={"schema": saved})
+    class CustomSchema(bt.FormSchema):
+        pass
+    assert_type(CustomSchema.from_dict(saved), CustomSchema)
+
 def use_partial_form(schema: bt.FormSchema, patch: dict[str, str]) -> None:
     result = schema.validate_partial(patch)
     assert_type(result, bt.FormSchemaResult)
