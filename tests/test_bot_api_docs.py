@@ -87,9 +87,9 @@ class BotApiReferenceTest(unittest.TestCase):
             api_name(name): (name, node) for name, node in bot.items()
             if not name.startswith("_") and name not in HELPERS
         }
-        self.assertEqual(len(direct), 61)
-        self.assertEqual(len(official), 65)
-        self.assertEqual(len(parsed), 65 + len(HELPERS))  # Detect duplicate rows.
+        self.assertEqual(len(direct), 62)
+        self.assertEqual(len(official), 66)
+        self.assertEqual(len(parsed), 66 + len(HELPERS))  # Detect duplicate rows.
         self.assertEqual(set(official), set(direct) | set(MODEL_WRAPPERS))
         self.assertEqual(set(helpers), set(HELPERS.values()))
 

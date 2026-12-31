@@ -31,7 +31,7 @@ from .models import (
     ForwardOrigin, MessageEntity, ReplyQuoteInfo,
     Invoice, PreCheckoutQuery, SuccessfulPayment, Transaction,
     Contact, Location, Dice, Poll, PollOption, PollAnswer, InlineQuery, ChosenInlineResult, ReactionType, MessageReactionChange, ReactionCount, MessageReactionCounts, MessageGenerationStopped, WebAppData,
-    ForumTopic, ForumTopicCreated, MediaAttachmentInfo, Message, PhotoSize, Update, UpdateContext, User, Video, WebhookDeliveryReport, WebhookInfo,
+    ForumTopic, ForumTopicCreated, MediaAttachmentInfo, Message, PhotoSize, Update, UpdateContext, User, Video, WebhookDeliveryReport, WalletTransaction, WebhookInfo,
 )
 from .invoices import LabeledPrice
 from .message_handle import MessageHandle
@@ -94,5 +94,5 @@ __all__ = [
     "BoundState", "ConversationState", "InspectingStateStore", "ConditionalClearStateStore", "MergingTransitionStateStore", "MatchingTransitionStateStore", "MatchingUpdateStateStore", "MatchingClearStateStore", "RevisionedDraft", "RevisionedDraftStateStore", "RevisingDraftStateStore", "PruningTransitionStateStore", "RemovingStateStore", "UpdatingStateStore", "MemoryStateStore", "SQLiteStateStore", "StateStore", "TakenStateData", "TakingTransitionStateStore", "TransitionStateStore",
     "Contact", "Location", "Dice", "Poll", "PollOption", "PollAnswer", "InlineQuery", "ChosenInlineResult", "InlineArticle", "ReactionType", "MessageReactionChange", "ReactionCount", "MessageReactionCounts", "MessageGenerationStopped", "WebAppData",
     "PhotoSize", "ReplyKeyboardMarkup", "ReplyKeyboardRemove", "ResponseError", "Router", "RouterIncludeConflict", "SQLiteOffsetStore", "Update", "UpdateContext", "User",
-    "Video", "WebhookDeliveryReport", "WebhookInfo", "filters", "run_polling", "start_polling",
+    "Video", "WebhookDeliveryReport", "WalletTransaction", "WebhookInfo", "filters", "run_polling", "start_polling",
 ]

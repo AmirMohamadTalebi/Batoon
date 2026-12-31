@@ -1402,6 +1402,32 @@ class Transaction:
         return cls(d["id"], d["status"], d["userID"], d["amount"], d["createdAt"], d)
 
 
+@dataclass(frozen=True, slots=True, repr=False)
+class WalletTransaction:
+    """A reported Bale wallet ledger record (currency IRR, date in Unix milliseconds)."""
+
+    amount: int
+    transaction_type: int
+    date: int
+    approval_code: int
+    credit_debit: Literal[0, 1] | None = None
+
+    @classmethod
+    def _from_optional_dict(cls, value: object) -> Self | None:
+        if type(value) is not dict:
+            return None
+        amount, kind = value.get("amount"), value.get("transaction_type")
+        date, code = value.get("date"), value.get("approval_code")
+        if (type(amount) is not int or type(kind) is not int or type(date) is not int
+                or date < 0 or type(code) is not int):
+            return None
+        flag = value.get("creditDebit")
+        if "creditDebit" in value and (type(flag) is not int or flag not in (0, 1)):
+            return None
+        direction: Literal[0, 1] | None = 0 if flag == 0 else 1 if flag == 1 else None
+        return cls(amount, kind, date, code, direction)
+
+
 def _entity_data(value: object) -> dict[str, Any] | None:
     return value if isinstance(value, dict) and type(value.get("id")) is int else None
 

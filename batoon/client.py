@@ -22,7 +22,7 @@ import httpx
 from ._upload import _open_upload_stream
 from .keyboard import InlineKeyboard, ReplyKeyboardMarkup, ReplyKeyboardRemove
 from .models import (
-    BotCommand, ChatFullInfo, ChatMember, ChatPhoto, File, ForumTopic, Message, Poll, ReactionType, Transaction, Update, User, WebhookInfo,
+    BotCommand, ChatFullInfo, ChatMember, ChatPhoto, File, ForumTopic, Message, Poll, ReactionType, Transaction, Update, User, WalletTransaction, WebhookInfo,
     _TELEGRAM_DICE_MAX, _TELEGRAM_REACTION_EMOJI, _check_bound_telegram_context_params,
     _is_http_file_url, _ordinary_telegram_context, _raw_update_problem,
 )
@@ -1615,6 +1615,54 @@ class Bot:
         if transaction is None or transaction.id != transaction_id:
             raise ResponseError("inquireTransaction did not return the requested transaction.")
         return transaction
+
+    async def get_wallet_transactions(
+        self, provider_token: str, *, page_number: int | None = None, page_size: int | None = None,
+        from_date: int | None = None, to_date: int | None = None,
+    ) -> list[WalletTransaction]:
+        """Read one Bale wallet ledger page without changing any balance or transaction.
+
+        Use the separate wallet payment token. Omitted pagination uses the
+        service defaults (page 1, 50 records). Pass both date bounds in Unix
+        milliseconds or neither. The response is not a complete history;
+        no further page or financial action is requested automatically.
+        """
+        if _webhook_platform(self) != "bale":
+            raise ValueError("get_wallet_transactions is available only for Bale.")
+        if type(provider_token) is not str:
+            raise TypeError("provider_token must be a string.")
+        _text(provider_token, "provider_token")
+        if provider_token != provider_token.strip() or provider_token == getattr(self, "_token", None):
+            raise ValueError("Provide a separate wallet payment token without surrounding whitespace.")
+
+        params: dict[str, Any] = {"provider_token": provider_token}
+        for name, value in (("page_number", page_number), ("page_size", page_size)):
+            if value is not None:
+                _check_exact_id(value, name)
+                if not 1 <= value <= 100:
+                    raise ValueError(f"{name} must be between 1 and 100.")
+                params[name] = value
+        if (from_date is None) != (to_date is None):
+            raise ValueError("Supply both from_date and to_date in Unix milliseconds, or neither.")
+        if from_date is not None and to_date is not None:
+            _check_exact_id(from_date, "from_date")
+            _check_exact_id(to_date, "to_date")
+            if not 0 <= from_date <= to_date < 2**63:
+                raise ValueError("Use nonnegative, ordered Unix millisecond date bounds.")
+            params.update(from_date=from_date, to_date=to_date)
+
+        result = await self._private_request("getWalletTransactions", params)
+        rows = result.get("records") if type(result) is dict else None
+        limit = 50 if page_size is None else page_size
+        if type(rows) is not list or len(rows) > limit:
+            raise ResponseError("getWalletTransactions did not return a valid record page.")
+        parsed = []
+        for row in rows:
+            record = WalletTransaction._from_optional_dict(row)
+            if record is None:
+                raise ResponseError("getWalletTransactions returned a malformed wallet record.")
+            parsed.append(record)
+        return parsed
 
     async def get_chat(self, chat_id: int | str) -> ChatFullInfo:
         _check_native_telegram_chat_target(self, chat_id)
