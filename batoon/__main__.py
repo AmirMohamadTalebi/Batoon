@@ -533,6 +533,7 @@ def _stdlib_shadowing(path: Path, directory: str) -> _StdlibShadowReport:
 
 
 # Opt-in starter syntax inspection. Keep the default layout check metadata-only.
+_STARTER_WINDOWS = os.name == "nt"
 _STARTER_SOURCE_MAX_BYTES = 256 * 1024
 _STARTER_CODING_COOKIE = re.compile(br"^[ \t\f]*#.*?coding[:=][ \t]*([-\w.]+)")
 _STARTER_BLANK_LINE = re.compile(br"^[ \t\f]*(?:[#\r\n]|$)")
@@ -568,10 +569,25 @@ def _same_entry(left: os.stat_result, right: os.stat_result, *, directory: bool 
     )
 
 
-def _same_source(left: os.stat_result, right: os.stat_result) -> bool:
-    return _same_entry(left, right) and (
-        left.st_size, left.st_mtime_ns, left.st_ctime_ns
-    ) == (right.st_size, right.st_mtime_ns, right.st_ctime_ns)
+def _same_source(left: os.stat_result, right: os.stat_result, *, cross_view: bool = False) -> bool:
+    if not _same_entry(left, right) or (
+        left.st_size, left.st_mtime_ns
+    ) != (right.st_size, right.st_mtime_ns):
+        return False
+    if _STARTER_WINDOWS:
+        # On Windows (CPython 3.12+), path lstat and descriptor fstat can
+        # expose different meanings of ctime for the very same file.
+        # Compare their common creation timestamp exactly; still compare
+        # ctime independently within each view before/after the read.
+        left_birth = getattr(left, "st_birthtime_ns", None)
+        right_birth = getattr(right, "st_birthtime_ns", None)
+        if left_birth is not None or right_birth is not None:
+            if not (type(left_birth) is int and type(right_birth) is int and left_birth == right_birth):
+                return False
+            if cross_view:
+                return True
+        # Older Windows Python has no birthtime_ns; retain the old check.
+    return left.st_ctime_ns == right.st_ctime_ns
 
 
 def _starter_source_snapshot(
@@ -614,8 +630,10 @@ def _starter_source_snapshot(
                 return None, "not_regular"
             # Check the directory and actual file identity before reading
             # any bytes, including on platforms without O_NOFOLLOW.
-            if not (_same_source(before, opened) and root_unchanged()
-                    and _same_source(opened, entry())):
+            if not (_same_source(before, opened, cross_view=True) and root_unchanged()):
+                return None, "changed"
+            current = entry()
+            if not (_same_source(before, current) and _same_source(opened, current, cross_view=True)):
                 return None, "changed"
             data = bytearray()
             while len(data) <= _STARTER_SOURCE_MAX_BYTES:
@@ -629,7 +647,10 @@ def _starter_source_snapshot(
             if len(data) > _STARTER_SOURCE_MAX_BYTES:
                 return None, "too_large"
             if (len(data) != opened.st_size or not _same_source(opened, os.fstat(fd))
-                    or not root_unchanged() or not _same_source(opened, entry())):
+                    or not root_unchanged()):
+                return None, "changed"
+            current = entry()
+            if not (_same_source(before, current) and _same_source(opened, current, cross_view=True)):
                 return None, "changed"
             return bytes(data), "present"
         finally:
