@@ -3006,22 +3006,28 @@ class Message:
     async def unpin(self) -> bool:
         return await self._bot.unpin_chat_message(self._numeric_chat_id(), self._numeric_message_id())
 
-    async def forward_to(self, chat_id: int | str, *, message_thread_id: int | None = None) -> Message:
+    async def forward_to(
+        self, chat_id: int | str, *, message_thread_id: int | None = None,
+        disable_notification: bool | None = None, protect_content: bool | None = None,
+    ) -> Message:
         """Forward to the requested chat; an explicit destination topic is Telegram-only."""
-        from .client import _transfer_topic_params
+        from .client import _single_transfer_options
 
         return await self._bot.forward_message(
             chat_id, self._numeric_chat_id(), self._numeric_message_id(),
-            **_transfer_topic_params(self._bot, message_thread_id),
+            **_single_transfer_options(self._bot, message_thread_id, disable_notification, protect_content),
         )
 
-    async def copy_to(self, chat_id: int | str, *, message_thread_id: int | None = None) -> int:
+    async def copy_to(
+        self, chat_id: int | str, *, message_thread_id: int | None = None,
+        disable_notification: bool | None = None, protect_content: bool | None = None,
+    ) -> int:
         """Copy to the requested chat or explicit Telegram destination topic."""
-        from .client import _transfer_topic_params
+        from .client import _single_transfer_options
 
         return await self._bot.copy_message(
             chat_id, self._numeric_chat_id(), self._numeric_message_id(),
-            **_transfer_topic_params(self._bot, message_thread_id),
+            **_single_transfer_options(self._bot, message_thread_id, disable_notification, protect_content),
         )
 
     async def answer(self, text: str, **params: Any) -> Self:

@@ -8,7 +8,8 @@ from pathlib import Path
 from typing import Any, Literal, Self, NoReturn
 
 from .album import AlbumPhoto, AlbumVideo
-from .client import Bot, ResponseError, _check_file_reference, _check_sent_topic, _snapshot_media_group, _transfer_topic_params
+from .client import (Bot, ResponseError, _check_file_reference, _check_sent_topic,
+                     _single_transfer_options, _snapshot_media_group, _transfer_topic_params)
 from .keyboard import InlineKeyboard, ReplyKeyboardMarkup, ReplyKeyboardRemove
 from .models import (
     Chat, Message, _SendMarkup, _bound_telegram_raw, _checked_telegram_chat_id,
@@ -227,16 +228,24 @@ class MessageHandle:
     async def unpin(self) -> bool:
         return await self._bot.unpin_chat_message(self.chat_id, self.message_id)
 
-    async def forward_to(self, chat_id: int | str, *, message_thread_id: int | None = None) -> Message:
+    async def forward_to(
+        self, chat_id: int | str, *, message_thread_id: int | None = None,
+        disable_notification: bool | None = None, protect_content: bool | None = None,
+    ) -> Message:
         """Forward the saved source, optionally to an explicit Telegram destination topic."""
         return await self._bot.forward_message(
-            chat_id, self.chat_id, self.message_id, **_transfer_topic_params(self._bot, message_thread_id),
+            chat_id, self.chat_id, self.message_id,
+            **_single_transfer_options(self._bot, message_thread_id, disable_notification, protect_content),
         )
 
-    async def copy_to(self, chat_id: int | str, *, message_thread_id: int | None = None) -> int:
+    async def copy_to(
+        self, chat_id: int | str, *, message_thread_id: int | None = None,
+        disable_notification: bool | None = None, protect_content: bool | None = None,
+    ) -> int:
         """Copy the saved source and return the reported message ID."""
         return await self._bot.copy_message(
-            chat_id, self.chat_id, self.message_id, **_transfer_topic_params(self._bot, message_thread_id),
+            chat_id, self.chat_id, self.message_id,
+            **_single_transfer_options(self._bot, message_thread_id, disable_notification, protect_content),
         )
 
     async def reply_text(self, text: str, *, reply_markup: _SendMarkup | None = None) -> Message:

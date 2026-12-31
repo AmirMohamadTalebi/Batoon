@@ -127,6 +127,15 @@ def _transfer_boolean_options(bot: object, **options: bool | None) -> dict[str, 
     return result
 
 
+def _single_transfer_options(
+    bot: object, topic: int | None, disable_notification: bool | None, protect_content: bool | None,
+) -> dict[str, Any]:
+    return {
+        **_transfer_topic_params(bot, topic),
+        **_transfer_boolean_options(bot, disable_notification=disable_notification, protect_content=protect_content),
+    }
+
+
 _TELEGRAM_TRANSFER_BATCH_MAX = 100
 
 
@@ -2200,8 +2209,9 @@ class Bot:
     async def forward_message(
         self, chat_id: int | str, from_chat_id: int | str, message_id: int, *,
         message_thread_id: int | None = None,
+        disable_notification: bool | None = None, protect_content: bool | None = None,
     ) -> Message:
-        """Forward a message; an explicit destination forum topic is Telegram-only."""
+        """Forward a message; an explicit destination topic and flags are Telegram-only."""
         _check_native_telegram_chat_target(self, chat_id)
         _check_chat_target(chat_id)
         _check_native_telegram_chat_target(self, from_chat_id, "from_chat_id")
@@ -2209,7 +2219,7 @@ class Bot:
         self._check_typed_message_id(message_id)
         result = await self._private_request(
             "forwardMessage", {"chat_id": chat_id, "from_chat_id": from_chat_id, "message_id": message_id,
-                               **_transfer_topic_params(self, message_thread_id)},
+                               **_single_transfer_options(self, message_thread_id, disable_notification, protect_content)},
         )
         forwarded = Message._from_optional_dict(self, result)
         if forwarded is None:
@@ -2224,8 +2234,9 @@ class Bot:
     async def copy_message(
         self, chat_id: int | str, from_chat_id: int | str, message_id: int, *,
         message_thread_id: int | None = None,
+        disable_notification: bool | None = None, protect_content: bool | None = None,
     ) -> int:
-        """Copy to a destination, optionally a Telegram forum topic; report only the ID."""
+        """Copy a message and report its ID; destination topic and flags are Telegram-only."""
         _check_native_telegram_chat_target(self, chat_id)
         _check_chat_target(chat_id)
         _check_native_telegram_chat_target(self, from_chat_id, "from_chat_id")
@@ -2233,7 +2244,7 @@ class Bot:
         self._check_typed_message_id(message_id)
         result = await self._private_request(
             "copyMessage", {"chat_id": chat_id, "from_chat_id": from_chat_id, "message_id": message_id,
-                            **_transfer_topic_params(self, message_thread_id)},
+                            **_single_transfer_options(self, message_thread_id, disable_notification, protect_content)},
         )
         copied_id = result.get("message_id") if isinstance(result, dict) else None
         if type(copied_id) is not int:
