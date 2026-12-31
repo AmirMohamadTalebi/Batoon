@@ -1668,6 +1668,17 @@ class MessageEntity:
         encoded = _entity_source(text)
         return self._extract_utf16(encoded) if encoded is not None else None
 
+    def _extract_codepoints(self, text: str) -> str | None:
+        # Native validated BMP text contains no surrogate pairs; units equal codepoints.
+        if type(self.offset) is not int or type(self.length) is not int:
+            return None
+        if self.offset < 0 or self.length < 0:
+            return None
+        end = self.offset + self.length
+        if end > len(text):
+            return None
+        return text[self.offset:end]
+
     def _extract_utf16(self, encoded: bytes) -> str | None:
         if type(self.offset) is not int or type(self.length) is not int:
             return None
@@ -2456,8 +2467,19 @@ class Message:
         entities = self.typed_caption_entities if caption else self.entities
         if not entities:
             return
-        encoded = _entity_source(self.caption if caption else self.text)
+        source = self.caption if caption else self.text
+        encoded = _entity_source(source)
         if encoded is None:
+            return
+        if type(source) is str and len(encoded) == 2 * len(source):
+            # Strict UTF-16 encoding proves native source text contains no
+            # surrogates; equal units and codepoints prove there are no pairs.
+            for entity in entities:
+                if kind is not None and entity.type != kind:
+                    continue
+                value = entity._extract_codepoints(source)
+                if value is not None:
+                    yield entity, value
             return
         for entity in entities:
             if kind is not None and entity.type != kind:
