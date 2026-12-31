@@ -1201,3 +1201,13 @@ async def use_telegram_user_profile_photos(bot: bt.Bot) -> None:
         if group:
             assert_type(group[0].file_id, str)
             assert_type(group[0].file_size, int | None)
+
+
+async def use_bale_wallet_balance(bot: bt.Bot) -> None:
+    from typing import Literal
+
+    snapshot = assert_type(await bot.get_wallet_balance("synthetic"), bt.WalletBalance)
+    assert_type(snapshot.balance, int)
+    assert_type(snapshot.currency, Literal["IRR"])
+    assert_type(snapshot.daily_cashout_enabled, bool)
+    assert_type(snapshot.iban, str | None)

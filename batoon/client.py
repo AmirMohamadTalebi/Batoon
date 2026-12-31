@@ -22,7 +22,7 @@ import httpx
 from ._upload import _open_upload_stream
 from .keyboard import InlineKeyboard, ReplyKeyboardMarkup, ReplyKeyboardRemove
 from .models import (
-    BotCommand, ChatFullInfo, ChatMember, ChatPhoto, File, ForumTopic, Message, Poll, ReactionType, Transaction, Update, User, UserProfilePhotos, WalletTransaction, WebhookInfo, PhotoSize,
+    BotCommand, ChatFullInfo, ChatMember, ChatPhoto, File, ForumTopic, Message, Poll, ReactionType, Transaction, Update, User, UserProfilePhotos, WalletBalance, WalletTransaction, WebhookInfo, PhotoSize,
     _TELEGRAM_DICE_MAX, _TELEGRAM_REACTION_EMOJI, _check_bound_telegram_context_params,
     _is_http_file_url, _ordinary_telegram_context, _raw_update_problem,
 )
@@ -1190,7 +1190,8 @@ class Bot:
             # Free-form errors can echo private links, data, file references, or content.
             if hide_error_description or method.lower() in {"setwebhook", "getwebhookinfo", "deletewebhook",
                                   "createchatinvitelink", "revokechatinvitelink", "exportchatinvitelink",
-                                  "inquiretransaction", "sendinvoice", "createinvoicelink", "answerprecheckoutquery"}:
+                                  "getwalletbalance", "inquiretransaction", "sendinvoice", "createinvoicelink",
+                                  "answerprecheckoutquery"}:
                 description = "Bale file is unavailable." if error_type is FileUnavailableError else None
             raise error_type(
                 response.status_code,
@@ -1672,6 +1673,34 @@ class Bot:
                 parsed.append(PhotoSize(file_id, unique, width, height, size))
             groups.append(tuple(parsed))
         return UserProfilePhotos(total, tuple(groups))
+
+    async def get_wallet_balance(self, provider_token: str) -> WalletBalance:
+        """Read one reported balance of the bot's new commercial Bale wallet.
+
+        Supply the separate wallet payment token. This does not change any
+        balance, perform a settlement, or configure daily cashout. The
+        reported amount is in rials (IRR). It does not verify the account
+        identity, availability, or whether the reported balance is current.
+        An absent/null IBAN is unknown; no account identity is inferred.
+        """
+        if _webhook_platform(self) != "bale":
+            raise ValueError("get_wallet_balance is available only for Bale.")
+        if type(provider_token) is not str:
+            raise TypeError("provider_token must be a string.")
+        _text(provider_token, "provider_token")
+        if provider_token != provider_token.strip() or provider_token == getattr(self, "_token", None):
+            raise ValueError("Provide a separate wallet payment token without surrounding whitespace.")
+
+        result = await self._private_request("getWalletBalance", {"provider_token": provider_token})
+        if type(result) is not dict:
+            raise ResponseError("getWalletBalance did not return a valid wallet balance.")
+        amount, currency = result.get("balance"), result.get("currency")
+        enabled, iban = result.get("daily_cashout_enabled"), result.get("iban")
+        if (type(amount) is not int or type(currency) is not str or currency != "IRR"
+                or type(enabled) is not bool
+                or (iban is not None and (type(iban) is not str or not _wire_unicode(iban)))):
+            raise ResponseError("getWalletBalance did not return a valid wallet balance.")
+        return WalletBalance(amount, "IRR", enabled, iban)
 
     async def get_wallet_transactions(
         self, provider_token: str, *, page_number: int | None = None, page_size: int | None = None,

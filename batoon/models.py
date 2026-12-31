@@ -1384,6 +1384,16 @@ class Transaction:
 
 
 @dataclass(frozen=True, slots=True, repr=False)
+class WalletBalance:
+    """One reported Bale commercial wallet snapshot, with no authority or freshness guarantee."""
+
+    balance: int
+    currency: Literal["IRR"]
+    daily_cashout_enabled: bool
+    iban: str | None = None
+
+
+@dataclass(frozen=True, slots=True, repr=False)
 class WalletTransaction:
     """A reported Bale wallet ledger record (currency IRR, date in Unix milliseconds)."""
 
