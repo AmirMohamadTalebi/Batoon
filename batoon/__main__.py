@@ -60,11 +60,11 @@ if __name__ == "__main__":
     main()
 """
 
-_TEST_BOT_PY = """\
-import json
+def _starter_test_py(platform: Literal["bale", "telegram"]) -> str:
+    """Generate one readable scenario with the selected provider's exact reply shape."""
+    reply = '"reply_parameters": {"message_id": 11}' if platform == "telegram" else '"reply_to_message_id": 11'
+    return f"""\
 import unittest
-
-import httpx
 
 import batoon as bt
 from bot import register_handlers
@@ -72,32 +72,28 @@ from bot import register_handlers
 
 class StarterTests(unittest.IsolatedAsyncioTestCase):
     async def test_start_replies_but_unknown_text_does_not(self):
-        requests = []
+        scenario = bt.OfflineBotScenario(platform={platform!r})
+        scenario.expect("sendMessage", {{
+            "chat_id": 42, "text": "سلام!", {reply},
+        }}, result={{
+            "message_id": 12, "date": 123, "chat": {{"id": 42, "type": "private"}},
+            "text": "سلام!",
+        }})
 
-        def respond(request: httpx.Request) -> httpx.Response:
-            method = request.url.path.rsplit("/", 1)[-1]
-            self.assertEqual(method, "sendMessage")
-            params = json.loads(request.content)
-            requests.append(params)
-            return httpx.Response(200, json={"ok": True, "result": {
-                "message_id": 12, "chat": {"id": 42, "type": "private"},
-                "text": params["text"],
-            }})
-
-        async with httpx.AsyncClient(transport=httpx.MockTransport(respond), trust_env=False) as http:
-            app = bt.App(bt.Bot("synthetic-starter-test-token", http_client=http))
+        async with scenario.bot() as bot:
+            app = bt.App(bot)
             register_handlers(app)
-            await app.dispatch({"update_id": 1, "message": {
-                "message_id": 11, "chat": {"id": 42, "type": "private"}, "text": "/start",
-            }})
-            expected = [{"chat_id": 42, "reply_to_message_id": 11, "text": "سلام!"}]
-            self.assertEqual(requests, expected)
-
-            await app.dispatch({"update_id": 2, "message": {
-                "message_id": 22, "chat": {"id": 43, "type": "private"}, "text": "ناشناخته",
-            }})
-            self.assertEqual(requests, expected)
+            # The first event must send the expected reply; the second must not send another.
+            events = ((11, 42, "/start"), (22, 43, "ناشناخته"))
+            for update_id, (message_id, chat_id, text) in enumerate(events, 1):
+                await app.dispatch({{"update_id": update_id, "message": {{
+                    "message_id": message_id, "date": 123,
+                    "chat": {{"id": chat_id, "type": "private"}}, "text": text,
+                    "from": {{"id": chat_id, "first_name": "Fixture", "is_bot": False}},
+                }}}})
+                self.assertEqual(scenario.matched_count, 1)
 """
+
 
 _GITIGNORE = """\
 .env
@@ -175,7 +171,7 @@ _OFFLINE_TEST_GUIDE = """\
 '../.venv/bin/python' -E -m unittest -v test_bot
 ```
 
-اگر محیط مجازی جای دیگری است، مسیر داخل گیومهٔ اول را با مسیر دقیق **همان پایتونی** جایگزین کنید که `-m batoon init` را با آن اجرا کردید. برای این آزمایش توکن وارد نکنید. دیدن `OK` یعنی آزمون گذشت. اگر متن پاسخ `/start` را در `bot.py` عوض کردید، مقدار موردانتظار را هم در `test_bot.py` به‌روز کنید.
+اگر محیط مجازی جای دیگری است، مسیر داخل گیومهٔ اول را با مسیر دقیق **همان پایتونی** جایگزین کنید که `-m batoon init` را با آن اجرا کردید. برای این آزمایش توکن وارد نکنید. دیدن `OK` یعنی آزمون گذشت. اگر متن پاسخ `/start` را در `bot.py` عوض کردید، انتظار `scenario.expect` را هم در `test_bot.py` به‌روز کنید. سناریو هر درخواست موردانتظار را یک‌بار می‌سنجد؛ برای رفع ناهماهنگی، مقدار موردانتظار و هندلر محلی را بررسی کنید.
 
 """
 
@@ -329,7 +325,8 @@ def _init_project(
             readme += "\n" + _WEBHOOK_TEST_GUIDE
     check_options = (" --with-test" if with_test else "") + (" --with-webhook-example" if with_webhook_example else "")
     readme += "\n" + _PROJECT_CHECK_GUIDE.format(options=check_options)
-    bot_test, webhook_test = _TEST_BOT_PY, _WEBHOOK_TEST_PY
+    bot_test = _starter_test_py("telegram" if telegram else "bale")
+    webhook_test = _WEBHOOK_TEST_PY
     if telegram:
         readme = (readme.replace("اولین بازو با Batoon", "اولین ربات تلگرام با Batoon")
                   .replace("بازو", "ربات").replace("Bale bot token", "Telegram bot token")
@@ -349,19 +346,6 @@ def _init_project(
             "اگر مسیر پایتون شما متفاوت است، python را با مسیر همان مفسر جایگزین کنید. "
             "فقط متغیر توکن انتخاب‌شده و قالب محلی آن بررسی می‌شود؛ "
             "توکن نمایش داده نمی‌شود و هیچ درخواست شبکه‌ای انجام نمی‌شود. معتبر بودن توکن یا تعلق آن به تلگرام را ثابت نمی‌کند.\n"
-        )
-        bot_test = bot_test.replace(
-            'bt.Bot("synthetic-starter-test-token", http_client=http)',
-            'bt.Bot("synthetic-starter-test-token", http_client=http, platform="telegram")',
-        ).replace(
-            '"reply_to_message_id": 11', '"reply_parameters": {"message_id": 11}',
-        ).replace(
-            '"message_id": 11, "chat"', '"message_id": 11, "date": 123, "from": {"id": 42, "first_name": "Fixture", "is_bot": False}, "chat"',
-        ).replace(
-            '"message_id": 22, "chat"', '"message_id": 22, "date": 123, "from": {"id": 43, "first_name": "Fixture", "is_bot": False}, "chat"',
-        ).replace(
-            'self.assertEqual(method, "sendMessage")',
-            'self.assertEqual(request.url.host, "api.telegram.org")\n            self.assertEqual(method, "sendMessage")',
         )
         webhook_test = webhook_test.replace(
             'bt.Bot("synthetic-webhook-test", http_client=http)',

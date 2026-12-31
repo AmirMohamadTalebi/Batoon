@@ -980,7 +980,7 @@ class CLITests(unittest.TestCase):
         failed = run_test()
         self.assertEqual(failed.returncode, 1, failed.stderr)
         self.assertIn("FAILED (failures=1)", failed.stderr)
-        self.assertIn("پاسخ جدید", failed.stderr)
+        self.assertIn("Offline scenario step 1: request parameters differ.", failed.stderr)
 
     def test_with_test_init_and_import_are_inert_and_do_not_overwrite(self):
         project = self.root / "new project"
