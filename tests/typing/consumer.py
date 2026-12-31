@@ -691,6 +691,18 @@ def use_media_group_buffer(message: bt.Message) -> None:
     assert_type(buffer.clear(chat_id=42, media_group_id="example"), int)
 
 
+def use_pending_album_groups(buffer: bt.MediaGroupBuffer) -> None:
+    summaries = assert_type(buffer.pending_groups(), tuple[bt.MediaGroupSummary, ...])
+    for group in summaries:
+        assert_type(group.chat_id, int)
+        assert_type(group.media_group_id, str)
+        assert_type(group.item_count, int)
+        assert_type(group.photo_count, int)
+        assert_type(group.video_count, int)
+        assert_type(buffer.peek(chat_id=group.chat_id, media_group_id=group.media_group_id),
+                    tuple[bt.MediaGroupItem, ...])
+
+
 def use_web_app_json(data: bt.WebAppData) -> None:
     from typing import Literal
     from batoon.state import _JSONValue

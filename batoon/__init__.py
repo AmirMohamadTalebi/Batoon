@@ -39,7 +39,7 @@ from .invoices import LabeledPrice
 from .message_handle import MessageHandle
 from .offline_scenario import OfflineBotScenario
 from .locale import LocaleCatalog, LocaleCoverage, LocaleTemplateIssue
-from .media_group_buffer import MediaGroupBuffer, MediaGroupItem
+from .media_group_buffer import MediaGroupBuffer, MediaGroupItem, MediaGroupSummary
 from .webhook_body import parse_webhook_body
 from .telegram_webhook import verify_telegram_webhook_secret
 from .update_payload import UpdatePayloadInfo, inspect_update_payload
@@ -79,7 +79,7 @@ __all__ = [
     "WorkflowSpec", "WorkflowCaseReport", "ActionSpec", "FilterSpec", "CallbackLane", "CallbackRouteExplanation", "CommandRoute", "CommandRouteExplanation", "KeyboardRouteIssue", "KeyboardRouteReport", "MessageLane", "RouteManifest", "RouteSummary",
     "LabeledPrice", "MessageHandle",
     "LocaleCatalog", "LocaleCoverage", "LocaleTemplateIssue",
-    "MediaGroupBuffer", "MediaGroupItem",
+    "MediaGroupBuffer", "MediaGroupItem", "MediaGroupSummary",
     "parse_webhook_body", "verify_telegram_webhook_secret", "UpdatePayloadInfo", "inspect_update_payload",
     "MessageRevisionObservation", "MessageRevisionTracker",
     "ReplyChoiceMenu",

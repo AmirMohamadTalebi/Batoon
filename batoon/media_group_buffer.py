@@ -87,6 +87,52 @@ class MediaGroupItem:
         return item
 
 
+@dataclass(frozen=True, slots=True, init=False)
+class MediaGroupSummary:
+    """A detached count snapshot of one currently retained local group.
+
+    The reported chat/group coordinates are available explicitly, not shown
+    in repr. Counts include only accepted and presently retained selections;
+    they do not describe the complete provider album or its readiness.
+    """
+
+    chat_id: int = field(repr=False)
+    media_group_id: str = field(repr=False)
+    photo_count: int
+    video_count: int
+
+    def __init__(self) -> None:
+        raise TypeError("Album group summaries are created by MediaGroupBuffer.")
+
+    @property
+    def item_count(self) -> int:
+        """Number of retained selections, not reported album size."""
+        return self.photo_count + self.video_count
+
+    def __copy__(self) -> MediaGroupSummary:
+        return self
+
+    def __deepcopy__(self, memo: object) -> MediaGroupSummary:
+        return self
+
+    def __reduce_ex__(self, protocol: object) -> NoReturn:
+        raise TypeError("Album group summaries cannot be serialized.")
+
+    def __setstate__(self, state: object) -> None:
+        raise TypeError("Album group summaries cannot be restored.")
+
+    @classmethod
+    def _create(
+        cls, chat_id: int, group_id: str, photo_count: int, video_count: int,
+    ) -> MediaGroupSummary:
+        summary = object.__new__(cls)
+        object.__setattr__(summary, "chat_id", chat_id)
+        object.__setattr__(summary, "media_group_id", group_id)
+        object.__setattr__(summary, "photo_count", photo_count)
+        object.__setattr__(summary, "video_count", video_count)
+        return summary
+
+
 class MediaGroupBuffer:
     """Collect explicitly selected reported photo/video IDs in local arrival order.
 
@@ -201,6 +247,21 @@ class MediaGroupBuffer:
             existing[message_id] = (item, charge)
         self._bytes += charge
         return "added"
+
+    def pending_groups(self) -> tuple[MediaGroupSummary, ...]:
+        """Summarize currently retained groups in first-accepted group order.
+
+        Taking some items leaves group order unchanged. Once a group is
+        emptied, a later collection of its coordinates starts a new local
+        group at the end. This snapshot retains no individual message/file
+        identifiers and performs no mutation, I/O or timing/completion check.
+        Use the same single synchronous caller context as collection.
+        """
+        result: list[MediaGroupSummary] = []
+        for (chat_id, group_id), entries in self._groups.items():
+            photos = sum(item.kind == "photo" for item, _ in entries.values())
+            result.append(MediaGroupSummary._create(chat_id, group_id, photos, len(entries) - photos))
+        return tuple(result)
 
     def peek(self, *, chat_id: int, media_group_id: str) -> tuple[MediaGroupItem, ...]:
         """Return this group's retained items in acceptance order, without removal."""
