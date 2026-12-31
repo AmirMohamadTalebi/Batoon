@@ -22,7 +22,7 @@ import httpx
 from ._upload import _open_upload_stream
 from .keyboard import InlineKeyboard, ReplyKeyboardMarkup, ReplyKeyboardRemove
 from .models import (
-    BotCommand, ChatFullInfo, ChatMember, File, ForumTopic, Message, Poll, ReactionType, Transaction, Update, User, WebhookInfo,
+    BotCommand, ChatFullInfo, ChatMember, ChatPhoto, File, ForumTopic, Message, Poll, ReactionType, Transaction, Update, User, WebhookInfo,
     _TELEGRAM_DICE_MAX, _TELEGRAM_REACTION_EMOJI, _check_bound_telegram_context_params,
     _is_http_file_url, _ordinary_telegram_context, _raw_update_problem,
 )
@@ -298,6 +298,10 @@ def _check_download_file_id(value: str) -> None:
 def _check_download_parameters(file_id: str, destination: Path | str, max_size: int | None) -> None:
     """Validate the pure download arguments, without filesystem or network access."""
     _check_download_file_id(file_id)
+    _check_download_destination_parameters(destination, max_size)
+
+
+def _check_download_destination_parameters(destination: Path | str, max_size: int | None) -> None:
     if not isinstance(destination, (Path, str)):
         raise TypeError("destination must be a pathlib.Path or a string.")
     if not str(destination).strip() or "\0" in str(destination):
@@ -1665,6 +1669,76 @@ class Bot:
             )
         return chat
 
+    async def download_chat_photo(
+        self, chat_id: int | str, destination: Path | str, *, size: Literal["small", "big"] = "big",
+        max_size: int | None = None,
+    ) -> Path | None:
+        """Fetch the current reported chat photo and save without overwriting.
+
+        None means the response did not report a photo. An absent photo is
+        not proof that none exists. A changed photo can make its ID unusable
+        before downloading; this does not retry or fall back to another size.
+        """
+        if type(size) is not str or size not in ("small", "big"):
+            raise ValueError("Chat photo size must be 'small' or 'big'.")
+        _check_native_telegram_chat_target(self, chat_id)
+        if type(chat_id) is int:
+            if chat_id == 0 or not -(2**63) <= chat_id < 2**63:
+                raise ValueError("A nonzero numeric chat ID is required.")
+        elif type(chat_id) is str:
+            if not re.fullmatch(r"(?:-?[0-9]{1,64}|@[A-Za-z0-9_]{1,32})", chat_id):
+                raise ValueError("A numeric chat ID or @username is required.")
+            if not chat_id.startswith("@"):
+                numeric = chat_id.removeprefix("-").lstrip("0")
+                bound = "9223372036854775808" if chat_id.startswith("-") else "9223372036854775807"
+                if not numeric or (len(numeric), numeric) > (len(bound), bound):
+                    raise ValueError("A nonzero signed 64-bit chat ID is required.")
+        else:
+            raise TypeError("chat_id must be an integer or string.")
+
+        _check_download_destination_parameters(destination, max_size)
+        target = _checked_download_target(destination)
+        chat = await self.get_chat(chat_id)
+        if (type(chat) is not ChatFullInfo or type(chat.id) is not int
+                or chat.id == 0 or not -(2**63) <= chat.id < 2**63):
+            raise ResponseError("getChat did not return the requested chat.")
+        raw = chat.raw
+        if (type(raw) is not dict or any(type(key) is not str for key in raw)
+                or type(raw.get("id")) is not int or raw["id"] != chat.id):
+            raise ResponseError("getChat did not return the requested chat.")
+        if type(chat_id) is str and chat_id.startswith("@"):
+            reported = raw.get("username")
+            if (type(reported) is not str or type(chat.username) is not str or not reported.isascii()
+                    or reported != chat.username or reported.lower() != chat_id[1:].lower()):
+                raise ResponseError("getChat did not return the requested chat username.")
+        elif not _matches_typed_destination(self, chat_id, chat.id):
+            raise ResponseError("getChat did not return the requested chat.")
+
+        photo, reported_photo = chat.photo, raw.get("photo")
+        if photo is None and reported_photo is None:
+            return None
+        if (type(photo) is not ChatPhoto or type(reported_photo) is not dict
+                or any(type(key) is not str for key in reported_photo)):
+            raise ResponseError("getChat returned malformed chat photo metadata.")
+        pair = (
+            (("small_file_id", photo.small_file_id), ("small_file_unique_id", photo.small_file_unique_id))
+            if size == "small" else
+            (("big_file_id", photo.big_file_id), ("big_file_unique_id", photo.big_file_unique_id))
+        )
+        for field, value in pair:
+            recorded = reported_photo.get(field)
+            if (type(value) is not str or type(recorded) is not str
+                    or value != recorded or not value.strip() or not _wire_unicode(value)):
+                raise ResponseError("getChat returned inconsistent chat photo identifiers.")
+        file_id, unique_id = pair[0][1], pair[1][1]
+        try:
+            _check_download_file_id(file_id)
+        except (ValueError, TypeError):
+            pass
+        else:
+            return await self._download_file(file_id, target, max_size=max_size, expected_unique_id=unique_id)
+        raise ResponseError("getChat did not return a usable downloadable chat photo ID.")
+
     async def create_chat_invite_link(
         self, chat_id: int | str, *, name: str | None = None,
         expire_date: int | None = None, member_limit: int | None = None,
@@ -2020,10 +2094,20 @@ class Bot:
         self, file_id: str, destination: Path | str, *, max_size: int | None = None,
     ) -> Path:
         """Request the whole file, check transfer framing where possible, and save without overwriting."""
+        return await self._download_file(file_id, destination, max_size=max_size)
+
+    async def _download_file(
+        self, file_id: str, destination: Path | str, *, max_size: int | None,
+        expected_unique_id: str | None = None,
+    ) -> Path:
         _check_download_parameters(file_id, destination, max_size)
         target = _checked_download_target(destination)
 
         file = await self._private_request("getFile", {"file_id": file_id})
+        if expected_unique_id is not None:
+            reported = file.get("file_unique_id") if isinstance(file, dict) else None
+            if type(reported) is not str or reported != expected_unique_id:
+                raise ResponseError("getFile did not return the requested chat photo.")
         file_path = file.get("file_path") if isinstance(file, dict) else None
         if not isinstance(file_path, str) or not file_path.strip():
             raise ResponseError("getFile did not return a file path.")
