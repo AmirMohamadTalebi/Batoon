@@ -51,7 +51,7 @@ from .text_chunks import split_text
 from .text_metrics import TextMetrics, measure_text
 from .text_preview import truncate_text
 from .text_send_batch import TextSendBatch, TextSendBatchPhase, TextSendProgress, TextSendReceipt, TextSendPreview
-from .file_download_batch import FileDownloadBatch, FileDownloadBatchPhase, FileDownloadProgress, FileDownloadReceipt
+from .file_download_batch import FileDownloadBatch, FileDownloadBatchPhase, FileDownloadProgress, FileDownloadReceipt, FileDownloadPreview
 from .command_tokens import CommandTokens
 from .command_options import CommandOptions, CommandOptionsResult
 from .command_arguments import CommandArguments, CommandArgumentsResult
@@ -67,7 +67,7 @@ from .webhook_receipts import SQLiteWebhookReceiptStore, WebhookClaim, WebhookRe
 __all__ = [
     "OfflineBotScenario",
     "TextSendBatch", "TextSendBatchPhase", "TextSendProgress", "TextSendReceipt", "TextSendPreview",
-    "FileDownloadBatch", "FileDownloadBatchPhase", "FileDownloadProgress", "FileDownloadReceipt",
+    "FileDownloadBatch", "FileDownloadBatchPhase", "FileDownloadProgress", "FileDownloadReceipt", "FileDownloadPreview",
     "ProjectStores",
     "PollingRetryDecision", "explain_polling_retry",
     "InlineChoicePage", "InlineChoicePager",

@@ -696,6 +696,13 @@ async def use_file_download_batch(bot: bt.Bot, destination: Path) -> None:
         assert_type(receipt.reserved_max_size, int)
 
 
+def use_file_download_preview(batch: bt.FileDownloadBatch) -> None:
+    preview = assert_type(batch.preview(), bt.FileDownloadPreview)
+    assert_type(preview.targets, tuple[tuple[Path, int], ...])
+    assert_type(preview.file_count, int)
+    assert_type(preview.reserved_total_max_size, int)
+
+
 def use_webhook_body(app: bt.App, body: bytes) -> bt.Update:
     from typing import Any
 

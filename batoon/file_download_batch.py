@@ -231,6 +231,54 @@ class FileDownloadProgress:
     completed_count: int
 
 
+@dataclass(frozen=True, slots=True, init=False)
+class FileDownloadPreview:
+    """An immutable idle snapshot of anchored destinations and reserved caps.
+
+    Each target is (Path, reserved_max_size), in the local planned order.
+    Accessing targets explicitly reveals local paths; repr omits them.
+    There are no file IDs, actual sizes, availability or identity checks.
+    A caller may retain this snapshot after the batch attempt, but it is
+    not a receipt, permission, retry or filesystem-state guarantee.
+    """
+
+    targets: tuple[tuple[Path, int], ...] = field(repr=False)
+
+    def __init__(self) -> None:
+        raise TypeError("Use FileDownloadBatch.preview() to obtain a preview.")
+
+    @property
+    def file_count(self) -> int:
+        return len(self.targets)
+
+    @property
+    def reserved_total_max_size(self) -> int:
+        """Sum of planned per-file maximums, not observed download sizes."""
+        return sum(limit for _, limit in self.targets)
+
+    def __repr__(self) -> str:
+        return (f"FileDownloadPreview(file_count={self.file_count}, "
+                f"reserved_total_max_size={self.reserved_total_max_size})")
+
+    @classmethod
+    def _create(cls, targets: tuple[tuple[Path, int], ...]) -> FileDownloadPreview:
+        result = object.__new__(cls)
+        object.__setattr__(result, "targets", targets)
+        return result
+
+    def __copy__(self) -> FileDownloadPreview:
+        return self
+
+    def __deepcopy__(self, memo: object) -> FileDownloadPreview:
+        return self
+
+    def __reduce_ex__(self, protocol: object) -> NoReturn:
+        raise TypeError("File download previews cannot be serialized.")
+
+    def __setstate__(self, state: object) -> NoReturn:
+        raise TypeError("File download previews cannot be restored.")
+
+
 class FileDownloadBatch:
     """Explicit local sequential save of 1–32 caller-selected file IDs/paths.
 
@@ -350,6 +398,22 @@ class FileDownloadBatch:
         """Read phase and all local counts together, with no paths or I/O."""
         with self._lock:
             return FileDownloadProgress(self._phase, self._planned, self._attempted, len(self._receipts))
+
+    def preview(self) -> FileDownloadPreview:
+        """Inspect the already anchored native plan before the first attempt.
+
+        Only destinations and reserved byte limits are returned, without
+        file IDs, path resolution, stat, file access, preflight or download.
+        Once an attempt starts (even if preflight rejects it), preview is
+        unavailable. Previously obtained previews remain caller-owned; the
+        batch releases its original plan as before.
+        """
+        if type(self) is not FileDownloadBatch:
+            raise TypeError("File download preview requires a native FileDownloadBatch.")
+        with self._lock:
+            if self._phase != "idle":
+                raise RuntimeError("File download batch preview is only available before an attempt.")
+            return FileDownloadPreview._create(tuple((path, limit) for _, path, limit in self._plan))
 
     @property
     def receipts(self) -> tuple[FileDownloadReceipt, ...]:
