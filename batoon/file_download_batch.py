@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import os
-from pathlib import Path
+from pathlib import Path, PurePath, PureWindowsPath
 from threading import Lock
 from typing import Literal, NoReturn, TypeVar
 
@@ -45,6 +45,20 @@ def _text_bytes(value: str, *, limit: int) -> int:
     return size
 
 
+def _lexical_parts(path: PurePath) -> tuple[str, ...]:
+    if isinstance(path, PureWindowsPath):
+        # pathlib's Windows comparisons use lowercase names; POSIX keeps
+        # their case and distinguishes a double leading slash.
+        return tuple(part.lower() for part in path.parts)
+    return path.parts
+
+
+def _lexically_overlap(left: tuple[str, ...], right: tuple[str, ...]) -> bool:
+    if len(left) <= len(right):
+        return left == right[:len(left)]
+    return right == left[:len(right)]
+
+
 def _plan(files: object, max_total: int) -> tuple[_Plan, ...]:
     if type(files) is not list and type(files) is not tuple:
         raise TypeError("Download batch requires a plain list or tuple of file plans.")
@@ -54,7 +68,7 @@ def _plan(files: object, max_total: int) -> tuple[_Plan, ...]:
     if not 1 <= len(raw) <= _MAX_FILES:
         raise ValueError("Download batch requires 1 to 32 files.")
     reserved = raw_bytes = retained_bytes = 0
-    keys: set[Path] = set()
+    keys: set[tuple[str, ...]] = set()
     result: list[_Plan] = []
     for row in raw:
         if type(row) is not tuple or len(row) != 3:
@@ -83,8 +97,8 @@ def _plan(files: object, max_total: int) -> tuple[_Plan, ...]:
             raise ValueError("Download batch exceeds its total identifier/path byte limit.")
         # Conservative purely lexical conflict check, not filesystem identity.
         # This can reject ambiguous paths, and cannot detect every alias.
-        key = Path(os.path.normcase(os.path.normpath(str(target))))
-        if any(key == old or key in old.parents or old in key.parents for old in keys):
+        key = _lexical_parts(Path(os.path.normcase(os.path.normpath(str(target)))))
+        if any(_lexically_overlap(key, old) for old in keys):
             raise ValueError("Download batch destinations must not repeat or lexically contain one another.")
         keys.add(key)
         result.append((file_id, target, limit))

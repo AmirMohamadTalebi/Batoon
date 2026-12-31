@@ -4,7 +4,7 @@ import copy
 from dataclasses import FrozenInstanceError
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 import pickle
 import tempfile
 import unittest
@@ -147,6 +147,35 @@ class FileDownloadBatchTests(unittest.IsolatedAsyncioTestCase):
         receipt, = await batch.save()
         self.assertEqual(receipt.path, anchored)
         self.assertEqual(receipt.path.read_bytes(), b"ab")
+
+    def test_parts_prefix_matches_pathlib_anchors_and_case(self):
+        from batoon.file_download_batch import _lexical_parts, _lexically_overlap
+
+        posix = list(map(PurePosixPath, ("/", "//", "/One", "/one", "/one-child",
+                                          "/one/child", "/one/child/file", "//one/child",
+                                          "/one/../", "/one/../x", "/نسخه/Σ", "/نسخه/σ")))
+        windows = list(map(PureWindowsPath, ("C:/", "C:/One", "c:/one/child", "C:/One-child",
+                                             "d:/One", "//host/Share/", "//HOST/sHARE/child",
+                                             "//other/Share/child", "//?/C:/One", "//?/c:/One/child",
+                                             "C:/نسخه/ΟΣ", "C:/نسخه/Ος/file", "C:/نسخه/Οσ/file")))
+        for group in (posix, windows):
+            for left in group:
+                for right in group:
+                    expected = left == right or left in right.parents or right in left.parents
+                    self.assertEqual(_lexically_overlap(_lexical_parts(left), _lexical_parts(right)),
+                                     expected, (left, right))
+
+    async def test_download_plan_only_compares_entire_normalized_parts(self):
+        parent = self.root / "a"
+        siblings = bt.FileDownloadBatch(self.bot, [("first", parent, 0),
+                                                     ("second", self.root / "a-file", 0)], max_total_size=0)
+        self.assertEqual(len(siblings._plan), 2)
+        child = parent / "deeper" / "file"
+        for left, right in ((parent, child), (child, parent), (parent, parent / "x" / "..")):
+            with self.assertRaisesRegex(ValueError, "lexically contain one another"):
+                bt.FileDownloadBatch(self.bot, [("first", left, 0), ("second", right, 0)], max_total_size=0)
+        self.assertEqual(self.calls, [])
+        self.assertFalse(parent.exists())
 
     async def test_pending_duplicate_and_cancel_after_first_local_success(self):
         first, second, third = (self.root / name for name in ("a", "b", "c"))
