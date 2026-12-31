@@ -1418,6 +1418,16 @@ def use_webhook_diagnostics() -> None:
     bt.WebhookInfo("", platform="telegram", last_error_date="123")  # type: ignore[arg-type]
 
 
+def use_offline_file_upload(scenario: bt.OfflineBotScenario) -> None:
+    result = assert_type(scenario.expect_file_upload(
+        "sendDocument", {"chat_id": "42"}, filename="receipt.pdf", content=b"fixture",
+        response={"ok": True, "result": {"message_id": 7, "chat": {"id": 42}}},
+    ), bt.OfflineBotScenario)
+    assert_type(result, bt.OfflineBotScenario)
+    scenario.expect_file_upload("sendVideo", {}, filename="x", content=b"", response={})  # type: ignore[arg-type]
+    scenario.expect_file_upload("sendPhoto", {"chat_id": 42}, filename="x", content=b"", response={})  # type: ignore[dict-item]
+
+
 def use_offline_retry_header() -> None:
     script = bt.OfflineBotScenario()
     assert_type(script.expect_response("getMe", {}, response={"ok": False}, status_code=503,

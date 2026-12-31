@@ -1,4 +1,4 @@
-"""Deterministic JSON Bot API and native file response scripts using an offline Bot."""
+"""Deterministic JSON Bot API and native file fixtures using an offline Bot."""
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -25,6 +25,13 @@ _MAX_HEADER_VALUE_BYTES = 4096
 _MAX_HEADER_BYTES = 16 * 1024
 _MAX_FILE_PATH_CHARS = 1024
 _MAX_FILE_PATH_BYTES = 4096
+_UPLOAD_METHODS = {"sendDocument": "document", "sendPhoto": "photo"}
+_UPLOAD_FIELD = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,63}\Z")
+_UPLOAD_CONTENT_TYPE = re.compile(r"multipart/form-data; boundary=[0-9a-f]{32}\Z")
+_MAX_UPLOAD_FIELDS = 32
+_MAX_UPLOAD_FIELD_BYTES = 64 * 1024
+_MAX_UPLOAD_FILENAME_CHARS = 128
+_MAX_UPLOAD_CONTENT_BYTES = 512 * 1024
 
 
 def _encode(value: object) -> bytes:
@@ -143,6 +150,63 @@ def _snapshot_file_path(file_path: str) -> str:
     return encoded
 
 
+def _snapshot_upload_fields(fields: dict[str, str], file_field: str) -> tuple[tuple[str, str], ...]:
+    if type(fields) is not dict:
+        raise TypeError("Offline scenario upload fields must be a plain dictionary.")
+    if not 1 <= len(fields) <= _MAX_UPLOAD_FIELDS:
+        raise ValueError("Offline scenario upload has an invalid field count.")
+    result: list[tuple[str, str]] = []
+    size = 0
+    for name, value in fields.items():
+        if (type(name) is not str or _UPLOAD_FIELD.fullmatch(name) is None
+                or name == file_field):
+            raise ValueError("Offline scenario upload requires distinct simple field names.")
+        if type(value) is not str:
+            raise TypeError("Offline scenario upload field values must be plain wire strings.")
+        if len(value) > _MAX_UPLOAD_FIELD_BYTES:
+            raise ValueError("Offline scenario upload fields exceed their byte limit.")
+        encoded: bytes | None = None
+        try:
+            encoded = value.encode("utf-8")
+        except UnicodeError:
+            pass
+        if encoded is None:
+            raise ValueError("Offline scenario upload field values require valid UTF-8.")
+        size += len(name) + len(encoded)
+        if len(result) >= _MAX_UPLOAD_FIELDS or size > _MAX_UPLOAD_FIELD_BYTES:
+            raise ValueError("Offline scenario upload fields exceed their limit.")
+        result.append((name, value))
+    if not any(name == "chat_id" for name, _ in result):
+        raise ValueError("Offline scenario upload requires an explicit chat_id field.")
+    return tuple(result)
+
+
+def _check_upload_filename(filename: str) -> None:
+    if type(filename) is not str:
+        raise TypeError("Offline scenario upload filename must be a plain string.")
+    if (not 1 <= len(filename) <= _MAX_UPLOAD_FILENAME_CHARS
+            or not filename.strip() or filename in (".", "..")
+            or any(char in "/\\" or ord(char) < 32 or 127 <= ord(char) <= 159 for char in filename)):
+        raise ValueError("Offline scenario upload requires a bounded filename, not a path.")
+    try:
+        filename.encode("utf-8")
+    except UnicodeError:
+        pass
+    else:
+        return
+    raise ValueError("Offline scenario upload filename requires valid UTF-8.")
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class _UploadStep:
+    method: str
+    fields: tuple[tuple[str, str], ...]
+    filename: str
+    content: bytes
+    response: bytes
+    status_code: int
+
+
 @dataclass(frozen=True, slots=True, repr=False)
 class _FileStep:
     encoded_path: str
@@ -173,8 +237,9 @@ class OfflineBotScenario:
     synthetic provider. They return bounded immutable bytes and do not read
     or write files themselves; an explicit Bot download still writes its
     caller-selected destination under the regular download safeguards. No
-    environment token, live HTTP transport, upload simulation, or sandbox
-    for application code is provided.
+    environment token, live HTTP transport or sandbox for application code
+    is provided. One-file upload steps match ordinary native sendDocument
+    or sendPhoto serialization using caller-supplied synthetic bytes.
     """
 
     _platform: Literal["bale", "telegram"]
@@ -188,7 +253,7 @@ class OfflineBotScenario:
             raise ValueError("Offline scenario platform must be bale or telegram.")
         self._platform = platform
         self._host = "api.telegram.org" if platform == "telegram" else "tapi.bale.ai"
-        self._steps: list[_Step | _FileStep] = []
+        self._steps: list[_Step | _FileStep | _UploadStep] = []
         self._total_size = 0
         self._matched = 0
         self._started = False
@@ -281,9 +346,49 @@ class OfflineBotScenario:
         encoded_path = _snapshot_file_path(file_path)
         return self._append_step(_FileStep(encoded_path, content, status_code))
 
-    def _append_step(self, step: _Step | _FileStep) -> Self:
+    def expect_file_upload(
+        self, method: Literal["sendDocument", "sendPhoto"], fields: dict[str, str], *,
+        filename: str, content: bytes, response: dict[str, Any], status_code: int = 200,
+    ) -> Self:
+        """Script one ordinary native one-file multipart upload and JSON response.
+
+        Declare the simple form fields as exact wire strings in native order
+        (e.g. caption then chat_id), the filename alone and synthetic file
+        bytes. The file field follows the explicitly selected native method.
+        HTTPX serializes the expected fixture using the observed normal
+        random boundary, so no external MIME parser or native file read is
+        needed to compare the request. All other serialization must match.
+        Only sendDocument and sendPhoto are supported, not albums, thumbnails
+        or arbitrary multipart/HTTP endpoints. File fixtures are capped at
+        512 KiB and field text at 64 KiB. Like the existing mock transport,
+        actual request bodies are already buffered before matching; the local
+        request-size check is not a streaming-memory limit.
+        """
+        if self._started:
+            raise RuntimeError("Offline scenario expectations are already sealed.")
+        if type(method) is not str or method not in _UPLOAD_METHODS:
+            raise ValueError("Offline scenario upload supports sendDocument or sendPhoto.")
+        if type(content) is not bytes:
+            raise TypeError("Offline scenario upload file content must be plain bytes.")
+        if len(content) > _MAX_UPLOAD_CONTENT_BYTES:
+            raise ValueError("Offline scenario upload content exceeds its byte limit.")
+        if type(response) is not dict:
+            raise TypeError("Offline scenario upload response must be a plain JSON object.")
+        if type(status_code) is not int or not 200 <= status_code <= 599:
+            raise ValueError("Offline scenario HTTP status must be an integer from 200 to 599.")
+        if len(self._steps) >= _MAX_STEPS:
+            raise ValueError("Offline scenario has too many expectations.")
+        _check_upload_filename(filename)
+        snapshot = _snapshot_upload_fields(fields, _UPLOAD_METHODS[method])
+        return self._append_step(_UploadStep(method, snapshot, filename, content,
+                                             _encode(response), status_code))
+
+    def _append_step(self, step: _Step | _FileStep | _UploadStep) -> Self:
         if isinstance(step, _FileStep):
             size = len(step.encoded_path) + len(step.response)
+        elif isinstance(step, _UploadStep):
+            size = (len(step.content) + len(step.response) + len(step.filename.encode("utf-8"))
+                    + sum(len(name) + len(value.encode("utf-8")) for name, value in step.fields))
         else:
             size = len(step.params) + len(step.response) + _header_size(step.headers)
         total = self._total_size + size
@@ -306,6 +411,8 @@ class OfflineBotScenario:
         step = self._steps[self._matched]
         if isinstance(step, _FileStep):
             return self._respond_file(request, step)
+        if isinstance(step, _UploadStep):
+            return self._respond_upload(request, step)
         expected_url = httpx.URL(f"https://{self._host}/bot{_TOKEN}/{step.method}")
         if request.method != "POST" or request.url != expected_url:
             self._fail("unexpected request method or destination")
@@ -335,6 +442,37 @@ class OfflineBotScenario:
         if step.network_error == "timeout":
             raise httpx.ReadTimeout("Synthetic offline network failure.")
         return httpx.Response(step.status_code, headers=[("content-type", "application/json"), *step.headers],
+                              content=step.response)
+
+    def _respond_upload(self, request: httpx.Request, step: _UploadStep) -> httpx.Response:
+        expected_url = httpx.URL(f"https://{self._host}/bot{_TOKEN}/{step.method}")
+        if request.method != "POST" or request.url != expected_url:
+            self._fail("unexpected upload request method or destination")
+        content_type = request.headers.get("content-type")
+        if (content_type is None or _UPLOAD_CONTENT_TYPE.fullmatch(content_type) is None
+                or "content-encoding" in request.headers):
+            self._fail("expected a native multipart upload")
+        body = request.content
+        if len(body) > _MAX_BODY:
+            self._fail("upload request exceeds byte limit")
+
+        # Reuse HTTPX's ordinary serializer rather than decode arbitrary MIME.
+        # This Request is only materialized in memory and is never sent.
+        # The sole varying serialization value is the native random boundary.
+        expected_body = None
+        try:
+            expected = httpx.Request(
+                "POST", expected_url, data=dict(step.fields),
+                files={_UPLOAD_METHODS[step.method]: (step.filename, step.content)},
+                headers={"content-type": content_type},
+            )
+            expected_body = expected.read()
+        except (ValueError, TypeError, UnicodeError):
+            pass
+        if expected_body is None or expected_body != body:
+            self._fail("upload fields or file differ")
+        self._matched += 1
+        return httpx.Response(step.status_code, headers={"content-type": "application/json"},
                               content=step.response)
 
     def _respond_file(self, request: httpx.Request, step: _FileStep) -> httpx.Response:
