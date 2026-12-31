@@ -46,6 +46,15 @@ class TextMetricsTests(unittest.TestCase):
         self.assertNotEqual(bt.measure_text("é"), bt.measure_text("e\u0301"))
         self.assertNotEqual(bt.measure_text("سلام"), bt.measure_text(" سلام "))
 
+    def test_each_four_byte_leader_counts_one_extra_unit(self):
+        leaders = "\U00010000\U00040000\U00080000\U000c0000\U00100000"
+        for c in leaders:
+            self.assert_metrics(c, (1, 4, 2))
+        self.assert_metrics(leaders, (5, 20, 10))
+        mixed = self.assert_metrics("Aی\u0800X" + leaders, (9, 27, 14))
+        self.assertTrue(mixed.fits(max_codepoints=9, max_utf8_bytes=27, max_utf16_units=14))
+        self.assertFalse(mixed.fits(max_utf16_units=13))
+
     def test_fits_checks_inclusive_independent_caller_budgets(self):
         report = self.assert_metrics("Aی😀", (3, 7, 4))
         for limits, expected in (

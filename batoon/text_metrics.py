@@ -66,19 +66,31 @@ def measure_text(text: str) -> TextMetrics:
     count = len(text)
     if count > _MAX_TEXT_CODEPOINTS:
         raise ValueError("measure_text() input exceeds its code-point limit.")
-    size: int | None = None
-    try:
-        size = len(text.encode("utf-8"))
-    except UnicodeError:
-        pass
-    if size is None:
-        raise ValueError("measure_text() requires valid UTF-8 text.")
+    encoded: bytes | None = None
+    if text.isascii():
+        size = count
+    else:
+        try:
+            encoded = text.encode("utf-8")
+        except UnicodeError:
+            pass
+        if encoded is None:
+            raise ValueError("measure_text() requires valid UTF-8 text.")
+        size = len(encoded)
     if size > _MAX_TEXT_BYTES:
         raise ValueError("measure_text() input exceeds its UTF-8 byte limit.")
 
-    # UTF-8 validation rejects lone surrogate code points, so each remaining
-    # scalar above U+FFFF contributes exactly one extra UTF-16 code unit.
-    units = count + sum(ord(char) > 0xFFFF for char in text)
+    if encoded is None:
+        units = count
+    elif size == 4 * count:
+        units = 2 * count
+    else:
+        # Strict UTF-8 has already rejected lone surrogates. Each four-byte
+        # leader adds one UTF-16 unit; none can occur in a continuation byte.
+        units = (count + encoded.count(b"\xf0") + encoded.count(b"\xf1")
+                 + encoded.count(b"\xf2") + encoded.count(b"\xf3") + encoded.count(b"\xf4"))
+    # Keep only counts, not the encoded copy, while constructing the result.
+    del encoded
     metrics = object.__new__(TextMetrics)
     object.__setattr__(metrics, "codepoints", count)
     object.__setattr__(metrics, "utf8_bytes", size)
