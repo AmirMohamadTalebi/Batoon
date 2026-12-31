@@ -1,11 +1,11 @@
-"""Typed items accepted by Bale's sendMediaGroup (photos and videos only)."""
+"""Typed album items; document/audio albums are Telegram-only."""
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
 import os
 from pathlib import Path
 import stat
-from typing import Any, BinaryIO, TypeVar
+from typing import Any, BinaryIO, Literal, TypeVar
 
 from ._upload import _open_upload_stream
 
@@ -24,6 +24,33 @@ class AlbumVideo:
     height: int | None = None
     duration: int | None = None
     thumbnail: Path | None = field(default=None, repr=False)
+
+
+@dataclass(frozen=True, slots=True)
+class AlbumDocument:
+    """One Telegram document album item; group only with other documents."""
+
+    media: str | Path = field(repr=False)
+    caption: str | None = field(default=None, repr=False)
+
+
+@dataclass(frozen=True, slots=True)
+class AlbumAudio:
+    """One Telegram audio album item; group only with other audio."""
+
+    media: str | Path = field(repr=False)
+    caption: str | None = field(default=None, repr=False)
+
+
+def _extended_album_kind(item: object) -> Literal["document", "audio"] | None:
+    # Determine actual type identity/inheritance without an application
+    # object's overridable __class__ getter during platform preflight.
+    cls = type(item)
+    if issubclass(cls, AlbumDocument):
+        return "document"
+    if issubclass(cls, AlbumAudio):
+        return "audio"
+    return None
 
 
 _T = TypeVar("_T")
@@ -64,7 +91,7 @@ def _require_regular_file(mode: int, label: str) -> None:
 
 @contextmanager
 def _prepare_album(
-    media: Sequence[AlbumPhoto | AlbumVideo],
+    media: Sequence[AlbumPhoto | AlbumVideo | AlbumDocument | AlbumAudio],
 ) -> Iterator[tuple[list[dict[str, Any]], dict[str, tuple[str, BinaryIO]]]]:
     if isinstance(media, (str, bytes)) or not isinstance(media, Sequence):
         raise TypeError("media must be a sequence of AlbumPhoto or AlbumVideo items.")
@@ -87,10 +114,11 @@ def _prepare_album(
 
     for index, item in enumerate(media):
         label = f"Album item {index + 1}"
-        if not isinstance(item, (AlbumPhoto, AlbumVideo)):
+        extended = _extended_album_kind(item)
+        if extended is None and not isinstance(item, (AlbumPhoto, AlbumVideo)):
             raise TypeError(f"{label} must be AlbumPhoto or AlbumVideo.")
         entry: dict[str, Any] = {
-            "type": "photo" if isinstance(item, AlbumPhoto) else "video",
+            "type": extended if extended is not None else ("photo" if isinstance(item, AlbumPhoto) else "video"),
             "media": source(item.media, f"media_{index}", f"{label} media"),
         }
         if item.caption is not None:
@@ -100,7 +128,7 @@ def _prepare_album(
                 raise ValueError(f"{label} caption cannot exceed 1024 characters.")
             _wire_text(item.caption, f"{label} caption")
             entry["caption"] = item.caption
-        if isinstance(item, AlbumVideo):
+        if extended is None and isinstance(item, AlbumVideo):
             for key in ("width", "height", "duration"):
                 value = getattr(item, key)
                 if value is not None:

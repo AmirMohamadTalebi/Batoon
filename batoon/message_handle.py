@@ -7,7 +7,7 @@ from enum import Enum
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, Self, NoReturn
 
-from .album import AlbumPhoto, AlbumVideo
+from .album import AlbumPhoto, AlbumVideo, AlbumDocument, AlbumAudio
 from .client import (Bot, ResponseError, _check_file_reference, _check_sent_topic,
                      _single_transfer_options, _snapshot_media_group, _transfer_topic_params)
 from .keyboard import InlineKeyboard, ReplyKeyboardMarkup, ReplyKeyboardRemove
@@ -372,7 +372,7 @@ class MessageHandle:
             method = "sendAnimation"
         return MessageHandle._validate_reply_receipt(self, sent, method)
 
-    async def reply_media_group(self, media: Sequence[AlbumPhoto | AlbumVideo]) -> list[Message]:
+    async def reply_media_group(self, media: Sequence[AlbumPhoto | AlbumVideo | AlbumDocument | AlbumAudio]) -> list[Message]:
         """Reply to a saved message, including a supported Telegram destination topic."""
         if self.thread_id is not None and _snapshot_platform(self._bot) != "telegram":
             raise ValueError("Saved album replies do not support a configured topic.")

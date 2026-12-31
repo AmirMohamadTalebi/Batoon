@@ -1,5 +1,5 @@
 from . import filters
-from .album import AlbumPhoto, AlbumVideo
+from .album import AlbumPhoto, AlbumVideo, AlbumDocument, AlbumAudio
 from .action_spec import ActionSpec
 from .filter_spec import FilterSpec
 from .forms import FormField, FormResult
@@ -85,7 +85,7 @@ __all__ = [
     "TextMetrics", "measure_text",
     "BotProfileSnapshot", "CommandMenuDiff", "CommandTokens", "CommandOptions", "CommandOptionsResult",
     "CommandArguments", "CommandArgumentsResult",
-    "AlbumPhoto", "AlbumVideo",
+    "AlbumPhoto", "AlbumVideo", "AlbumDocument", "AlbumAudio",
     "APIError", "App", "BatoonError", "Bot", "BotCommand", "BotSetupField", "BotSetupReport", "ButtonStyle", "CallbackQuery", "Chat", "ChatAction",
     "ChatFullInfo", "ChatJoinRequest", "ChatMember", "ChatMemberChange", "ChatPermissionName", "ChatPermissionReport", "ChatPhoto", "Document", "InlineButton",
     "File", "FileTooLargeError", "FileUnavailableError", "ForumTopic", "ForumTopicCreated", "MediaAttachmentInfo", "InlineKeyboard",

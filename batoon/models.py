@@ -10,7 +10,7 @@ from pathlib import Path
 import re
 from typing import TYPE_CHECKING, Any, Literal, Self, TypeVar, cast, get_args, overload, NoReturn
 
-from .album import AlbumPhoto, AlbumVideo
+from .album import AlbumPhoto, AlbumVideo, AlbumDocument, AlbumAudio
 from ._phone_text import _normalize_phone_number
 from .command_tokens import CommandTokens, _text_problem, _tokenize
 from .keyboard import InlineKeyboard, ReplyKeyboardMarkup, ReplyKeyboardRemove, callback_int, callback_value
@@ -3628,7 +3628,7 @@ class Message:
             ),
         )
 
-    async def answer_media_group(self, media: Sequence[AlbumPhoto | AlbumVideo]) -> list[Message]:
+    async def answer_media_group(self, media: Sequence[AlbumPhoto | AlbumVideo | AlbumDocument | AlbumAudio]) -> list[Message]:
         """Send an album to this chat or supported Telegram topic without quoting."""
         chat_id = self._numeric_chat_id()
         params = Message._telegram_only_bound_topic_params(self)
@@ -3636,7 +3636,7 @@ class Message:
         self._validate_bound_album_receipt(sent, chat_id, params.get("message_thread_id"))
         return sent
 
-    async def reply_media_group(self, media: Sequence[AlbumPhoto | AlbumVideo]) -> list[Message]:
+    async def reply_media_group(self, media: Sequence[AlbumPhoto | AlbumVideo | AlbumDocument | AlbumAudio]) -> list[Message]:
         """Send an album in reply to this message in its chat or supported Telegram topic."""
         chat_id = self._numeric_chat_id()
         params = Message._telegram_only_bound_topic_params(self)

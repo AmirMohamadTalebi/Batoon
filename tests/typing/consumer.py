@@ -1196,6 +1196,20 @@ def use_caption_command_filter_spec() -> None:
     assert_type(bt.FilterSpec.caption_command("upload"), bt.FilterSpec)
 
 
+async def use_telegram_extended_album(bot: bt.Bot, message: bt.Message, handle: bt.MessageHandle, path: Path) -> None:
+    document = assert_type(bt.AlbumDocument(path, caption="first"), bt.AlbumDocument)
+    audio = assert_type(bt.AlbumAudio("synthetic-id"), bt.AlbumAudio)
+    assert_type(document.media, str | Path)
+    assert_type(audio.caption, str | None)
+    assert_type(await bot.send_media_group(42, [document, bt.AlbumDocument("second")]), list[bt.Message])
+    assert_type(await message.answer_media_group([audio, bt.AlbumAudio(path)]), list[bt.Message])
+    assert_type(await message.reply_media_group([document, bt.AlbumDocument("second")]), list[bt.Message])
+    assert_type(await handle.reply_media_group([audio, bt.AlbumAudio(path)]), list[bt.Message])
+    bt.AlbumDocument(42)  # type: ignore[arg-type]
+    bt.AlbumAudio(path, caption=42)  # type: ignore[arg-type]
+    await bot.send_media_group(42, ["raw"])  # type: ignore[list-item]
+
+
 async def use_typed_sticker_receipt(bot: bt.Bot, path: Path) -> None:
     receipt = assert_type(await bot.upload_sticker_file_info(42, path), bt.File)
     assert_type(receipt.file_id, str)

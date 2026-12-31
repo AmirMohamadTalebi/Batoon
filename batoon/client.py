@@ -27,7 +27,7 @@ from .models import (
     _TELEGRAM_DICE_MAX, _TELEGRAM_REACTION_EMOJI, _check_bound_telegram_context_params,
     _is_http_file_url, _ordinary_telegram_context, _raw_update_problem,
 )
-from .album import AlbumPhoto, AlbumVideo, _prepare_album
+from .album import AlbumPhoto, AlbumVideo, AlbumDocument, AlbumAudio, _extended_album_kind, _prepare_album
 from .invoices import LabeledPrice, _invoice_fields, _text
 from .inline_article import InlineArticle, _plain_text as _inline_plain_text
 from .telegram_webhook import _validate_telegram_webhook_secret
@@ -156,12 +156,15 @@ def _snapshot_telegram_message_ids(message_ids: Sequence[int], *, strictly_incre
 
 
 def _snapshot_media_group(
-    bot: object, media: Sequence[AlbumPhoto | AlbumVideo],
-) -> tuple[AlbumPhoto | AlbumVideo, ...]:
+    bot: object, media: Sequence[AlbumPhoto | AlbumVideo | AlbumDocument | AlbumAudio],
+) -> tuple[AlbumPhoto | AlbumVideo | AlbumDocument | AlbumAudio, ...]:
     if not isinstance(media, Sequence) or isinstance(media, (str, bytes, bytearray, memoryview)):
         raise TypeError("media must be a sequence of AlbumPhoto or AlbumVideo items.")
     if _webhook_platform(bot) != "telegram":
-        return tuple(media)
+        items = tuple(media)
+        if any(_extended_album_kind(item) is not None for item in items):
+            raise ValueError("Document and audio albums are available only on Telegram.")
+        return items
     declared_count = len(media)
     if not 2 <= declared_count <= 10:
         raise ValueError("Telegram media groups require 2 to 10 items.")
@@ -170,6 +173,9 @@ def _snapshot_media_group(
     items = tuple(islice(media, 11))
     if len(items) != declared_count:
         raise ValueError("Telegram media group size changed or does not match the sequence.")
+    kinds = {_extended_album_kind(item) for item in items}
+    if kinds - {None} and len(kinds) != 1:
+        raise ValueError("Telegram document and audio albums must contain only documents or only audio, respectively.")
     return items
 
 
@@ -3167,10 +3173,16 @@ class Bot:
         return await self._send_media("sendVideo", "video", chat_id, video, params)
 
     async def send_media_group(
-        self, chat_id: int | str, media: Sequence[AlbumPhoto | AlbumVideo], *,
+        self, chat_id: int | str, media: Sequence[AlbumPhoto | AlbumVideo | AlbumDocument | AlbumAudio], *,
         reply_to_message_id: int | None = None, message_thread_id: int | None = None,
     ) -> list[Message]:
-        """Send a photo/video album once; destination topics are Telegram-only."""
+        """Send an album once.
+
+        Bale supports photos/videos. Telegram supports groups of 2–10
+        items: photos/videos, documents only, or audio only. Destination
+        topics are Telegram-only. A malformed receipt does not mean nothing
+        was sent; never automatically replay the operation.
+        """
         _check_native_telegram_chat_target(self, chat_id)
         self._validate_chat_id(chat_id)
         _check_reply_ids({"reply_to_message_id": reply_to_message_id})
