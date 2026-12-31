@@ -280,6 +280,45 @@ class TextSendProgress:
     completed_count: int
 
 
+@dataclass(frozen=True, slots=True, init=False)
+class TextSendPreview:
+    """Exact idle text plan and final-keyboard position, without target data.
+
+    Reading parts explicitly exposes the caller's prepared text. Repr omits
+    it. The immutable snapshot may outlive the batch's attempt if the caller
+    retains it; it is not a send, delivery or retry receipt.
+    """
+
+    parts: tuple[str, ...] = field(repr=False)
+    final_inline_keyboard_part_index: int | None
+
+    def __init__(self) -> None:
+        raise TypeError("Use TextSendBatch.preview() to obtain a preview.")
+
+    @property
+    def part_count(self) -> int:
+        return len(self.parts)
+
+    @classmethod
+    def _create(cls, parts: tuple[str, ...], final_index: int | None) -> TextSendPreview:
+        result = object.__new__(cls)
+        object.__setattr__(result, "parts", parts)
+        object.__setattr__(result, "final_inline_keyboard_part_index", final_index)
+        return result
+
+    def __copy__(self) -> TextSendPreview:
+        return self
+
+    def __deepcopy__(self, memo: object) -> TextSendPreview:
+        return self
+
+    def __reduce_ex__(self, protocol: object) -> NoReturn:
+        raise TypeError("Text send previews cannot be serialized.")
+
+    def __setstate__(self, state: object) -> NoReturn:
+        raise TypeError("Text send previews cannot be restored.")
+
+
 class TextSendBatch:
     """One explicit, sequential attempt to send already prepared text parts.
 
@@ -390,6 +429,24 @@ class TextSendBatch:
         """Read phase and all local counts together without text, IDs or I/O."""
         with self._lock:
             return TextSendProgress(self._phase, self._planned, self._attempted, len(self._receipts))
+
+    def preview(self) -> TextSendPreview:
+        """Inspect the actual native text plan before the first send attempt.
+
+        Return the already prepared parts, including any nonblank rebalance,
+        and the zero-based final-inline-keyboard part index or None. No
+        keyboard content, destination, I/O, re-splitting or mutation occurs.
+        Once an attempt starts, preview is unavailable; the batch retains its
+        existing progress/receipt behavior and releases planned text when the
+        attempt ends. Previously returned previews remain caller-owned.
+        """
+        if type(self) is not TextSendBatch:
+            raise TypeError("Text send preview requires a native TextSendBatch.")
+        with self._lock:
+            if self._phase != "idle":
+                raise RuntimeError("Text send batch preview is only available before an attempt.")
+            final_index = len(self._parts) - 1 if self._final_inline_keyboard is not None else None
+            return TextSendPreview._create(self._parts, final_index)
 
     @property
     def receipts(self) -> tuple[TextSendReceipt, ...]:

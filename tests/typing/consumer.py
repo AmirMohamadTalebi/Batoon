@@ -748,6 +748,13 @@ async def use_text_send_batch(bot: bt.Bot) -> None:
         assert_type(receipt.message_id, int)
 
 
+def use_text_send_preview(batch: bt.TextSendBatch) -> None:
+    preview = assert_type(batch.preview(), bt.TextSendPreview)
+    assert_type(preview.parts, tuple[str, ...])
+    assert_type(preview.part_count, int)
+    assert_type(preview.final_inline_keyboard_part_index, int | None)
+
+
 async def use_webhook_orchestration(app: bt.App, receipts: bt.SQLiteWebhookReceiptStore) -> None:
     report = await app.dispatch_with_receipt({"update_id": 1}, receipts=receipts)
     assert_type(report, bt.WebhookDispatchOutcome)
