@@ -128,6 +128,16 @@ def _transfer_boolean_options(bot: object, **options: bool | None) -> dict[str, 
     return result
 
 
+def _administrator_return_bots_options(bot: object, return_bots: bool | None) -> dict[str, bool]:
+    if return_bots is None:
+        return {}
+    if type(return_bots) is not bool:
+        raise TypeError("return_bots must be a boolean or None.")
+    if _webhook_platform(bot) != "telegram":
+        raise TypeError("return_bots for chat administrators is available only on Telegram.")
+    return {"return_bots": return_bots}
+
+
 def _single_transfer_options(
     bot: object, topic: int | None, disable_notification: bool | None, protect_content: bool | None,
 ) -> dict[str, Any]:
@@ -2346,19 +2356,29 @@ class Bot:
             raise ResponseError(f"{method} did not return a valid member count.")
         return result
 
-    async def get_chat_administrators(self, chat_id: int | str) -> list[ChatMember]:
+    async def get_chat_administrators(
+        self, chat_id: int | str, *, return_bots: bool | None = None,
+    ) -> list[ChatMember]:
         """Read reported chat administrators; this is not an authorization check.
 
         An exact stock Bot using the native HTTPX POST path rejects plain
         response rows with non-admin or unknown roles. Preserve existing
         subclass and custom adapter paths.
+
+        Telegram only: return_bots=True additionally requests bot
+        administrators; False requests the provider's documented exclusion
+        of other bots, and None omits the option. The returned list is a
+        reported snapshot, not proof of completeness or current permission.
         """
         # Eligibility must exist before the request as well as afterward.
         # A one-shot custom adapter can restore stock methods while awaiting.
         native = (type(chat_id) is int or type(chat_id) is str) and _native_administrator_list_path(self)
         _check_native_telegram_chat_target(self, chat_id)
         self._validate_chat_id(chat_id)
-        result = await self._private_request("getChatAdministrators", {"chat_id": chat_id})
+        params: dict[str, Any] = {"chat_id": chat_id}
+        if return_bots is not None:
+            params.update(_administrator_return_bots_options(self, return_bots))
+        result = await self._private_request("getChatAdministrators", params)
         if not isinstance(result, list):
             raise ResponseError("getChatAdministrators did not return a list of members.")
         if _webhook_platform(self) == "telegram":

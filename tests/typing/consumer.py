@@ -168,6 +168,11 @@ async def use_project_ergonomics(
     app: bt.App, first: bt.Router, second: bt.Router, message: bt.Message,
 ) -> None:
     assert_type(await message.get_chat_administrators(), list[bt.ChatMember])
+    assert_type(await message.get_chat_administrators(return_bots=True), list[bt.ChatMember])
+    assert_type(await app.bot.get_chat_administrators(-42, return_bots=False), list[bt.ChatMember])
+    assert_type(await app.bot.get_chat_administrators(-42, return_bots=None), list[bt.ChatMember])
+    await message.get_chat_administrators(return_bots="true")  # type: ignore[arg-type]
+    await app.bot.get_chat_administrators(-42, return_bots=1)  # type: ignore[arg-type]
     assert_type(await message.get_chat_member(7), bt.ChatMember)
     assert_type(bt.filters.regex(r"\d+", source="text_or_caption", fullmatch=True), bt.filters.MessageFilter)
     assert_type(bt.filters.text_or_caption(contains="order"), bt.filters.MessageFilter)

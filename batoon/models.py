@@ -3038,9 +3038,19 @@ class Message:
         """Read the count for the whole chat, not just this message's topic."""
         return await self._bot.get_chat_members_count(self._numeric_chat_id())
 
-    async def get_chat_administrators(self) -> list[ChatMember]:
-        """Read administrators of this whole chat, not just this message's topic."""
-        return await self._bot.get_chat_administrators(self._numeric_chat_id())
+    async def get_chat_administrators(self, *, return_bots: bool | None = None) -> list[ChatMember]:
+        """Read administrators of the whole chat, not just this message's topic.
+
+        Telegram supports explicitly requesting bot administrators.
+        """
+        if return_bots is None:
+            # Preserve the original bound/structural adapter call exactly.
+            return await self._bot.get_chat_administrators(self._numeric_chat_id())
+        from .client import _administrator_return_bots_options
+
+        chat_id = self._numeric_chat_id()
+        options = _administrator_return_bots_options(self._bot, return_bots)
+        return await self._bot.get_chat_administrators(chat_id, **options)
 
     async def get_chat_member(self, user_id: int) -> ChatMember:
         """Read a specified user's membership in this chat, using its current numeric ID."""
