@@ -48,8 +48,19 @@ class NativeUpdateLanePresenceTests(unittest.TestCase):
         stored_key = Collision()
         raw_native = {"message": {}, "edited_message": {}, stored_key: 1}
         visited.clear()
+        # Python dictionary probing may compare one colliding key more than
+        # once depending on hash seed and table layout. Use the reference
+        # four ordered raw lookups to measure the exact observable trace,
+        # rather than assuming a particular number of hash probes.
+        reference = tuple(raw_native.get(lane) is not None for lane in (
+            "message", "edited_message", "callback_query", "pre_checkout_query",
+        ))
+        expected_trace = visited[:]
+        self.assertEqual(reference, (True, True, False, False))
+        self.assertIn("callback_query", expected_trace)
+        visited.clear()
         self.assertTrue(_has_mixed_update_types(raw_native))
-        self.assertEqual(visited, ["callback_query"])
+        self.assertEqual(visited, expected_trace)
 
     def test_unknown_and_null_known_fields_remain_neutral(self):
         raw = {"update_id": 9, "message": {}, "edited_message": None, "future_lane": {"x": 1}}
