@@ -544,6 +544,15 @@ def use_polling_retry_explanation(error: bt.NetworkError | bt.APIError) -> None:
     bt.explain_polling_retry(error, failures=1, max_rate_limit_wait="5")  # type: ignore[arg-type]
 
 
+async def use_state_record_counts(memory: bt.MemoryStateStore, sqlite: bt.SQLiteStateStore) -> None:
+    assert_type(await memory.count_records(), int)
+    assert_type(await memory.count_records(state="waiting"), int)
+    assert_type(await sqlite.count_records(), int)
+    assert_type(await sqlite.count_records(state="waiting"), int)
+    await sqlite.count_records("waiting")  # type: ignore[call-arg]
+    await memory.count_records(state=1)  # type: ignore[arg-type]
+
+
 async def use_direct_form_values_in_bound_state(app: bt.App) -> None:
     from batoon.state import _JSONValue
 

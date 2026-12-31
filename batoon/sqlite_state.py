@@ -73,6 +73,18 @@ class SQLiteStateStore(
         """Read a saved conversation without creating a database or state table."""
         return await asyncio.to_thread(self._peek, self._key(chat_id, user_id))
 
+    async def count_records(self, *, state: str | None = None) -> int:
+        """Count this project's stored records, optionally at one exact stage.
+
+        A missing database or state table returns zero without creating it.
+        This read-only SQL aggregate does not decode answer data, validate
+        individual stored payloads or count unique users. Each call is its
+        own snapshot, not a live queue or external-delivery indicator.
+        """
+        if state is not None:
+            _validate_state_name(state)
+        return await asyncio.to_thread(self._count_records, state)
+
     async def set(
         self, chat_id: int, user_id: int, state: str, *, data: _StateData | None = None,
     ) -> None:
@@ -213,11 +225,14 @@ class SQLiteStateStore(
             raise sqlite3.DatabaseError("Incompatible Batoon conversation state table.")
         return True
 
-    def _peek(self, key: _RecordKey) -> ConversationState | None:
+    @contextmanager
+    def _read_snapshot(self) -> Iterator[sqlite3.Connection | None]:
+        """Use the existing non-initializing read-only state snapshot."""
         try:
             self._path.stat()
         except FileNotFoundError:
-            return None
+            yield None
+            return
         try:
             handle = sqlite3.connect(self._path.as_uri() + "?mode=ro", uri=True, timeout=5.0)
         except sqlite3.OperationalError as error:
@@ -225,16 +240,38 @@ class SQLiteStateStore(
                 try:
                     self._path.stat()
                 except FileNotFoundError:
-                    return None
+                    yield None
+                    return
                 except OSError:
                     pass  # The diagnostic probe must not replace the original error.
             raise
         with closing(handle) as db:
             db.text_factory = _decode_storage_text
             db.execute("BEGIN")
-            if not self._table(db, create=False):
-                return None
-            return self._read(db, key)
+            yield db if self._table(db, create=False) else None
+
+    def _peek(self, key: _RecordKey) -> ConversationState | None:
+        with self._read_snapshot() as db:
+            return None if db is None else self._read(db, key)
+
+    def _count_records(self, state: str | None) -> int:
+        with self._read_snapshot() as db:
+            if db is None:
+                return 0
+            if state is None:
+                row = db.execute(
+                    "SELECT COUNT(*) FROM batoon_conversation_state_v1 WHERE project_key = ?",
+                    (self._project_key,),
+                ).fetchone()
+            else:
+                row = db.execute(
+                    "SELECT COUNT(*) FROM batoon_conversation_state_v1 WHERE project_key = ? AND state = ? COLLATE BINARY",
+                    (self._project_key, state),
+                ).fetchone()
+            value: object = None if row is None else row[0]
+            if type(value) is not int or value < 0:
+                raise ValueError("Invalid stored conversation state count.")
+            return value
 
     def _get(self, key: _RecordKey) -> ConversationState | None:
         with self._connect() as db:

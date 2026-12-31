@@ -1091,6 +1091,20 @@ class MemoryStateStore(
     async def peek(self, chat_id: int, user_id: int) -> ConversationState | None:
         return await self.get(chat_id, user_id)
 
+    async def count_records(self, *, state: str | None = None) -> int:
+        """Count retained records, optionally matching an exact stage name.
+
+        One count is read under the existing store lock. No answer data is
+        decoded and no records are mutated. This counts stored chat/user
+        pairs, not distinct users, active sessions or completed operations.
+        """
+        if state is not None:
+            _validate_state_name(state)
+        with self._lock:
+            if state is None:
+                return len(self._states)
+            return sum(name == state for name, _ in self._states.values())
+
     async def set(
         self, chat_id: int, user_id: int, state: str, *, data: _StateData | None = None,
     ) -> None:
