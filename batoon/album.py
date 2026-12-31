@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 import os
 from pathlib import Path
 import stat
+import re
 from typing import Any, BinaryIO, Literal, TypeVar
 
 from ._upload import _open_upload_stream
@@ -54,10 +55,16 @@ def _extended_album_kind(item: object) -> Literal["document", "audio"] | None:
 
 
 _T = TypeVar("_T")
+_SURROGATES = re.compile("[\ud800-\udfff]")
 
 
 def _wire_text(value: str, label: str) -> None:
-    if any(0xD800 <= ord(char) <= 0xDFFF for char in value):
+    # Keep accepted str subclasses on the original iterable path.
+    if type(value) is str:
+        invalid = not value.isascii() and _SURROGATES.search(value) is not None
+    else:
+        invalid = any(0xD800 <= ord(char) <= 0xDFFF for char in value)
+    if invalid:
         raise ValueError(f"{label} must contain valid Unicode text.")
 
 
