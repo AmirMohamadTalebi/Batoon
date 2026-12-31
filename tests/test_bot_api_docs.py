@@ -47,6 +47,7 @@ HELPERS = {
     "edit_chat_invite_link": "bot.edit_chat_invite_link",
     "get_user_profile_photos": "bot.get_user_profile_photos",  # Telegram-only.
     "get_chat_menu_button": "bot.get_chat_menu_button",  # Telegram-only.
+    "get_chat_default_permissions": "bot.get_chat_default_permissions",  # Telegram-only, one getChat.
     "set_chat_menu_button": "bot.set_chat_menu_button",  # Telegram-only.
     "download_file": "bot.download_file",
     "download_chat_photo": "bot.download_chat_photo",

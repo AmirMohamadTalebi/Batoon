@@ -23,6 +23,7 @@ import httpx
 from ._upload import _open_upload_stream
 from .keyboard import InlineKeyboard, ReplyKeyboardMarkup, ReplyKeyboardRemove
 from .chat_menu_button import ChatMenuButton
+from .chat_default_permissions import TelegramChatDefaultPermissions
 from .models import (
     BotCommand, ChatFullInfo, ChatMember, ChatPhoto, File, ForumTopic, Message, Poll, ReactionType, Transaction, Update, User, UserProfilePhotos, WalletBalance, WalletTransaction, WebhookInfo, PhotoSize,
     _TELEGRAM_DICE_MAX, _TELEGRAM_REACTION_EMOJI, _check_bound_telegram_context_params,
@@ -2120,6 +2121,23 @@ class Bot:
                 is_direct_messages=direct if type(direct) is bool else None,
             )
         return chat
+
+    async def get_chat_default_permissions(
+        self, chat_id: int | str,
+    ) -> TelegramChatDefaultPermissions | None:
+        """Read one Telegram getChat snapshot of explicitly reported group defaults.
+
+        Absent or malformed permission metadata and non-group chats return
+        None. Individual missing flags stay unknown. The method neither
+        changes permissions nor establishes what a particular member can do.
+        """
+        if _webhook_platform(self) != "telegram":
+            raise ValueError("Typed chat default permissions are available only for Telegram.")
+        chat = await self.get_chat(chat_id)
+        if (type(chat) is not ChatFullInfo or type(chat.type) is not str
+                or chat.type not in ("group", "supergroup") or type(chat.raw) is not dict):
+            return None
+        return TelegramChatDefaultPermissions._from_optional_dict(chat.raw.get("permissions"))
 
     async def download_chat_photo(
         self, chat_id: int | str, destination: Path | str, *, size: Literal["small", "big"] = "big",
