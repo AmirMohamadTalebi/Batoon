@@ -9,9 +9,9 @@ import math
 from pathlib import Path
 import re
 from typing import TYPE_CHECKING, Any, Literal, Self, TypeVar, cast, get_args, overload, NoReturn
-import unicodedata
 
 from .album import AlbumPhoto, AlbumVideo
+from ._phone_text import _normalize_phone_number
 from .command_tokens import CommandTokens, _text_problem, _tokenize
 from .keyboard import InlineKeyboard, ReplyKeyboardMarkup, ReplyKeyboardRemove, callback_int, callback_value
 from .web_app_json import WebAppJSONResult, _parse_web_app_json
@@ -274,27 +274,7 @@ class Contact:
         decimal digits separated by single ASCII spaces or hyphens. Ignore
         outer ASCII spaces only. This is not validation or country inference.
         """
-        text = self.phone_number
-        if type(text) is not str or not 1 <= len(text) <= 128:
-            return None
-        text = text.strip(" ")
-        positive = text.startswith("+")
-        digits: list[str] = []
-        pending_separator = False
-        for char in (text[1:] if positive else text):
-            digit = unicodedata.decimal(char, -1)
-            if digit >= 0:
-                digits.append(str(digit))
-                if len(digits) > 32:
-                    return None
-                pending_separator = False
-            elif char in " -" and digits and not pending_separator:
-                pending_separator = True
-            else:
-                return None
-        if not digits or pending_separator:
-            return None
-        return ("+" if positive else "") + "".join(digits)
+        return _normalize_phone_number(self.phone_number)
 
 
 @dataclass(frozen=True, slots=True)

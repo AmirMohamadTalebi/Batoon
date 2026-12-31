@@ -4,16 +4,19 @@ from datetime import date
 from typing import Generic, Literal, TypeVar, cast
 
 from ._persian_letters import _fold_persian_letters
+from ._phone_text import _MAX_PHONE_DIGITS, _MAX_PHONE_TEXT_CHARS, _normalize_phone_number
 
 _ValueT = TypeVar("_ValueT", int, str)
-_Kind = Literal["integer", "text", "choice", "iso_date", "fixed_decimal"]
+_Kind = Literal["integer", "text", "choice", "iso_date", "fixed_decimal", "phone_number"]
 FormReason = Literal[
     "missing", "not_text", "invalid_unicode", "input_too_large", "invalid_integer",
     "out_of_range", "too_short", "too_long", "not_a_choice", "invalid_date", "invalid_decimal",
+    "invalid_phone_number",
 ]
 _REASONS = (
     "missing", "not_text", "invalid_unicode", "input_too_large", "invalid_integer",
     "out_of_range", "too_short", "too_long", "not_a_choice", "invalid_date", "invalid_decimal",
+    "invalid_phone_number",
 )
 _MAX_INPUT_CHARS = 4096
 _MAX_INPUT_BYTES = 16 * 1024
@@ -157,7 +160,7 @@ class FormField(Generic[_ValueT]):
     def __init__(self) -> None:
         raise TypeError(
             "Use FormField.integer(), FormField.text(), FormField.choice(), "
-            "FormField.iso_date(), or FormField.fixed_decimal()."
+            "FormField.iso_date(), FormField.fixed_decimal(), or FormField.phone_number()."
         )
 
     @staticmethod
@@ -202,6 +205,25 @@ class FormField(Generic[_ValueT]):
             raise ValueError("Form text length bounds must be ordered within 0 to 4096.")
         return cast("FormField[str]", FormField._create(
             "text", minimum=min_length, maximum=max_length, trim=trim,
+        ))
+
+    @staticmethod
+    def phone_number(*, min_digits: int = 1, max_digits: int = _MAX_PHONE_DIGITS) -> "FormField[str]":
+        """Validate phone-number spelling and return canonical ASCII text.
+
+        Count digits only (1–32), preserving leading zeros and an explicit
+        leading ASCII plus. Unicode decimal digits, single ASCII spaces or
+        hyphens between digits, and outer ASCII spaces are accepted. Raw
+        text is capped at 128 code points. No country, assignment, ownership,
+        dialability, validity of real phone numbers, or contactability is
+        inferred. This is local lexical validation only.
+        """
+        if type(min_digits) is not int or type(max_digits) is not int:
+            raise TypeError("Form phone digit bounds must be integers.")
+        if not 1 <= min_digits <= max_digits <= _MAX_PHONE_DIGITS:
+            raise ValueError("Form phone digit bounds must be ordered within 1 to 32.")
+        return cast("FormField[str]", FormField._create(
+            "phone_number", minimum=min_digits, maximum=max_digits, trim=False,
         ))
 
     @staticmethod
@@ -341,6 +363,19 @@ class FormField(Generic[_ValueT]):
             if not self._minimum <= units <= self._maximum:
                 return FormResult(value=None, reason="out_of_range")
             return FormResult(value=cast(_ValueT, _format_fixed_decimal(units, self._scale)), reason=None)
+        if self._kind == "phone_number":
+            if len(value) > _MAX_PHONE_TEXT_CHARS:
+                return FormResult(value=None, reason="input_too_large")
+            normalized_phone = _normalize_phone_number(value)
+            if normalized_phone is None:
+                return FormResult(value=None, reason="invalid_phone_number")
+            count = len(normalized_phone) - int(normalized_phone.startswith("+"))
+            if not self._minimum <= count <= self._maximum:
+                return FormResult(value=None, reason="out_of_range")
+            # The factory pairs this branch with FormField[str]; an erased
+            # local expresses the runtime variant to the constrained generic.
+            phone_value: object = normalized_phone
+            return FormResult(value=cast(_ValueT, phone_value), reason=None)
         if self._kind == "text":
             if len(text) < self._minimum:
                 return FormResult(value=None, reason="too_short")
