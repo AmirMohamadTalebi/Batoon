@@ -12,6 +12,7 @@ from .prompt_binding import PromptBinding, PromptResult
 
 _Value = int | str
 _ValueT = TypeVar("_ValueT", bound=_Value)
+_RawT = TypeVar("_RawT")
 _Rule = FormField[int] | FormField[str]
 _Reason = Literal["invalid_input", "draft_too_large", "complete"]
 _ReplyReason = _Reason | Literal["wrong_target", "wrong_actor"]
@@ -247,6 +248,54 @@ class FormDraft:
             object.__setattr__(draft, "_bytes", total)
             return FormDraftStep._create(draft, name, None)
         raise ValueError("FormDraft revise requires an already-filled field.")
+
+    def revise_many(self, changes: dict[str, _RawT]) -> FormDraftStep:
+        """Atomically validate raw corrections to several already-filled fields.
+
+        Supply a nonempty plain dictionary of exact filled keys. Apply their
+        existing rules in schema order, and enforce the canonical byte budget
+        on the final snapshot, not intermediate answers. On invalid input,
+        return the first failed field and no draft; a total-budget failure
+        has no single failed key. Success returns a new draft and key=None.
+
+        Preserve the filled prefix, order and all unmodified answers.
+        No cross-field dependency, authorization, persistence or I/O
+        is inferred or performed; use rewind() for dependent answers.
+        """
+        if type(changes) is not dict:
+            raise TypeError("FormDraft revisions must be a plain dictionary.")
+        if not 1 <= len(changes) <= len(self._values):
+            raise ValueError("FormDraft revisions require one or more already-filled fields.")
+        filled = {key for key, _ in self._values}
+        supplied: dict[str, object] = {}
+        for raw_key, raw_value in changes.items():
+            key, _ = _key(raw_key)
+            if key not in filled or key in supplied:
+                raise ValueError("FormDraft revisions require distinct already-filled fields.")
+            supplied[key] = raw_value
+        if not supplied:
+            raise ValueError("FormDraft revisions require one or more already-filled fields.")
+
+        total = self._bytes
+        updated: list[tuple[str, _Value]] = []
+        for index, (key, previous) in enumerate(self._values):
+            if key not in supplied:
+                updated.append((key, previous))
+                continue
+            rule = self._schema._fields[index][1]
+            parsed = rule.parse(supplied[key])
+            canonical = parsed.value
+            if not parsed.ok or canonical is None:
+                return FormDraftStep._create(None, key, "invalid_input", parsed.reason)
+            total += len(str(canonical).encode("utf-8")) - len(str(previous).encode("utf-8"))
+            updated.append((key, canonical))
+        if total > _MAX_BYTES:
+            return FormDraftStep._create(None, None, "draft_too_large")
+        draft = object.__new__(FormDraft)
+        object.__setattr__(draft, "_schema", self._schema)
+        object.__setattr__(draft, "_values", tuple(updated))
+        object.__setattr__(draft, "_bytes", total)
+        return FormDraftStep._create(draft, None, None)
 
     def submit(self, value: object) -> FormDraftStep:
         index = len(self._values)
