@@ -837,6 +837,13 @@ async def use_callback_attached_actions(callback: bt.CallbackQuery) -> None:
     assert_type(await callback.unpin_attached_message(), bool)
 
 
+def use_form_email_address() -> None:
+    field = assert_type(bt.FormField.email_address(trim=True), bt.FormField[str])
+    result = assert_type(field.parse("Ali@EXAMPLE.COM"), bt.FormResult[str])
+    assert_type(result.value, str | None)
+    bt.FormField.email_address(trim=1)  # type: ignore[arg-type]
+    assert_type(bt.FormSchema({"email": field}), bt.FormSchema)
+
 def use_command_options(message: bt.Message) -> None:
     parser = bt.CommandOptions({"limit": bt.FormField.integer(minimum=1, maximum=10)}, required=("limit",))
     defaults: dict[str, int] = {"limit": 3}

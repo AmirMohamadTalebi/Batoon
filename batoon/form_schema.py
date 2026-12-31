@@ -65,6 +65,10 @@ def _copy_rule(rule: _Rule, *, budget: int) -> tuple[_Rule, int]:
         if trim is not False:
             raise ValueError("Form schema phone rule has invalid trim configuration.")
         return FormField.phone_number(min_digits=minimum, max_digits=maximum), 0
+    if kind == "email_address" and not choices:
+        if type(minimum) is not int or type(maximum) is not int or minimum != 0 or maximum != 0:
+            raise ValueError("Form schema email rule has invalid configuration.")
+        return FormField.email_address(trim=trim), 0
     if kind == "fixed_decimal" and not choices:
         if (not 1 <= scale <= _MAX_DECIMAL_SCALE or type(minimum) is not int or type(maximum) is not int
                 or not -_MAX_INTEGER <= minimum <= maximum <= _MAX_INTEGER):

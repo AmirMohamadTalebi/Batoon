@@ -7,16 +7,16 @@ from ._persian_letters import _fold_persian_letters
 from ._phone_text import _MAX_PHONE_DIGITS, _MAX_PHONE_TEXT_CHARS, _normalize_phone_number
 
 _ValueT = TypeVar("_ValueT", int, str)
-_Kind = Literal["integer", "text", "choice", "iso_date", "fixed_decimal", "phone_number", "clock_time"]
+_Kind = Literal["integer", "text", "choice", "iso_date", "fixed_decimal", "phone_number", "clock_time", "email_address"]
 FormReason = Literal[
     "missing", "not_text", "invalid_unicode", "input_too_large", "invalid_integer",
     "out_of_range", "too_short", "too_long", "not_a_choice", "invalid_date", "invalid_decimal",
-    "invalid_phone_number", "invalid_time",
+    "invalid_phone_number", "invalid_time", "invalid_email_address",
 ]
 _REASONS = (
     "missing", "not_text", "invalid_unicode", "input_too_large", "invalid_integer",
     "out_of_range", "too_short", "too_long", "not_a_choice", "invalid_date", "invalid_decimal",
-    "invalid_phone_number", "invalid_time",
+    "invalid_phone_number", "invalid_time", "invalid_email_address",
 )
 _MAX_INPUT_CHARS = 4096
 _MAX_INPUT_BYTES = 16 * 1024
@@ -24,6 +24,8 @@ _MAX_INTEGER_DIGITS = 64
 _MAX_INTEGER = 10**_MAX_INTEGER_DIGITS - 1
 _MAX_DECIMAL_SCALE = 6
 _MAX_CLOCK_MINUTE = 24 * 60 - 1
+_MAX_EMAIL_LENGTH = 254
+_EMAIL_ATEXT = frozenset("!#$%&'*+-/=?^_`{|}~")
 _MAX_CHOICES = 128
 _MAX_CHOICE_BYTES = 512 * 1024
 
@@ -134,6 +136,25 @@ def _clock_bound(value: object, default: int) -> int:
     return parsed
 
 
+def _normalize_email_address(text: str) -> str | None:
+    """Bounded common ASCII dot-atom mailbox; no DNS or delivery check."""
+    if not 3 <= len(text) <= _MAX_EMAIL_LENGTH or not text.isascii():
+        return None
+    local, separator, domain = text.partition("@")
+    if (not separator or not 1 <= len(local) <= 64 or not domain
+            or any(not atom or not all(c.isalnum() or c in _EMAIL_ATEXT for c in atom)
+                   for atom in local.split("."))):
+        return None
+    labels = domain.split(".")
+    if len(labels) < 2 or not any(c.isalpha() for c in labels[-1]):
+        return None
+    for label in labels:
+        if (not 1 <= len(label) <= 63 or not label[0].isalnum() or not label[-1].isalnum()
+                or not all(c.isalnum() or c == "-" for c in label)):
+            return None
+    return local + "@" + domain.lower()
+
+
 def _parse_fixed_decimal(text: str, scale: int) -> int | None:
     """Parse bounded human decimal text into signed scaled integer units."""
     # At most 64 digits after padding, plus an optional sign and dot.
@@ -191,7 +212,7 @@ class FormField(Generic[_ValueT]):
         raise TypeError(
             "Use FormField.integer(), FormField.text(), FormField.choice(), "
             "FormField.iso_date(), FormField.clock_time(), FormField.fixed_decimal(), "
-            "or FormField.phone_number()."
+            "FormField.phone_number(), or FormField.email_address()."
         )
 
     @staticmethod
@@ -255,6 +276,27 @@ class FormField(Generic[_ValueT]):
             raise ValueError("Form phone digit bounds must be ordered within 1 to 32.")
         return cast("FormField[str]", FormField._create(
             "phone_number", minimum=min_digits, maximum=max_digits, trim=False,
+        ))
+
+    @staticmethod
+    def email_address(*, trim: bool = False) -> "FormField[str]":
+        """Validate common ASCII mailbox spelling and lowercase only the domain.
+
+        Accept a dot-atom local part (1–64 characters, no empty atoms),
+        an ASCII @, and a dotted DNS-style domain of labels (1–63
+        alphanumeric/hyphen characters, alphanumeric ends). At least two
+        domain labels are required; the last must contain an ASCII letter.
+        The address is capped at 254 ASCII characters. Preserve local-part
+        case; lowercase the domain. Optional trim strips surrounding whitespace.
+
+        This intentionally does not implement every valid RFC mailbox form,
+        Unicode/EAI, IDNA conversion, or display names. ASCII punycode
+        spellings can pass lexical checks without validating their encoding.
+        No DNS, SMTP, existence, ownership or deliverability check occurs.
+        """
+        _check_trim(trim)
+        return cast("FormField[str]", FormField._create(
+            "email_address", minimum=0, maximum=0, trim=trim,
         ))
 
     @staticmethod
@@ -437,6 +479,11 @@ class FormField(Generic[_ValueT]):
             # local expresses the runtime variant to the constrained generic.
             phone_value: object = normalized_phone
             return FormResult(value=cast(_ValueT, phone_value), reason=None)
+        if self._kind == "email_address":
+            address = _normalize_email_address(text)
+            if address is None:
+                return FormResult(value=None, reason="invalid_email_address")
+            return FormResult(value=cast(_ValueT, address), reason=None)
         if self._kind == "text":
             if len(text) < self._minimum:
                 return FormResult(value=None, reason="too_short")
