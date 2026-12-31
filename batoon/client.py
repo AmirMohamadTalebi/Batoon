@@ -936,6 +936,7 @@ class Bot:
         self._api_url = f"{self._api_origin}/bot{self._token_path}"
         self._token = token
         self._polling_lock = Lock()
+        self._bale_command_menu_lock = Lock() if platform == "bale" else None
         self._owns_http_client = http_client is None
         self._http = http_client if http_client is not None else httpx.AsyncClient(
             timeout=10.0,
@@ -956,6 +957,23 @@ class Bot:
             yield
         finally:
             self._polling_lock.release()
+
+    @contextmanager
+    def _bale_command_menu_lease(self) -> Iterator[None]:
+        # An overlapping Bale set/delete can mix menu updates on the provider.
+        # Only coordinate typed writes on this initialized Bot; never queue.
+        lock = getattr(self, "_bale_command_menu_lock", None)
+        if lock is None:
+            # Telegram and structural subclasses that skip __init__ keep the
+            # previous behavior at their existing call seam.
+            yield
+            return
+        if not lock.acquire(blocking=False):
+            raise RuntimeError("A Bale command menu change is already in progress for this Bot instance.")
+        try:
+            yield
+        finally:
+            lock.release()
 
     @classmethod
     def from_env(
@@ -1370,7 +1388,11 @@ class Bot:
         self, commands: Sequence[BotCommand | Mapping[str, str]], *,
         language_code: str | None = None, scope: dict[str, Any] | None = None,
     ) -> bool:
-        """Replace the selected menu; an explicit empty sequence sends []."""
+        """Replace the selected menu; an explicit empty sequence sends [].
+
+        A concurrent typed Bale set/delete on this Bot raises RuntimeError.
+        The guard does not coordinate raw calls or another Bot instance.
+        """
         options: dict[str, Any] = {**_telegram_language_options(self, language_code),
                                     **_telegram_command_scope(self, scope)}
         telegram = _webhook_platform(self) == "telegram"
@@ -1392,20 +1414,22 @@ class Bot:
                 raise TypeError("Command names and descriptions must be strings.")
             _validate_command_menu_entry(name, description, telegram=telegram)
             payload.append({"command": name, "description": description})
-        result = await self.call("setMyCommands", commands=payload, **options)
-        if not isinstance(result, bool):
-            raise ResponseError("setMyCommands did not return a boolean result.")
-        return result
+        with self._bale_command_menu_lease():
+            result = await self.call("setMyCommands", commands=payload, **options)
+            if not isinstance(result, bool):
+                raise ResponseError("setMyCommands did not return a boolean result.")
+            return result
 
     async def delete_my_commands(
         self, *, language_code: str | None = None, scope: dict[str, Any] | None = None,
     ) -> bool:
         options: dict[str, Any] = {**_telegram_language_options(self, language_code),
                                     **_telegram_command_scope(self, scope)}
-        result = await self.call("deleteMyCommands", **options)
-        if not isinstance(result, bool):
-            raise ResponseError("deleteMyCommands did not return a boolean result.")
-        return result
+        with self._bale_command_menu_lease():
+            result = await self.call("deleteMyCommands", **options)
+            if not isinstance(result, bool):
+                raise ResponseError("deleteMyCommands did not return a boolean result.")
+            return result
 
     async def get_my_commands(
         self, *, language_code: str | None = None, scope: dict[str, Any] | None = None,
