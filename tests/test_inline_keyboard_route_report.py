@@ -1,6 +1,6 @@
 import unittest
 from dataclasses import FrozenInstanceError, replace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, call, patch
 
 import batoon as bt
 
@@ -89,6 +89,44 @@ class InlineKeyboardRouteReportTests(unittest.TestCase):
                 with self.assertRaises((ValueError, TypeError)) as caught:
                     self.app.inspect_inline_keyboard(keyboard)
                 self.assertNotIn("PRIVATE", str(caught.exception))
+
+    def test_class_level_explainer_override_and_issue_read_order(self):
+        events = []
+
+        class Explanation:
+            @property
+            def route(self):
+                events.append("route")
+                return "fallback"
+
+            @property
+            def reason(self):
+                events.append("reason")
+                return "invalid_data"
+
+        keyboard = bt.InlineKeyboard(bt.InlineRow(bt.InlineButton.callback("a", "native")))
+        with patch.object(bt.Router, "explain_callback_route", autospec=True, return_value=Explanation()) as explain:
+            report = self.app.inspect_inline_keyboard(keyboard)
+        explain.assert_called_once_with(self.app.router, "native")
+        self.assertEqual(events, ["route", "route", "reason", "route"])
+        self.assertEqual((report.fallback, report.issues[0].reason), (1, "invalid_data"))
+
+    def test_native_fallback_captured_before_route_lookup(self):
+        self.app.on_callback(AsyncMock())
+        key = bt.InlineButton.callback("a", "missing")
+        keyboard = bt.InlineKeyboard(bt.InlineRow(key, key))
+
+        def lookup(router, data):
+            self.assertEqual(data, "missing")
+            router._callback = None
+            return None, None
+
+        with patch.object(bt.Router, "_callback_key_and_value", autospec=True, side_effect=lookup) as route_lookup:
+            report = self.app.inspect_inline_keyboard(keyboard)
+        self.assertEqual(route_lookup.call_args_list, [call(self.app.router, "missing")] * 2)
+        self.assertEqual((report.fallback, report.unhandled), (1, 1))
+        self.assertEqual([(issue.column, issue.route) for issue in report.issues],
+                         [(1, "fallback"), (2, None)])
 
     def test_aggregate_bounds_and_custom_router_rejected(self):
         row = bt.InlineRow(bt.InlineButton.disabled("😀"*4096))

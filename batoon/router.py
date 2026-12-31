@@ -1094,26 +1094,13 @@ class Router:
         fallback_handler = self._callback
         has_fallback = fallback_handler is not None
         fallback: Literal["fallback"] | None = "fallback" if has_fallback else None
-        reason: Literal["missing_data", "invalid_data", "unregistered", "exact", "group"]
-        if data is None:
-            reason = "missing_data"
-        else:
-            data = str.__str__(data)
-            key, value = Router._callback_key_and_value(self, data)
-            if key is not None:
-                exact = value is None
-                matched: Literal["exact", "group"] = "exact" if exact else "group"
-                handler_name = None
-                if include_handler_name:
-                    handler = self._callbacks_by_data.get(key) if exact else self._callback_groups.get(key)
-                    handler_name = _native_handler_name(handler)
-                return CallbackRouteExplanation._create(matched, matched, has_fallback, handler_name)
-            reason = "unregistered"
-            if data:
-                try:
-                    _check_callback_data(data)
-                except ValueError:
-                    reason = "invalid_data"
+        reason, key = _classify_callback_route(self, data)
+        if reason == "exact" or reason == "group":
+            handler_name = None
+            if include_handler_name and key is not None:
+                handler = self._callbacks_by_data.get(key) if reason == "exact" else self._callback_groups.get(key)
+                handler_name = _native_handler_name(handler)
+            return CallbackRouteExplanation._create(reason, reason, has_fallback, handler_name)
         fallback_name = _native_handler_name(fallback_handler) if include_handler_name else None
         return CallbackRouteExplanation._create(reason, fallback, has_fallback, fallback_name)
 
@@ -1161,19 +1148,36 @@ class Router:
             if data is None:
                 noncallback += 1
                 continue
-            explanation = Router.explain_callback_route(self, data)
-            if explanation.route == "exact":
-                exact += 1
-            elif explanation.route == "group":
-                group += 1
+            explain = Router.explain_callback_route
+            issue_route: Literal["fallback"] | None
+            if explain is _NATIVE_CALLBACK_EXPLANATION and type(data) is str:
+                has_fallback = self._callback is not None
+                reason, _ = _classify_callback_route(self, data)
+                if reason == "exact":
+                    exact += 1
+                    continue
+                if reason == "group":
+                    group += 1
+                    continue
+                issue_reason = reason
+                issue_route = "fallback" if has_fallback else None
             else:
-                reason = cast(_KeyboardIssueReason, explanation.reason)
-                if explanation.route == "fallback":
-                    fallback += 1
-                    issues.append(KeyboardRouteIssue._create(row_number, column, reason, "fallback"))
-                else:
-                    unhandled += 1
-                    issues.append(KeyboardRouteIssue._create(row_number, column, reason, None))
+                # Preserve the previous behavior for a custom class-level
+                # explainer, including the order in which its report is read.
+                explanation = explain(self, data)
+                if explanation.route == "exact":
+                    exact += 1
+                    continue
+                if explanation.route == "group":
+                    group += 1
+                    continue
+                issue_reason = cast(_KeyboardIssueReason, explanation.reason)
+                issue_route = "fallback" if explanation.route == "fallback" else None
+            if issue_route == "fallback":
+                fallback += 1
+            else:
+                unhandled += 1
+            issues.append(KeyboardRouteIssue._create(row_number, column, issue_reason, issue_route))
         return KeyboardRouteReport._create(exact, group, fallback, unhandled, noncallback, tuple(issues))
 
     async def dispatch(
@@ -1278,6 +1282,27 @@ class Router:
 # replacement must not be interpreted as the built-in dispatch algorithm.
 _NATIVE_MESSAGE_SELECTOR = Router._select_message_handler
 _NATIVE_ROUTER_DISPATCH = Router.dispatch
+_NATIVE_CALLBACK_EXPLANATION = Router.explain_callback_route
+
+
+def _classify_callback_route(
+    router: Router, data: str | None,
+) -> tuple[_KeyboardIssueReason | Literal["exact", "group"], str | None]:
+    """Classify without invoking handlers or allocating a public report."""
+    if data is None:
+        return "missing_data", None
+    data = str.__str__(data)
+    key, value = Router._callback_key_and_value(router, data)
+    if key is not None:
+        return ("exact" if value is None else "group"), key
+    if data:
+        # A lookup miss still distinguishes invalid data from a valid
+        # callback with no dedicated registration.
+        try:
+            _check_callback_data(data)
+        except ValueError:
+            return "invalid_data", None
+    return "unregistered", None
 
 
 def _validate_polling_timeout(timeout: int) -> None:
