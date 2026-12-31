@@ -1272,3 +1272,10 @@ def use_webhook_diagnostics() -> None:
     info = bt.WebhookInfo("", platform="telegram", pending_update_count=0, last_error_date=123)
     assert_type(info.pending_update_count, int | None)
     bt.WebhookInfo("", platform="telegram", last_error_date="123")  # type: ignore[arg-type]
+
+
+def use_offline_retry_header() -> None:
+    script = bt.OfflineBotScenario()
+    assert_type(script.expect_response("getMe", {}, response={"ok": False}, status_code=503,
+                                      headers=(("Retry-After", "17"),)), bt.OfflineBotScenario)
+    script.expect_response("getMe", {}, response={}, headers=[("Retry-After", "17")])  # type: ignore[arg-type]

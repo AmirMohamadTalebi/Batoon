@@ -19,6 +19,9 @@ _MAX_TOTAL = 8 * 1024 * 1024
 _MAX_STEPS = 256
 _MAX_NODES = 32_768
 _MAX_DEPTH = 32
+_MAX_HEADER_COUNT = 16
+_MAX_HEADER_VALUE_BYTES = 4096
+_MAX_HEADER_BYTES = 16 * 1024
 
 
 def _encode(value: object) -> bytes:
@@ -88,6 +91,37 @@ def _invalid_constant(value: str) -> NoReturn:
     raise ValueError("Nonfinite JSON number.")
 
 
+def _header_size(headers: tuple[tuple[str, str], ...]) -> int:
+    # All entries are validated ASCII. Count name, value and separators.
+    return sum(len(name) + len(value) + 2 for name, value in headers)
+
+
+def _snapshot_response_headers(headers: tuple[tuple[str, str], ...]) -> tuple[tuple[str, str], ...]:
+    # Deliberately allow only the one diagnostic header the SDK consumes.
+    # In particular callers cannot change JSON encoding, redirects or cookies.
+    if type(headers) is not tuple:
+        raise TypeError("Offline scenario response headers must be a plain tuple.")
+    if len(headers) > _MAX_HEADER_COUNT:
+        raise ValueError("Offline scenario has too many response headers.")
+    snapshot: list[tuple[str, str]] = []
+    for pair in headers:
+        if type(pair) is not tuple or len(pair) != 2:
+            raise TypeError("Offline scenario response headers require plain name/value pairs.")
+        name, value = pair
+        if type(name) is not str or type(value) is not str:
+            raise TypeError("Offline scenario response header names and values must be strings.")
+        if len(name) != 11 or not name.isascii() or name.lower() != "retry-after":
+            raise ValueError("Offline scenario supports only Retry-After response headers.")
+        if (len(value) > _MAX_HEADER_VALUE_BYTES or not value.isascii()
+                or any(char != "\t" and not " " <= char <= "~" for char in value)):
+            raise ValueError("Offline scenario response header values require bounded printable ASCII or tab.")
+        snapshot.append((name, value))
+    result = tuple(snapshot)
+    if _header_size(result) > _MAX_HEADER_BYTES:
+        raise ValueError("Offline scenario response headers exceed the byte limit.")
+    return result
+
+
 @dataclass(frozen=True, slots=True, repr=False)
 class _Step:
     method: str
@@ -95,6 +129,7 @@ class _Step:
     response: bytes
     status_code: int
     network_error: Literal["read", "connect", "timeout"] | None = None
+    headers: tuple[tuple[str, str], ...] = ()
 
 
 class OfflineBotScenario:
@@ -142,9 +177,17 @@ class OfflineBotScenario:
 
     def expect_response(
         self, method: str, params: dict[str, Any], *, response: dict[str, Any],
-        status_code: int = 200,
+        status_code: int = 200, headers: tuple[tuple[str, str], ...] = (),
     ) -> Self:
-        """Expect one JSON POST with an explicit synthetic JSON response object."""
+        """Expect one JSON POST with a synthetic JSON response.
+
+        The optional ordered plain tuple supports only Retry-After header
+        pairs (case-insensitive name, bounded ASCII value, tabs allowed).
+        Duplicate fields and caller order are preserved so the native Bot
+        diagnostic can reject malformed or ambiguous delay reports. Response
+        JSON, content type, redirect/cookie behavior, and network isolation
+        remain unchanged. This does not itself define a retry policy.
+        """
         if self._started:
             raise RuntimeError("Offline scenario expectations are already sealed.")
         if type(method) is not str or _METHOD.fullmatch(method) is None:
@@ -155,7 +198,8 @@ class OfflineBotScenario:
             raise ValueError("Offline scenario HTTP status must be an integer from 200 to 599.")
         if len(self._steps) >= _MAX_STEPS:
             raise ValueError("Offline scenario has too many expectations.")
-        return self._append_step(_Step(method, _encode(params), _encode(response), status_code))
+        snapshot = _snapshot_response_headers(headers)
+        return self._append_step(_Step(method, _encode(params), _encode(response), status_code, headers=snapshot))
 
     def expect_network_error(
         self, method: str, params: dict[str, Any], *, kind: Literal["read", "connect", "timeout"] = "read",
@@ -180,7 +224,7 @@ class OfflineBotScenario:
         return self._append_step(_Step(method, _encode(params), b"", 0, kind))
 
     def _append_step(self, step: _Step) -> Self:
-        total = self._total_size + len(step.params) + len(step.response)
+        total = self._total_size + len(step.params) + len(step.response) + _header_size(step.headers)
         if total > _MAX_TOTAL:
             raise ValueError("Offline scenario exceeds its combined fixture byte limit.")
         self._steps.append(step)
@@ -226,7 +270,7 @@ class OfflineBotScenario:
             raise httpx.ConnectError("Synthetic offline network failure.")
         if step.network_error == "timeout":
             raise httpx.ReadTimeout("Synthetic offline network failure.")
-        return httpx.Response(step.status_code, headers={"content-type": "application/json"},
+        return httpx.Response(step.status_code, headers=[("content-type", "application/json"), *step.headers],
                               content=step.response)
 
     def assert_complete(self) -> None:
