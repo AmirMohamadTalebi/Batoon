@@ -512,7 +512,7 @@ class NetworkError(BatoonError):
 
 
 class ResponseError(BatoonError):
-    """Bale returned a response outside the expected API format."""
+    """The provider returned a response outside the expected format."""
 
 
 def _check_sent_topic(method: str, raw: object, expected: object) -> None:
@@ -990,6 +990,7 @@ class Bot:
         if block_redirects:
             _validate_private_payload(params)
 
+        decoding_failed = False
         try:
             options: dict[str, Any] = {}
             if block_redirects or self._platform == "telegram":
@@ -1017,8 +1018,14 @@ class Bot:
             # An injected client's response hook may raise before the body is read.
             # Classify its status below without retaining the token-bearing exception.
             response = error.response
+        except httpx.DecodingError:
+            response = None
+            decoding_failed = True
         except httpx.RequestError:
             response = None
+        if decoding_failed:
+            # No exception context: HTTPX may retain the request and private body.
+            raise ResponseError(f"{method} returned invalid response encoding.")
         if response is None:
             # Do not keep the transport exception, whose request may carry a token and payload.
             raise NetworkError(f"Network error while calling {method}.")
@@ -1909,6 +1916,7 @@ class Bot:
 
         temporary = None
         network_failed = False
+        decoding_failed = False
         rejected_status = None
         retry_after = None
         original_error: BaseException | None = None
@@ -1979,6 +1987,8 @@ class Bot:
             # A custom response hook can raise before the stream context is entered.
             rejected_status = error.response.status_code
             retry_after = _file_download_retry_after(error.response)
+        except httpx.DecodingError:
+            decoding_failed = True
         except httpx.RequestError:
             network_failed = True
         except BaseException as error:
@@ -1992,7 +2002,7 @@ class Bot:
                 except OSError:
                     if original_error is not None:
                         _add_cleanup_note(original_error, "Could not remove the temporary download file.")
-                    elif rejected_status is not None or network_failed:
+                    elif rejected_status is not None or network_failed or decoding_failed:
                         translated_error_notes.append("Could not remove the temporary download file.")
                     else:
                         raise
@@ -2001,6 +2011,8 @@ class Bot:
                 # Do not chain the HTTPX exception; its URL includes the bot token.
                 _check_file_download_status(rejected_status, retry_after=retry_after)
                 raise ResponseError("The HTTP client rejected the file download response.")
+            if decoding_failed:
+                raise ResponseError("File download returned invalid response encoding.")
             if network_failed:
                 raise NetworkError("Network error while downloading a Bale file.")
         except BatoonError as error:
