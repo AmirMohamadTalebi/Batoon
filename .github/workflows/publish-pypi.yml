@@ -1,13 +1,13 @@
-name: PyPI release rehearsal or approved Beta upload
+name: PyPI release rehearsal or approved stable 1.0.2 upload
 on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Existing release tag for the exact main commit, e.g. v1.0.0b2
+        description: Existing release tag for the exact main commit, e.g. v1.0.2
         required: true
         type: string
       publish:
-        description: Explicitly request protected upload of the already accepted Beta (no rehearsal/build)
+        description: Explicitly request protected upload of the already accepted stable 1.0.2 (no rehearsal/build)
         required: true
         default: false
         type: boolean
@@ -196,7 +196,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
           compression-level: 0
-  # Exact Beta 2 upload only. This job does not check out, build, install or
+  # Exact stable 1.0.2 upload only. This job does not check out, build, install or
   # execute Batoon. The protected environment must approve this exact run.
   publish-beta:
     if: ${{ inputs.publish }}
@@ -205,6 +205,7 @@ jobs:
     environment: pypi
     permissions:
       contents: read
+      actions: read
       id-token: write
     env:
       RELEASE_TAG: ${{ inputs.tag }}
@@ -219,7 +220,7 @@ jobs:
         run: |
           set -euo pipefail
           python -I - <<'PY'
-          import hashlib, json, os, re, stat, tarfile, zipfile
+          import hashlib, json, os, re, stat, tarfile, tempfile, zipfile
           from datetime import datetime, timezone
           from email.parser import BytesParser
           from pathlib import Path
@@ -229,19 +230,56 @@ jobs:
 
           REPO = "AmirMohamadTalebi/Batoon"
           API = "https://api.github.com/repos/" + REPO
-          TAG = "v1.0.0b2"
+          TAG = 'v1.0.2'
+          ACCEPTED_SHA = 'a173ac880da184c80bf6334aff7d034b2759186f'
+          ACCEPTED_TREE = '167a9ca7674049643ef9964f2daa0cba736fa4b7'
+          WORKFLOW_PATH = '.github/workflows/publish-pypi.yml'
+          ACCEPTED_BYTES = {'sdist': (914940, '862a4437d55d98246fd2596048d8e1dba26b97f0ec42fff4bb223f37376a9ed0'),
+           'wheel': (300902, '788bd97081d41cf0eadc45361b0a3eb5c2282d0237e3a8365329d128ec3742f0')}
+          REPO_ID = 1506919109
+          CANONICAL_WORKFLOW = '.github/workflows/canonical-candidate.yml'
+          CANONICAL_WORKFLOW_ID = 475731090
+          CANONICAL_RUN = 53004887557
+          CANONICAL_JOBS = {164119987022: ('canonical', 'success'),
+           164120374348: ('Exact retained artifacts / ubuntu-latest / CPython 3.12', 'success'),
+           164120374373: ('Exact retained artifacts / windows-latest / CPython 3.12', 'success'),
+           164120374448: ('Exact retained artifacts / ubuntu-latest / CPython 3.11', 'success'),
+           164120374497: ('Exact retained artifacts / ubuntu-latest / CPython 3.13', 'success')}
+          CANONICAL_ARTIFACT = 18345313302
+          CANONICAL_ARCHIVE_SIZE = 7156852
+          CANONICAL_ARCHIVE_SHA = '315668e4365eb63eb93927627d17e6ecd9b098ed671672932ff4e2fb4625e945'
+          MANIFEST_SHA = 'ab8c37bf91490399cc78d304b038dbbdb8ebf8ed1726c1ed0d498c750fe10dd9'
+          TRACKED_SHA = '0dd4dc50a581bcc0125d18c6d0a07aee004dc0651e62a68cc13172720f03ed10'
+          TRACKED_SIZE = 5089280
+          HELD_TAGS = {'v1.0.0': 'b71d9a70eede68198ad33ddbc9720efdc776f0dd',
+           'v1.0.1': '03baefc86c87580ef98bd1b82dade2518febe651'}
+          RELEASE_ID = 505631111
+          RELEASE_ASSETS = {'checksums': {'id': 979235289,
+                         'name': 'SHA256SUMS',
+                         'sha256': '8ab0341336d0c868dccf3fa50acaa3e0177be167c66409cc4901633aa157afdd',
+                         'size': 273},
+           'offline': {'id': 979235108,
+                       'name': 'batoon-1.0.2-offline.zip',
+                       'sha256': '21a496d2d76c4d6fff19a655164d4afc0aef57a524cf359523d31f26075e7750',
+                       'size': 850340},
+           'sdist': {'id': 979235249,
+                     'name': 'batoon-1.0.2.tar.gz',
+                     'sha256': '862a4437d55d98246fd2596048d8e1dba26b97f0ec42fff4bb223f37376a9ed0',
+                     'size': 914940},
+           'wheel': {'id': 979235206,
+                     'name': 'batoon-1.0.2-py3-none-any.whl',
+                     'sha256': '788bd97081d41cf0eadc45361b0a3eb5c2282d0237e3a8365329d128ec3742f0',
+                     'size': 300902}}
+          PREDECESSORS = {'1.0.0b1': {'batoon-1.0.0b1-py3-none-any.whl': (236484,
+                                                           'cec3641e1f5fd4d8192edc0d5dbd9caa711a49fd351dab20d06a4ba38f7b4595'),
+                       'batoon-1.0.0b1.tar.gz': (686189,
+                                                 '6debd4c8874100c6fc502d901f043a1d85be72e63e9fe845499bdbe1f42d2c78')},
+           '1.0.0b2': {'batoon-1.0.0b2-py3-none-any.whl': (263850,
+                                                           '84d682ae935b61d1681a22139240d6b039aa91a5e5744035f90c9bfee57f745b'),
+                       'batoon-1.0.0b2.tar.gz': (761863,
+                                                 '835965637d1cd801db2fc2cedcfa3724b7e4e82fe03de58bf7cb60ddd29d6765')}}
           VERSION = TAG[1:]
-          ACCEPTED_SHA = "83fa67cc034bce77ddf71d432b2da1ac817ff850"
-          ACCEPTED_TREE = "de68dfd18f133ef18c21f27e45927ce78ab8ac52"
-          WORKFLOW_PATH = ".github/workflows/publish-pypi.yml"
-          # Dec 28, 2026 13:00 in Tehran: the explicit Beta 2 publication
-          # instruction. Approval occurs before this step; the exact
-          # accepted published prerelease is independently verified below.
-          NOT_BEFORE = datetime(2026, 12, 28, 9, 30, tzinfo=timezone.utc)
-          ACCEPTED_BYTES = {
-              "sdist": (761863, "835965637d1cd801db2fc2cedcfa3724b7e4e82fe03de58bf7cb60ddd29d6765"),
-              "wheel": (263850, "84d682ae935b61d1681a22139240d6b039aa91a5e5744035f90c9bfee57f745b"),
-          }
+          NOT_BEFORE = datetime.fromisoformat('2026-12-31T16:42:37+00:00')
           MAX_BYTES = 64 * 1024 * 1024
 
           def require(condition, reason):
@@ -266,7 +304,9 @@ jobs:
           def api(path):
               with get(API + path, {**auth, "Accept": "application/vnd.github+json"}) as response:
                   require(response.status == 200, "GitHub metadata was not confirmed.")
-                  return json.loads(response.read(4 * 1024 * 1024))
+                  raw = response.read(4 * 1024 * 1024 + 1)
+                  require(len(raw) <= 4 * 1024 * 1024, "GitHub metadata exceeds verification limit.")
+                  return json.loads(raw)
 
           def parse_receipt(text):
               def unique(pairs):
@@ -280,6 +320,7 @@ jobs:
                   {"sha", "sdist", "wheel"}, {"sha", "release_id", "sdist", "wheel"},
               ), "Expected exact acceptance receipt fields.")
               supplied_ids = "release_id" in data
+              require(supplied_ids, "Stable upload requires exact pinned release and asset IDs.")
               require(type(data["sha"]) is str and re.fullmatch(r"[0-9a-f]{40}", data["sha"]),
                       "Expected full accepted commit SHA.")
               if supplied_ids:
@@ -298,46 +339,89 @@ jobs:
                           "Invalid asset digest.")
               if supplied_ids:
                   require(data["sdist"]["id"] != data["wheel"]["id"], "Asset IDs must differ.")
-              require(data["sha"] == ACCEPTED_SHA, "Receipt does not identify accepted Beta 2.")
+              require(data["sha"] == ACCEPTED_SHA, "Receipt does not identify accepted stable 1.0.2.")
               for name, (size, digest) in ACCEPTED_BYTES.items():
                   require((data[name]["size"], data[name]["sha256"]) == (size, digest),
-                          "Receipt does not identify the accepted Beta 2 bytes.")
+                          "Receipt does not identify the accepted stable 1.0.2 bytes.")
+              require(data == expected_receipt(), "Receipt does not match the approved stable release IDs.")
               return data
 
-          def resolve_receipt(receipt):
-              # Numeric IDs are metadata, not permission to change source or
-              # bytes. Resolve only the exact pinned prerelease and named
-              # assets; explicit supplied IDs must agree with this response.
-              release = api("/releases/tags/" + TAG)
-              release_id = release.get("id")
-              require(type(release_id) is int and release_id > 0 and release.get("tag_name") == TAG
-                      and release.get("draft") is False and release.get("prerelease") is True
+          def verify_hosted_proof():
+              # A new 1.0.2 canonical run must itself be successful, with its exact
+              # builder and all four native/platform lanes. The held 1.0.0/1.0.1 runs and separate
+              # pre-tag diagnostic are not release evidence for 1.0.2.
+              run = api("/actions/runs/" + str(CANONICAL_RUN))
+              require(run.get("id") == CANONICAL_RUN and run.get("workflow_id") == CANONICAL_WORKFLOW_ID
+                      and run.get("path") == CANONICAL_WORKFLOW
+                      and run.get("run_attempt") == 1 and run.get("event") == "workflow_dispatch"
+                      and run.get("head_sha") == ACCEPTED_SHA and run.get("head_branch") == "main"
+                      and run.get("repository", {}).get("id") == REPO_ID
+                      and run.get("head_repository", {}).get("id") == REPO_ID
+                      and run.get("actor", {}).get("login", "").casefold() == "amirmohamadtalebi"
+                      and run.get("status") == "completed" and run.get("conclusion") == "success",
+                      "Official canonical run identity or result differs.")
+              response = api("/actions/runs/" + str(CANONICAL_RUN) + "/attempts/1/jobs?per_page=100")
+              actual = response.get("jobs")
+              require(type(actual) is list and len(actual) == len(CANONICAL_JOBS)
+                      and response.get("total_count") == len(CANONICAL_JOBS), "Official job inventory differs.")
+              seen = {}
+              for job in actual:
+                  jid = job.get("id")
+                  require(type(jid) is int and jid not in seen and job.get("status") == "completed"
+                          and job.get("run_id") == CANONICAL_RUN and job.get("run_attempt") == 1
+                          and job.get("head_sha") == ACCEPTED_SHA, "Official job identity differs.")
+                  seen[jid] = (job.get("name"),job.get("conclusion"))
+              require(seen == CANONICAL_JOBS, "The official builder or required native matrix lane failed.")
+              artifact = api("/actions/artifacts/" + str(CANONICAL_ARTIFACT))
+              identity = artifact.get("workflow_run", {})
+              require(artifact.get("id") == CANONICAL_ARTIFACT
+                      and artifact.get("name") == f"canonical-batoon-{CANONICAL_RUN}-1"
+                      and artifact.get("size_in_bytes") == CANONICAL_ARCHIVE_SIZE
+                      and artifact.get("digest") == "sha256:" + CANONICAL_ARCHIVE_SHA
+                      and artifact.get("expired") is False and identity.get("id") == CANONICAL_RUN
+                      and identity.get("repository_id") == REPO_ID and identity.get("head_repository_id") == REPO_ID
+                      and identity.get("head_sha") == ACCEPTED_SHA and identity.get("head_branch") == "main",
+                      "Canonical retained artifact changed or expired.")
+              for held_tag, held_source in HELD_TAGS.items():
+                  held = api("/git/ref/tags/" + held_tag)["object"]
+                  require(held.get("type") == "commit" and held.get("sha") == held_source,
+                          "An explicitly held stable tag changed.")
+                  try:
+                      api("/releases/tags/" + held_tag)
+                      raise SystemExit("A held stable version unexpectedly has a GitHub release; stop.")
+                  except HTTPError as error:
+                      code = error.code
+                      error.close()
+                      require(code == 404, "Could not verify that a held stable version remains unpublished.")
+
+          def expected_receipt():
+              return {"sha": ACCEPTED_SHA, "release_id": RELEASE_ID,
+                      **{kind: {key: RELEASE_ASSETS[kind][key] for key in ("id", "size", "sha256")}
+                         for kind in ("sdist", "wheel")}}
+
+          def verify_published_release_metadata(release):
+              require(release.get("id") == RELEASE_ID and release.get("tag_name") == TAG
+                      and release.get("draft") is False and release.get("prerelease") is False
                       and type(release.get("published_at")) is str and release["published_at"],
-                      "Expected the published Beta 2 prerelease.")
+                      "Expected the exact published non-prerelease 1.0.2.")
               assets = release.get("assets")
-              require(type(assets) is list, "Expected GitHub release assets.")
-              resolved = {"sha": ACCEPTED_SHA, "release_id": release_id}
-              names = {"sdist": f"batoon-{VERSION}.tar.gz",
-                       "wheel": f"batoon-{VERSION}-py3-none-any.whl"}
-              for kind, filename in names.items():
-                  matches = [asset for asset in assets if asset.get("name") == filename]
-                  require(len(matches) == 1, "Expected one exact named Beta 2 package.")
+              require(type(assets) is list and len(assets) == len(RELEASE_ASSETS),
+                      "Expected exactly the four approved GitHub assets.")
+              for kind, expected in RELEASE_ASSETS.items():
+                  matches = [asset for asset in assets if asset.get("id") == expected["id"]]
+                  require(len(matches) == 1, "The approved asset ID is absent or duplicated.")
                   asset = matches[0]
-                  size, digest = ACCEPTED_BYTES[kind]
-                  asset_id = asset.get("id")
-                  require(type(asset_id) is int and asset_id > 0
-                          and asset.get("state") == "uploaded"
-                          and type(asset.get("size")) is int and asset["size"] == size,
-                          "Expected accepted uploaded asset ID and length.")
-                  # Some GitHub API responses omit digest. The subsequent
-                  # authenticated byte download always checks the pinned SHA.
+                  require(asset.get("name") == expected["name"] and asset.get("state") == "uploaded"
+                          and type(asset.get("size")) is int and asset["size"] == expected["size"],
+                          "GitHub release asset identity or bytes differ.")
                   if asset.get("digest") is not None:
-                      require(asset["digest"] == "sha256:" + digest,
+                      require(asset["digest"] == "sha256:" + expected["sha256"],
                               "GitHub asset digest differs.")
-                  resolved[kind] = {"id": asset_id, "size": size, "sha256": digest}
-              require(resolved["sdist"]["id"] != resolved["wheel"]["id"], "Asset IDs must differ.")
-              if "release_id" in receipt:
-                  require(receipt == resolved, "Supplied receipt IDs differ from authenticated release.")
+
+          def resolve_receipt(receipt):
+              verify_published_release_metadata(api("/releases/tags/" + TAG))
+              resolved = expected_receipt()
+              require(receipt == resolved, "Receipt IDs and hashes do not match pinned stable assets.")
               return resolved
 
           def verify_dispatch():
@@ -346,14 +430,14 @@ jobs:
               # arbitrary later code changes or merge commits are not.
               dispatch = os.environ.get("GITHUB_SHA")
               require(type(dispatch) is str and re.fullmatch(r"[0-9a-f]{40}", dispatch)
-                      and dispatch != ACCEPTED_SHA, "Invalid Beta 2 repin dispatch commit.")
+                      and dispatch != ACCEPTED_SHA, "Invalid stable 1.0.2 repin dispatch commit.")
               main = api("/git/ref/heads/main")["object"]
               require(main.get("sha") == dispatch and main.get("type") == "commit",
                       "Official main no longer equals the approved workflow repin.")
               accepted = api("/git/commits/" + ACCEPTED_SHA)
               require(accepted.get("sha") == ACCEPTED_SHA
                       and accepted.get("tree", {}).get("sha") == ACCEPTED_TREE,
-                      "Accepted Beta 2 source tree differs.")
+                      "Accepted stable 1.0.2 source tree differs.")
               commit = api("/commits/" + dispatch)
               parents = commit.get("parents")
               files = commit.get("files")
@@ -362,45 +446,19 @@ jobs:
                       and type(files) is list and len(files) == 1
                       and files[0].get("filename") == WORKFLOW_PATH
                       and files[0].get("status") == "modified",
-                      "Dispatch must be one direct workflow-only repin of the accepted Beta 2 commit.")
+                      "Dispatch must be one direct workflow-only repin of the accepted stable 1.0.2 commit.")
 
           def verify_release(receipt):
-              sha = receipt["sha"]
               verify_dispatch()
-              require(resolve_receipt(receipt) == receipt, "Release or asset IDs have changed.")
-              obj = api("/git/ref/tags/" + TAG)["object"]
-              for _ in range(5):
-                  if obj.get("type") == "commit":
-                      break
-                  require(obj.get("type") == "tag" and type(obj.get("sha")) is str
-                          and re.fullmatch(r"[0-9a-f]{40}", obj["sha"]), "Unexpected tag object.")
-                  obj = api("/git/tags/" + obj["sha"])["object"]
-              require(obj.get("type") == "commit" and obj.get("sha") == sha,
-                      "The peeled Beta tag is not the accepted commit.")
-              release = api("/releases/" + str(receipt["release_id"]))
-              require(release.get("id") == receipt["release_id"] and release.get("tag_name") == TAG
-                      and release.get("draft") is False and release.get("prerelease") is True
-                      and release.get("published_at"), "Expected the published Beta prerelease.")
-              assets = release.get("assets", [])
-              names = {"sdist": f"batoon-{VERSION}.tar.gz",
-                       "wheel": f"batoon-{VERSION}-py3-none-any.whl"}
-              for kind, filename in names.items():
-                  item = receipt[kind]
-                  matches = [asset for asset in assets
-                             if asset.get("id") == item["id"]]
-                  require(len(matches) == 1, "The accepted asset ID is not in this prerelease.")
-                  asset = matches[0]
-                  require(asset.get("name") == filename and asset.get("size") == item["size"]
-                          and asset.get("state") == "uploaded", "Release asset metadata differs.")
-                  digest = asset.get("digest")
-                  if digest is not None:
-                      require(digest == "sha256:" + item["sha256"], "GitHub asset digest differs.")
-              return names
+              verify_hosted_proof()
+              require(resolve_receipt(receipt) == receipt, "Release or asset IDs changed.")
+              tag = api("/git/ref/tags/" + TAG)["object"]
+              require(tag.get("type") == "commit" and tag.get("sha") == ACCEPTED_SHA,
+                      "The original stable lightweight tag changed.")
+              verify_published_release_metadata(api("/releases/" + str(RELEASE_ID)))
+              return {kind: RELEASE_ASSETS[kind]["name"] for kind in ("sdist", "wheel")}
 
-          def require_owned_project_and_unreleased_beta2():
-              # The first Beta is already published by the owner's project.
-              # Do not treat an occupied name as ours without its pinned
-              # public ownership, repository metadata and exact prior bytes.
+          def require_owned_project_and_unreleased_stable():
               headers = {"Accept": "application/json", "User-Agent": "Batoon-verified-release"}
               project_urls = {
                   "Repository": "https://github.com/AmirMohamadTalebi/Batoon",
@@ -408,57 +466,53 @@ jobs:
                   "Documentation": "https://mintra.ir/",
               }
               ownership = {"organization": None, "roles": [{"role": "Owner", "user": "AmirMTalebi"}]}
-              previous = {
-                  "batoon-1.0.0b1.tar.gz": (686189, "6debd4c8874100c6fc502d901f043a1d85be72e63e9fe845499bdbe1f42d2c78"),
-                  "batoon-1.0.0b1-py3-none-any.whl": (236484, "cec3641e1f5fd4d8192edc0d5dbd9caa711a49fd351dab20d06a4ba38f7b4595"),
-              }
-
               def pypi_json(url):
-                  # No authorization header, no redirects and a bounded read.
                   with get(url, headers) as response:
-                      require(response.status == 200, "Could not verify PyPI project ownership.")
+                      require(response.status == 200, "Could not verify PyPI project identity.")
                       raw = response.read(4 * 1024 * 1024 + 1)
-                      require(len(raw) <= 4 * 1024 * 1024, "PyPI project metadata exceeds the verification limit.")
+                      require(len(raw) <= 4 * 1024 * 1024, "PyPI metadata exceeds verification limit.")
                       return json.loads(raw)
-
-              def verify_previous_files(files):
-                  require(type(files) is list and len(files) == len(previous),
+              def verify_previous_files(files, expected):
+                  require(type(files) is list and len(files) == len(expected)
+                          and {item.get("filename") for item in files} == set(expected),
                           "Prior PyPI release asset inventory differs.")
-                  require({item.get("filename") for item in files} == set(previous),
-                          "Prior PyPI release filenames differ.")
                   for item in files:
-                      size, digest = previous[item["filename"]]
+                      size, digest = expected[item["filename"]]
                       require(type(item.get("size")) is int and item["size"] == size
                               and item.get("digests", {}).get("sha256") == digest
-                              and item.get("yanked") is False,
-                              "Prior PyPI release bytes or status differ.")
-
-              old = pypi_json("https://pypi.org/pypi/batoon/1.0.0b1/json")
-              old_info = old.get("info", {})
-              require(old.get("ownership") == ownership and old_info.get("name") == "batoon"
-                      and old_info.get("version") == "1.0.0b1"
-                      and old_info.get("project_urls") == project_urls,
-                      "Prior PyPI project ownership or repository identity differs.")
-              verify_previous_files(old.get("urls"))
+                              and item.get("yanked") is False, "Prior PyPI release bytes or status differ.")
+              for prior, expected in PREDECESSORS.items():
+                  old = pypi_json("https://pypi.org/pypi/batoon/" + prior + "/json")
+                  info = old.get("info", {})
+                  require(old.get("ownership") == ownership and info.get("name") == "batoon"
+                          and info.get("version") == prior and info.get("project_urls") == project_urls,
+                          "Prior PyPI ownership or repository identity differs.")
+                  verify_previous_files(old.get("urls"), expected)
               current = pypi_json("https://pypi.org/pypi/batoon/json")
               info = current.get("info", {})
               releases = current.get("releases")
-              require(info.get("name") == "batoon" and info.get("version") == "1.0.0b1"
+              require(info.get("name") == "batoon" and info.get("version") == "1.0.0b2"
                       and info.get("project_urls") == project_urls
-                      and ("ownership" not in current or current["ownership"] == ownership)
-                      and type(releases) is dict and set(releases) == {"1.0.0b1"},
-                      "PyPI project release or ownership state changed; review before upload.")
-              verify_previous_files(releases["1.0.0b1"])
-
-              # Check the target version independently. A partial/existing
-              # upload must stop; skip-existing remains disabled.
+                      and current.get("ownership") == ownership and type(releases) is dict
+                      and set(releases) == set(PREDECESSORS),
+                      "PyPI ownership or previous release inventory changed.")
+              for prior, expected in PREDECESSORS.items():
+                  verify_previous_files(releases[prior], expected)
+              for held_tag in HELD_TAGS:
+                  try:
+                      with get("https://pypi.org/pypi/batoon/" + held_tag[1:] + "/json", headers):
+                          raise SystemExit("A held stable version unexpectedly exists on PyPI; stop.")
+                  except HTTPError as error:
+                      code = error.code
+                      error.close()
+                      require(code == 404, "Could not verify that a held stable version remains absent from PyPI.")
               try:
                   with get("https://pypi.org/pypi/batoon/" + VERSION + "/json", headers):
-                      raise SystemExit("Beta 2 already exists on PyPI; review before upload.")
+                      raise SystemExit("Stable 1.0.2 already exists on PyPI; review before upload.")
               except HTTPError as error:
                   code = error.code
                   error.close()
-                  require(code == 404, "Could not verify that Beta 2 is absent from PyPI.")
+                  require(code == 404, "Could not verify stable 1.0.2 is absent from PyPI.")
 
           def download(item, path):
               url = API + "/releases/assets/" + str(item["id"])
@@ -514,24 +568,25 @@ jobs:
                       raw = archive.read(matches[0])
               meta = BytesParser().parsebytes(raw, headersonly=True)
               require(meta.get_all("Name") == ["batoon"] and meta.get_all("Version") == [VERSION],
-                      "Package metadata does not match Beta 2.")
+                      "Package metadata does not match stable 1.0.2.")
 
           def main():
-              require(datetime.now(timezone.utc) >= NOT_BEFORE, "Outside authorized Beta publication date.")
+              require(datetime.now(timezone.utc) >= NOT_BEFORE, "Outside authorized stable publication date.")
               require(os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch"
                       and os.environ.get("GITHUB_REPOSITORY") == REPO
                       and os.environ.get("GITHUB_REF") == "refs/heads/main"
                       and os.environ.get("GITHUB_WORKFLOW_REF") == REPO + "/.github/workflows/publish-pypi.yml@refs/heads/main"
                       and os.environ.get("GITHUB_RUN_ATTEMPT") == "1"
+                      and os.environ.get("GITHUB_ACTOR", "").casefold() == "amirmohamadtalebi"
                       and os.environ.get("REQUESTED_PUBLISH") == "true"
                       and os.environ.get("RETAIN_ARTIFACTS") == "false"
                       and os.environ.get("RELEASE_TAG") == TAG,
-                      "Publication requires a fresh explicit dispatch on official main for Beta 2.")
+                      "Publication requires a fresh explicit dispatch on official main for stable 1.0.2.")
               accepted = parse_receipt(os.environ["ACCEPTANCE_RECEIPT"])
               verify_dispatch()
               receipt = resolve_receipt(accepted)
               names = verify_release(receipt)
-              require_owned_project_and_unreleased_beta2()
+              require_owned_project_and_unreleased_stable()
               directory = Path(os.environ["GITHUB_WORKSPACE"]) / "publish-dist"
               os.umask(0o077)
               directory.mkdir()
@@ -539,10 +594,14 @@ jobs:
                   path = directory / filename
                   download(receipt[kind], path)
                   metadata(path, kind)
+              with tempfile.TemporaryDirectory(prefix="Batoon GitHub asset verification ") as verify_dir:
+                  for kind in ("offline", "checksums"):
+                      asset = RELEASE_ASSETS[kind]
+                      download(asset, Path(verify_dir) / asset["name"])
               # Last-minute checks: a changed ref, release, or existing project
               # since staging requires a new owner-reviewed publication decision.
               verify_release(receipt)
-              require_owned_project_and_unreleased_beta2()
+              require_owned_project_and_unreleased_stable()
               require({path.name for path in directory.iterdir()} == set(names.values()),
                       "Unexpected staging contents.")
               for kind, filename in names.items():
@@ -551,10 +610,12 @@ jobs:
                   require(stat.S_ISREG(info.st_mode) and info.st_size == receipt[kind]["size"]
                           and hashlib.sha256(path.read_bytes()).hexdigest() == receipt[kind]["sha256"],
                           "Staged file no longer equals the accepted bytes.")
-              print("Approved Beta 2 source, workflow-only repin, and exactly two retained packages verified.")
+              print("Approved stable 1.0.2 source, workflow-only repin, and exactly two retained packages verified.")
               with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
                   summary.write(f"Accepted source commit: {receipt['sha']}\n")
                   summary.write(f"Workflow repin commit: {os.environ['GITHUB_SHA']}\n")
+                  summary.write(f"Canonical retained artifact {CANONICAL_ARTIFACT}, canonical run {CANONICAL_RUN}\n")
+                  summary.write(f"Canonical manifest: {MANIFEST_SHA}; tracked source: {TRACKED_SHA} ({TRACKED_SIZE} bytes)\n")
                   for kind, filename in names.items():
                       summary.write(f"- {filename}: {receipt[kind]['size']} bytes; SHA-256 {receipt[kind]['sha256']}\n")
 
@@ -566,7 +627,7 @@ jobs:
               # or a malformed externally supplied receipt.
               raise SystemExit("Publication preflight could not be completed safely.") from None
           PY
-      - name: Publish exactly the verified Beta distributions to PyPI (OIDC)
+      - name: Publish exactly the verified stable distributions to PyPI (OIDC)
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # verified v1.14.3 pin
         with:
           packages-dir: publish-dist/
