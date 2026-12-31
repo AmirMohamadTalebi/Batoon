@@ -260,6 +260,51 @@ class WebhookExampleTests(unittest.IsolatedAsyncioTestCase):
 """
 
 
+def _webhook_uncertain_test_py(platform: Literal["bale", "telegram"]) -> str:
+    """Append a no-I/O, persisted uncertain-receipt example to the opt-in test."""
+    return f"""
+    async def test_uncertain_receipt_is_not_replayed_after_reopen(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "receipts.sqlite3"
+            receipts = bt.SQLiteWebhookReceiptStore(path, project_key="example")
+            scenario = bt.OfflineBotScenario(platform={platform!r})
+            async with scenario.bot() as bot:
+                app = bt.App(bot)
+                attempts = []
+
+                @app.command("broken")
+                async def broken(message):
+                    attempts.append(message.message_id)
+                    raise RuntimeError("Synthetic handler failure")
+
+                body = (
+                    b'{{"update_id":6,"message":{{"message_id":6,"date":123,'
+                    b'"chat":{{"id":3,"type":"private"}},'
+                    b'"from":{{"id":3,"first_name":"Fixture","is_bot":false}},'
+                    b'"text":"/broken"}}}}'
+                )
+                with self.assertRaisesRegex(RuntimeError, "Synthetic handler failure"):
+                    await handle_authenticated_body(app, body=body, receipts=receipts)
+                self.assertEqual(await receipts.status(6), "uncertain")
+                self.assertEqual(attempts, [6])
+
+                # Reopen the same local receipt database and build a new App.
+                reopened = bt.SQLiteWebhookReceiptStore(path, project_key="example")
+                restarted = bt.App(bot)
+
+                @restarted.command("broken")
+                async def would_replay(message):
+                    attempts.append(message.message_id)
+
+                self.assertEqual(await reopened.status(6), "uncertain")
+                self.assertEqual(await handle_authenticated_body(
+                    restarted, body=body, receipts=reopened), "uncertain")
+                self.assertEqual(attempts, [6])
+                self.assertEqual(await reopened.status(6), "uncertain")
+            self.assertEqual(scenario.matched_count, 0)
+"""
+
+
 _WEBHOOK_GUIDE = """\
 ## نمونهٔ اتصال وب‌هوک (بدون سرور)
 
@@ -268,7 +313,7 @@ _WEBHOOK_GUIDE = """\
 
 
 _WEBHOOK_TEST_GUIDE = """\
-- `test_webhook_example.py`: آزمایش محلی ساختگی برای نمونهٔ وب‌هوک، بدون توکن و اینترنت. از پوشهٔ پروژه با همان Python محیط مجازی و گزینهٔ `-E -m unittest -v test_webhook_example` اجرا کنید. نتیجه فقط رفتار محلی نمونه است، نه احراز HTTP یا تحویل واقعی.
+- `test_webhook_example.py`: آزمایش محلی ساختگی برای نمونهٔ وب‌هوک، بدون توکن و اینترنت. از پوشهٔ پروژه با همان Python محیط مجازی و گزینهٔ `-E -m unittest -v test_webhook_example` اجرا کنید. نتیجه فقط رفتار محلی نمونه است، نه احراز HTTP یا تحویل واقعی. آزمون دوم خطای ساختگی هندلر را بررسی می‌کند: با بازخوانی همان دفتر رسید SQLite موقت، وضعیت uncertain می‌ماند و همان رویداد دوباره به هندلر واگذار نمی‌شود. uncertain مجوز تکرار عملیات یا تضمین اجرای دقیقاً یک‌بار در سرویس خارجی نیست؛ نتیجهٔ نامعلوم را مستقل بررسی کنید.
 """
 
 
@@ -369,6 +414,8 @@ def _init_project(
     if with_webhook_example:
         files += (("webhook_example.py", _WEBHOOK_EXAMPLE_PY),)
         if with_test:
+            # Append after the existing provider-specific fixture rendering.
+            webhook_test += _webhook_uncertain_test_py("telegram" if telegram else "bale")
             files += (("test_webhook_example.py", webhook_test),)
 
     try:

@@ -98,5 +98,6 @@ class TelegramStarterTests(unittest.TestCase):
         result = subprocess.run([sys.executable, "-m", "unittest", "-v", "test_bot", "test_webhook_example"],
                                 cwd=project, env=env, text=True, capture_output=True, timeout=15)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("Ran 2 tests", result.stderr)
+        self.assertIn("Ran 3 tests", result.stderr)
+        self.assertIn("test_uncertain_receipt_is_not_replayed_after_reopen", result.stderr)
         self.assertIn("OK", result.stderr)
