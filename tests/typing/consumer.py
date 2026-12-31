@@ -795,6 +795,12 @@ async def use_callback_attached_actions(callback: bt.CallbackQuery) -> None:
 
 def use_command_options(message: bt.Message) -> None:
     parser = bt.CommandOptions({"limit": bt.FormField.integer(minimum=1, maximum=10)}, required=("limit",))
+    defaults: dict[str, int] = {"limit": 3}
+    optional = bt.CommandOptions({"limit": bt.FormField.integer(minimum=1, maximum=10)}, defaults=defaults)
+    assert_type(optional.parse(message.command_tokens()), bt.CommandOptionsResult)
+    mixed = bt.CommandOptions({"limit": bt.FormField.integer(minimum=1, maximum=10), "city": bt.FormField.text()},
+                              defaults={"limit": 2, "city": "Tehran"})
+    assert_type(mixed.parse(message.command_tokens()), bt.CommandOptionsResult)
     result = assert_type(parser.parse(message.command_tokens()), bt.CommandOptionsResult)
     from batoon.forms import FormReason
     assert_type(result.option, str | None)
