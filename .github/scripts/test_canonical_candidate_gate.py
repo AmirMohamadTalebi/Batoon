@@ -181,6 +181,28 @@ class CanonicalCandidateGateTests(unittest.TestCase):
                 "typing_extensions-4.16.0-py3-none-any.whl", "mypy-2.5.0-test-tag.whl",
             })
 
+    def test_admit_enforces_owner_dispatch_before_receipt_or_external_lookup(self):
+        stable = {**_IDENTITY, "version": "1.0.0", "tag": "v1.0.0"}
+        with (
+            tempfile.TemporaryDirectory() as d,
+            patch.object(gate, "identity", return_value=stable),
+            patch.object(gate, "require_clean_worktree") as clean,
+            patch.object(gate, "require_unpublished") as unpublished,
+            patch.dict(gate.os.environ, _ENV, clear=True),
+        ):
+            out = Path(d) / "admission"
+            argv = ["admit", "--gate-dir", str(out), "--sha", stable["sha"], "--version", stable["version"]]
+            with self.assertRaisesRegex(SystemExit, "owner"):
+                gate.main(argv)
+            self.assertFalse(out.exists())
+            clean.assert_not_called()
+            unpublished.assert_not_called()
+            gate.os.environ["GITHUB_ACTOR"] = "AmirMohamadTalebi"
+            gate.main(argv)
+            self.assertEqual((out / "admission.json").read_bytes(), gate.encode(stable))
+            clean.assert_called_once_with()
+            unpublished.assert_called_once_with("1.0.0")
+
     def test_workflow_stages_only_once_and_checks_same_run_artifact_under_read_only_permissions(self):
         text = (gate.ROOT / gate.WORKFLOW).read_text(encoding="utf-8")
         self.assertIn("permissions:\n  contents: read", text)

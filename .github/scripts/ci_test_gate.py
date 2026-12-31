@@ -1,5 +1,4 @@
 """Fail closed before any hosted SDK or release checks."""
-from datetime import datetime, timedelta, timezone
 import os
 from pathlib import Path
 import re
@@ -8,15 +7,19 @@ import sys
 import tomllib
 
 
-def validate_dispatch(now, environment, expected_sha):
-    # Explicit UTC offset avoids relying on a tzdata install on Windows runners.
-    tehran = now.astimezone(timezone(timedelta(hours=3, minutes=30)))
-    if not (tehran.hour == 4 and tehran.minute < 10):
-        raise SystemExit("Outside the 04:00-04:09 Tehran start window; no checks started.")
+def validate_dispatch(environment, expected_sha, *, release=False):
+    # The maintainer authorizes each new release after the accepted milestone.
+    # This gate verifies the dispatch; it cannot infer the private QA ledger.
+    # There is intentionally no calendar or catch-up release schedule.
     if (environment.get("GITHUB_EVENT_NAME") != "workflow_dispatch"
             or environment.get("GITHUB_REPOSITORY") != "AmirMohamadTalebi/Batoon"
             or not environment.get("GITHUB_REF", "").startswith("refs/heads/")):
         raise SystemExit("Only a manual branch dispatch in the official repository may run these checks.")
+    if release and (
+        environment.get("GITHUB_REF") != "refs/heads/main"
+        or environment.get("GITHUB_ACTOR", "").casefold() != "amirmohamadtalebi"
+    ):
+        raise SystemExit("Canonical release admission requires the repository owner's manual main dispatch.")
     if environment.get("GITHUB_RUN_ATTEMPT") != "1":
         raise SystemExit("Start a fresh candidate dispatch; rerunning an earlier run is not allowed.")
     if not re.fullmatch(r"[0-9a-f]{40}", expected_sha) or expected_sha != environment.get("GITHUB_SHA"):
@@ -43,12 +46,12 @@ def require_clean_worktree():
 
 
 def main(expected_sha, expected_version):
-    validate_dispatch(datetime.now(timezone.utc), os.environ, expected_sha)
+    validate_dispatch(os.environ, expected_sha)
     head = subprocess.check_output(["git", "rev-parse", "--verify", "HEAD"], text=True).strip()
     require_clean_worktree()
     project = tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))["project"]
     validate_checkout(head, project, expected_sha, expected_version)
-    print(f"Admitted exact candidate {expected_sha} for the 04:00 Tehran check.", flush=True)
+    print(f"Admitted exact candidate {expected_sha} for the authorized candidate check.", flush=True)
 
 
 if __name__ == "__main__":

@@ -1,5 +1,4 @@
 """Deferred offline checks of the exact candidate gate (no GitHub calls)."""
-from datetime import datetime, timezone
 import unittest
 from unittest.mock import patch
 
@@ -16,18 +15,23 @@ ENV = {
 }
 
 
-def utc(hour, minute, second=0):
-    return datetime(2026, 12, 30, hour, minute, second, tzinfo=timezone.utc)
-
-
 class CandidateGateTests(unittest.TestCase):
-    def test_admits_only_the_tehran_start_window(self):
-        for now in (utc(0, 30), utc(0, 39, 59)):
-            with self.subTest(now=now):
-                validate_dispatch(now, ENV, SHA)
-        for now in (utc(0, 29, 59), utc(0, 40), utc(6, 30), utc(23, 59)):
-            with self.subTest(now=now), self.assertRaisesRegex(SystemExit, "Outside"):
-                validate_dispatch(now, ENV, SHA)
+    def test_regular_checks_still_allow_fresh_manual_official_branch_dispatch(self):
+        validate_dispatch(ENV, SHA)
+        validate_dispatch({**ENV, "GITHUB_REF": "refs/heads/review"}, SHA)
+
+    def test_release_admission_requires_explicit_owner_main_dispatch(self):
+        owner = {**ENV, "GITHUB_ACTOR": "AmirMohamadTalebi"}
+        validate_dispatch(owner, SHA, release=True)
+        validate_dispatch({**owner, "GITHUB_ACTOR": "amirmohamadtalebi"}, SHA, release=True)
+        for env in (ENV, {**owner, "GITHUB_ACTOR": "other"}, {**owner, "GITHUB_ACTOR": ""},
+                    {**owner, "GITHUB_REF": "refs/heads/review"}):
+            with self.subTest(env=env), self.assertRaisesRegex(SystemExit, "owner"):
+                validate_dispatch(env, SHA, release=True)
+        with self.assertRaisesRegex(SystemExit, "fresh candidate dispatch"):
+            validate_dispatch({**owner, "GITHUB_RUN_ATTEMPT": "2"}, SHA, release=True)
+        with self.assertRaisesRegex(SystemExit, "full candidate SHA"):
+            validate_dispatch(owner, "b" * 40, release=True)
 
     def test_rejects_wrong_event_repository_ref_or_existing_run_attempt(self):
         for field, value in (
@@ -36,15 +40,15 @@ class CandidateGateTests(unittest.TestCase):
             ("GITHUB_RUN_ATTEMPT", ""),
         ):
             with self.subTest(field=field, value=value), self.assertRaises(SystemExit):
-                validate_dispatch(utc(0, 30), {**ENV, field: value}, SHA)
+                validate_dispatch({**ENV, field: value}, SHA)
         missing_attempt = {key: value for key, value in ENV.items() if key != "GITHUB_RUN_ATTEMPT"}
         with self.assertRaisesRegex(SystemExit, "fresh candidate dispatch"):
-            validate_dispatch(utc(0, 30), missing_attempt, SHA)
+            validate_dispatch(missing_attempt, SHA)
 
     def test_requires_the_exact_full_sha_and_case(self):
         for candidate in (SHA[:8], SHA.upper(), "b" * 40, SHA + " "):
             with self.subTest(sha=candidate), self.assertRaisesRegex(SystemExit, "full candidate SHA"):
-                validate_dispatch(utc(0, 30), ENV, candidate)
+                validate_dispatch(ENV, candidate)
 
     def test_rejects_old_preview_version_even_for_matching_commit(self):
         project = {"name": "batoon", "version": "1.0.0b1"}

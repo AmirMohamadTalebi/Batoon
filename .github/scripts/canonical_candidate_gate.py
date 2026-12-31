@@ -1,6 +1,5 @@
 """Build a release candidate once, then exercise those exact retained bytes."""
 import argparse
-from datetime import datetime, timezone
 from hashlib import file_digest, sha256
 import json
 import os
@@ -272,7 +271,7 @@ def main(argv=None):
     gate = args.gate_dir.absolute()
     expected_identity = identity(os.environ, args.sha, args.version)
     if args.operation == "admit":
-        validate_dispatch(datetime.now(timezone.utc), os.environ, args.sha)
+        validate_dispatch(os.environ, args.sha, release=True)
         require_clean_worktree()
         require_unpublished(args.version)
         gate.mkdir()
@@ -280,7 +279,7 @@ def main(argv=None):
             file.write(encode(expected_identity))
     elif args.operation == "build":
         require((gate / "admission.json").read_bytes() == encode(expected_identity),
-                "Build has no matching 04:00 admission receipt.")
+                "Build has no matching authorized admission receipt.")
         digest = freeze(gate / "artifact", expected_identity, wheelhouse=args.wheelhouse)
         with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
             output.write(f"manifest_sha={digest}\n")
