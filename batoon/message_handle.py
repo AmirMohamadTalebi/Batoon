@@ -8,8 +8,9 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, Self, NoReturn
 
 from .album import AlbumPhoto, AlbumVideo, AlbumDocument, AlbumAudio
-from .client import (Bot, ResponseError, _check_file_reference, _check_sent_topic,
-                     _single_transfer_options, _snapshot_media_group, _transfer_topic_params)
+from .client import (Bot, ChatAction, ResponseError, _BALE_CHAT_ACTIONS, _CHAT_ACTIONS,
+                     _check_file_reference, _check_sent_topic, _single_transfer_options,
+                     _snapshot_media_group, _transfer_topic_params)
 from .keyboard import InlineKeyboard, ReplyKeyboardMarkup, ReplyKeyboardRemove
 from .models import (
     Chat, Message, _SendMarkup, _bound_telegram_raw, _checked_telegram_chat_id,
@@ -230,6 +231,29 @@ class MessageHandle:
 
     async def unpin(self) -> bool:
         return await self._bot.unpin_chat_message(self.chat_id, self.message_id)
+
+    async def send_chat_action(self, action: ChatAction) -> bool:
+        """Send one transient status indicator to the saved chat or Telegram topic.
+
+        The saved message ID is not sent. No repeated indicators are scheduled,
+        and a reported success does not guarantee that a client displays one.
+        """
+        if not isinstance(action, str):
+            raise TypeError("action must be a string.")
+        telegram = _snapshot_platform(self._bot) == "telegram"
+        if action not in (_CHAT_ACTIONS if telegram else _BALE_CHAT_ACTIONS):
+            raise ValueError("Unsupported chat action.")
+        if self.thread_id is not None:
+            if not telegram:
+                raise ValueError("Saved chat actions cannot target a Bale topic.")
+            return await self._bot.send_chat_action(
+                self.chat_id, action, message_thread_id=self.thread_id,
+            )
+        return await self._bot.send_chat_action(self.chat_id, action)
+
+    async def typing(self) -> bool:
+        """Send a one-shot typing indicator before a deferred reply."""
+        return await self.send_chat_action("typing")
 
     async def forward_to(
         self, chat_id: int | str, *, message_thread_id: int | None = None,
