@@ -21,6 +21,7 @@ from .client import (
     NetworkError, ResponseError,
 )
 from .bot_profile_snapshot import BotProfileSnapshot
+from .chat_menu_button import ChatMenuButton
 from .keyboard import (
     ButtonStyle, InlineButton, InlineKeyboard, InlineRow, KeyboardButton,
     ReplyKeyboardMarkup, ReplyKeyboardRemove,
@@ -84,6 +85,7 @@ __all__ = [
     "split_text",
     "TextMetrics", "measure_text",
     "BotProfileSnapshot", "CommandMenuDiff", "CommandTokens", "CommandOptions", "CommandOptionsResult",
+    "ChatMenuButton",
     "CommandArguments", "CommandArgumentsResult",
     "AlbumPhoto", "AlbumVideo", "AlbumDocument", "AlbumAudio",
     "APIError", "App", "BatoonError", "Bot", "BotCommand", "BotSetupField", "BotSetupReport", "ButtonStyle", "CallbackQuery", "Chat", "ChatAction",

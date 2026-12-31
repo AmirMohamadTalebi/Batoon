@@ -1264,6 +1264,23 @@ async def use_telegram_user_profile_photos(bot: bt.Bot) -> None:
             assert_type(group[0].file_size, int | None)
 
 
+async def use_telegram_chat_menu_button(bot: bt.Bot) -> None:
+    from typing import Literal
+
+    menu = assert_type(await bot.get_chat_menu_button(), bt.ChatMenuButton)
+    assert_type(menu.type, Literal["commands", "web_app", "default"])
+    assert_type(menu.text, str | None)
+    assert_type(menu.web_app_url, str | None)
+    button = assert_type(bt.ChatMenuButton.web_app("فروشگاه", "https://example.com/shop"), bt.ChatMenuButton)
+    assert_type(button.to_dict(), dict[str, str | dict[str, str]])
+    assert_type(await bot.set_chat_menu_button(button), bool)
+    assert_type(await bot.set_chat_menu_button(bt.ChatMenuButton.default(), chat_id=42), bool)
+    assert_type(await bot.set_chat_menu_button(None, chat_id=42), bool)
+    await bot.get_chat_menu_button("42")  # type: ignore[arg-type]
+    await bot.set_chat_menu_button({"type": "commands"})  # type: ignore[arg-type]
+    await bot.set_chat_menu_button()  # type: ignore[call-arg]
+
+
 async def use_bale_wallet_balance(bot: bt.Bot) -> None:
     from typing import Literal
 

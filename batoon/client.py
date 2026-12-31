@@ -22,6 +22,7 @@ import httpx
 
 from ._upload import _open_upload_stream
 from .keyboard import InlineKeyboard, ReplyKeyboardMarkup, ReplyKeyboardRemove
+from .chat_menu_button import ChatMenuButton
 from .models import (
     BotCommand, ChatFullInfo, ChatMember, ChatPhoto, File, ForumTopic, Message, Poll, ReactionType, Transaction, Update, User, UserProfilePhotos, WalletBalance, WalletTransaction, WebhookInfo, PhotoSize,
     _TELEGRAM_DICE_MAX, _TELEGRAM_REACTION_EMOJI, _check_bound_telegram_context_params,
@@ -1081,6 +1082,17 @@ def _telegram_command_scope(bot: object, scope: dict[str, Any] | None) -> dict[s
     return {"scope": snapshot}
 
 
+def _telegram_menu_button_target(bot: object, chat_id: int | None) -> dict[str, int]:
+    if _webhook_platform(bot) != "telegram":
+        raise ValueError("Chat menu buttons are available only for Telegram.")
+    if chat_id is None:
+        return {}
+    _check_exact_id(chat_id, "chat_id")
+    if not 0 < chat_id < 2**52:
+        raise ValueError("chat_id must be a positive bounded Telegram private chat ID.")
+    return {"chat_id": chat_id}
+
+
 def _telegram_invite_options(
     *, name: str | None, expire_date: int | None,
     member_limit: int | None, creates_join_request: bool | None,
@@ -1773,6 +1785,39 @@ class Bot:
                 raise ResponseError("getMyCommands returned an unsupported Telegram command.")
             commands.append(BotCommand(name, description))
         return commands
+
+    async def get_chat_menu_button(self, chat_id: int | None = None) -> ChatMenuButton:
+        """Read Telegram's private-chat menu button, or the bot default if omitted.
+
+        A reported default variant does not reveal which inherited button
+        is actually visible. No follow-up lookup, URL visit or mutation.
+        """
+        params = _telegram_menu_button_target(self, chat_id)
+        result = await self._private_request("getChatMenuButton", params)
+        menu = ChatMenuButton._from_optional_dict(result)
+        if menu is None:
+            raise ResponseError("getChatMenuButton returned an invalid or unsupported menu button.")
+        return menu
+
+    async def set_chat_menu_button(
+        self, menu_button: ChatMenuButton | None, *, chat_id: int | None = None,
+    ) -> bool:
+        """Explicitly change Telegram's private-chat menu or the bot default.
+
+        Pass a typed button to send its exact variant. Explicit None omits
+        the menu_button field and requests the provider's documented default;
+        ChatMenuButton.default() instead sends the explicit default variant.
+        Omit chat_id to change the bot-wide default. No lookup or retry.
+        """
+        params: dict[str, Any] = _telegram_menu_button_target(self, chat_id)
+        if menu_button is not None:
+            if type(menu_button) is not ChatMenuButton:
+                raise TypeError("menu_button must be a ChatMenuButton or explicit None.")
+            params["menu_button"] = menu_button.to_dict()
+        result = await self._private_request("setChatMenuButton", params)
+        if type(result) is not bool:
+            raise ResponseError("setChatMenuButton did not return a boolean result.")
+        return result
 
     async def create_forum_topic(self, chat_id: int | str, name: str) -> ForumTopic:
         _check_native_telegram_chat_target(self, chat_id)
