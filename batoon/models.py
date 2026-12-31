@@ -7,6 +7,7 @@ from itertools import islice
 import json
 import math
 from pathlib import Path
+import re
 from typing import TYPE_CHECKING, Any, Literal, Self, TypeVar, cast, get_args, overload, NoReturn
 import unicodedata
 
@@ -4570,12 +4571,18 @@ def _valid_update_id(value: object) -> bool:
     return type(value) is int and value >= 0
 
 
+_WIRE_IDENTIFIER_SURROGATE = re.compile(r"[\ud800-\udfff]")
+
+
 def _valid_wire_identifier(value: object) -> bool:
     """Check a nonblank wire identifier without retaining invalid Unicode."""
-    return (
-        isinstance(value, str) and bool(str.strip(value))
-        and not any(0xD800 <= ord(char) <= 0xDFFF for char in str.__str__(value))
-    )
+    if not isinstance(value, str) or not str.strip(value):
+        return False
+    native = str.__str__(value)
+    # Keep the underlying string conversions, not subclass-defined methods.
+    # A nonblank wire identifier has no surrogate code points, but can
+    # otherwise include Unicode control or non-printable characters.
+    return native.isascii() or _WIRE_IDENTIFIER_SURROGATE.search(native) is None
 
 
 def _valid_callback_fields(callback_id: object, data: object) -> bool:
