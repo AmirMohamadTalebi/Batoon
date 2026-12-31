@@ -147,16 +147,23 @@ class MessageRevisionTracker:
                 raise TypeError("Invalid reported destination chat.")
             if "id" in chat and _identifier(chat["id"]) != chat_id:
                 raise ValueError("Contradictory reported destination identifier.")
-        text = _content(message.text)
-        if "text" in raw and _content(raw["text"]) != text:
-            raise ValueError("Contradictory reported message text.")
-        caption = _content(raw.get("caption"))
+        text_value = message.text
+        text = _content(text_value)
+        # _content accepted an exact immutable string (or None), so its bytes
+        # can be reused when the same object is also present in another field.
+        if "text" in raw:
+            reported = raw["text"]
+            if reported is not text_value and _content(reported) != text:
+                raise ValueError("Contradictory reported message text.")
+        caption_value = raw.get("caption")
+        caption = text if caption_value is text_value else _content(caption_value)
         # Fixed domain, signed 64-bit identity, distinct field discriminator,
         # then exact missing/present tag and the entire UTF-8 field remainder.
         prefix = b"batoon-message-revision-v1\x00" + struct.pack(">qq", chat_id, message_id)
 
         def digest(field_tag: bytes, content: bytes | None) -> bytes:
-            framed = prefix + field_tag + (b"\x00" if content is None else b"\x01" + content)
+            framed = (prefix + field_tag + b"\x00" if content is None
+                      else b"".join((prefix, field_tag, b"\x01", content)))
             return hmac.digest(self._key, framed, "sha256")
 
         return (chat_id, message_id), (digest(b"t", text), digest(b"c", caption))

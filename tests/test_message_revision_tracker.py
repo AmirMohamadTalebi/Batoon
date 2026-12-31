@@ -1,9 +1,11 @@
 """Deferred synthetic accepted content baseline tests, no live bot."""
 import copy
+import hmac
 import pickle
+import struct
 import unittest
 from dataclasses import FrozenInstanceError
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, call, patch
 
 import batoon as bt
 
@@ -48,6 +50,32 @@ class MessageRevisionTrackerTests(unittest.IsolatedAsyncioTestCase):
         self.assert_observation(tracker, self.message(text="STRASSE", caption="آ"), "changed", ("text",))
         self.assert_observation(tracker, self.message(text="Straße", caption=" آ"), "changed", ("caption",))
         self.assert_observation(tracker, self.message(text="Straße", caption="آ", edit_date=-1, date=999), "unchanged")
+
+    def test_revision_frames_and_hmac_calls_match_for_shared_or_distinct_text(self):
+        key = b"n" * 32  # Synthetic fixture, never a real tracker secret.
+        text = "نمونه😀\0" * 101
+        distinct = text.encode().decode()
+        self.assertIsNot(text, distinct)
+        self.assertEqual(text, distinct)
+
+        with patch("batoon.message_revision_tracker.secrets.token_bytes", return_value=key):
+            tracker = bt.MessageRevisionTracker()
+        prefix = b"batoon-message-revision-v1\x00" + struct.pack(">qq", -82, 71)
+        for message, text_suffix, caption_suffix in (
+            (bt.Message(71, bt.Chat(-82), text, {"text": text, "caption": text}, self.bot),
+             b"\x01" + text.encode(), b"\x01" + text.encode()),
+            (bt.Message(71, bt.Chat(-82), text, {"text": distinct, "caption": distinct}, self.bot),
+             b"\x01" + distinct.encode(), b"\x01" + distinct.encode()),
+            (bt.Message(71, bt.Chat(-82), None, {"text": None, "caption": ""}, self.bot),
+             b"\x00", b"\x01"),
+        ):
+            with patch("batoon.message_revision_tracker.hmac.digest", wraps=hmac.digest) as digest:
+                tracker.remember(message)
+            self.assertEqual(digest.call_args_list, [
+                call(key, prefix + b"t" + text_suffix, "sha256"),
+                call(key, prefix + b"c" + caption_suffix, "sha256"),
+            ])
+            self.assert_observation(tracker, message, "unchanged")
 
     def test_capacity_replace_scope_and_forget(self):
         tracker = bt.MessageRevisionTracker(max_messages=1)
