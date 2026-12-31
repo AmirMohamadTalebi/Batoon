@@ -1289,6 +1289,7 @@ class Bot:
             _validate_private_payload(params)
 
         decoding_failed = False
+        http_status_rejected = False
         try:
             options: dict[str, Any] = {}
             if block_redirects or self._platform == "telegram":
@@ -1316,6 +1317,7 @@ class Bot:
             # An injected client's response hook may raise before the body is read.
             # Classify its status below without retaining the token-bearing exception.
             response = error.response
+            http_status_rejected = True
         except httpx.DecodingError:
             response = None
             decoding_failed = True
@@ -1404,7 +1406,14 @@ class Bot:
         if payload.get("ok") is not True or "result" not in payload:
             raise ResponseError(f"{method} returned an incomplete response.")
 
-        return payload["result"]
+        result = payload["result"]
+        if http_status_rejected:
+            # A caller's HTTP client can explicitly reject even a buffered
+            # success envelope. Keep all earlier error classifications and
+            # do not turn that rejection into a confirmed operation.
+            # No retry: a remote mutation may already have taken effect.
+            raise ResponseError("The HTTP client rejected the API response; the operation outcome is uncertain.")
+        return result
 
     async def _administrative_change(self, method: str, **params: Any) -> Any:
         """Keep administrative inputs in the intended request, without redirects or server echoes."""
