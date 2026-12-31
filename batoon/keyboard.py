@@ -1,7 +1,10 @@
 from collections.abc import Sequence
 from dataclasses import dataclass, field
+from itertools import islice
 from typing import TYPE_CHECKING, ClassVar, Literal, Self
 from urllib.parse import urlsplit
+
+from .locale import LocaleCatalog
 
 if TYPE_CHECKING:
     from .callback_revision import CallbackRevision
@@ -338,6 +341,46 @@ class InlineKeyboard:
                 raise TypeError("Callback choice values and labels must be plain strings.")
             buttons.append(InlineButton.callback_group(label, namespace, value))
         return cls.from_buttons(buttons, columns=columns)
+
+    @classmethod
+    def from_catalog_choices(
+        cls, catalog: LocaleCatalog, choices: dict[str, str], *, namespace: str,
+        language_code: object = None, columns: int = 2,
+    ) -> Self:
+        """Lay out stable callback values with labels from an explicit catalog.
+
+        Each dictionary key is a literal grouped callback value and its value
+        is a configured catalog text key. Preserve insertion order and the
+        native from_callback_choices() count, column and callback-data limits.
+        Resolve each label with the existing exact/primary/default fallback;
+        require nonblank configured text. Duplicate displayed labels are safe
+        to distinguish by their callback data. No route, send or authorization
+        occurs, and no language or callback ID is inferred.
+        """
+        if type(catalog) is not LocaleCatalog:
+            raise TypeError("Inline catalog choices require a native LocaleCatalog.")
+        if type(choices) is not dict:
+            raise TypeError("Callback choices must be a plain dictionary.")
+        if not 1 <= len(choices) <= 256:
+            raise ValueError("Callback choices must contain between 1 and 256 items.")
+        _check_callback_namespace(namespace)
+        if type(columns) is not int:
+            raise TypeError("Inline keyboard columns must be an integer.")
+        if not 1 <= columns <= InlineRow.MAX_BUTTONS:
+            raise ValueError(f"Columns must be between 1 and {InlineRow.MAX_BUTTONS}.")
+
+        entries = tuple(islice(choices.items(), 257))
+        if not 1 <= len(entries) <= 256:
+            raise ValueError("Callback choices must contain between 1 and 256 items.")
+        labels: dict[str, str] = {}
+        for value, key in entries:
+            if type(value) is not str or type(key) is not str:
+                raise TypeError("Callback choice values and catalog keys must be plain strings.")
+            label = catalog.text(key, language_code=language_code)
+            if not label.strip():
+                raise ValueError("Inline catalog labels must not be blank.")
+            labels[value] = label
+        return cls.from_callback_choices(labels, namespace=namespace, columns=columns)
 
     @classmethod
     def paginate(
