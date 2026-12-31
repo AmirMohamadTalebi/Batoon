@@ -5,6 +5,28 @@ _MAX_INPUT_BYTES = 256 * 1024
 _MAX_CHUNKS = 4096
 
 
+def _unicode_budget_end(
+    text: str, start: int, end: int, max_utf8_bytes: int | None, max_utf16_units: int | None,
+) -> int:
+    """Find the longest prefix of an already validated, bounded window."""
+    chars = end - start
+    if max_utf8_bytes is not None and chars * 4 > max_utf8_bytes:
+        encoded = text[start:end].encode("utf-8")
+        if len(encoded) > max_utf8_bytes:
+            # The source was validated; only the last, possibly partial scalar
+            # can be ignored. The decoded length locates an exact string cut.
+            chars = len(encoded[:max_utf8_bytes].decode("utf-8", "ignore"))
+            end = start + chars
+
+    if max_utf16_units is not None and chars * 2 > max_utf16_units:
+        encoded = text[start:end].encode("utf-16-le")
+        cap = max_utf16_units * 2
+        if len(encoded) > cap:
+            # An incomplete surrogate pair at the cut cannot fit either.
+            end = start + len(encoded[:cap].decode("utf-16-le", "ignore"))
+    return end
+
+
 def split_text(
     text: str, *, max_chars: int, max_utf8_bytes: int | None = None,
     max_utf16_units: int | None = None,
@@ -47,44 +69,61 @@ def split_text(
     length = len(text)
     if length > _MAX_INPUT_CHARS:
         raise ValueError("split_text() input exceeds its code-point limit.")
-    size: int | None = None
-    try:
-        size = len(text.encode("utf-8"))
-    except UnicodeError:
-        pass
+    ascii_text = text.isascii()
+    size: int | None = length if ascii_text else None
+    if not ascii_text:
+        try:
+            size = len(text.encode("utf-8"))
+        except UnicodeError:
+            pass
     if size is None:
         raise ValueError("split_text() requires valid UTF-8 text.")
     if size > _MAX_INPUT_BYTES:
         raise ValueError("split_text() input exceeds its UTF-8 byte limit.")
 
+    # Even a non-ASCII scalar needs at least one byte and one code unit.
+    # Bound each encoded window before probing it. Each nonfinal chunk
+    # consumes at least half its viable window, so repeated probes remain
+    # linear in the input size even when most scalars are four bytes wide.
+    # Four UTF-8 bytes per scalar on average is possible only when every
+    # scalar is supplementary. Like ASCII, this text has fixed widths.
+    all_supplementary = not ascii_text and size == length * 4
+    width = max_chars
+    if max_utf8_bytes is not None:
+        width = min(width, max_utf8_bytes // (4 if all_supplementary else 1))
+    if max_utf16_units is not None:
+        width = min(width, max_utf16_units // (2 if all_supplementary else 1))
+    if width == 0:
+        raise ValueError("A code point cannot fit the supplied text chunk limits.")
+    unicode_budgets = not ascii_text and not all_supplementary and (
+        (max_utf8_bytes is not None and min(width, length) * 4 > max_utf8_bytes)
+        or (max_utf16_units is not None and min(width, length) * 2 > max_utf16_units)
+    )
+    # For very narrow windows the original scalar scan avoids repeatedly
+    # allocating and transcoding tiny slices (e.g. one emoji per chunk).
+    tiny_windows = width <= 8
     chunks: list[str] = []
     start = 0
     while start < length:
         if len(chunks) >= _MAX_CHUNKS:
             raise ValueError("split_text() would exceed its chunk count limit.")
-        end = min(start + max_chars, length)
-        if max_utf8_bytes is not None or max_utf16_units is not None:
-            # Unicode was validated once above. Scan bounded scalar widths,
-            # without repeatedly encoding substrings or the remaining text.
-            char_end = end
-            end, used_bytes, used_units = start, 0, 0
-            while end < char_end:
-                scalar = ord(text[end])
-                if scalar <= 0x7F:
-                    byte_width = 1
-                elif scalar <= 0x7FF:
-                    byte_width = 2
-                elif scalar <= 0xFFFF:
-                    byte_width = 3
-                else:
-                    byte_width = 4
-                unit_width = 1 if scalar <= 0xFFFF else 2
-                if ((max_utf8_bytes is not None and used_bytes + byte_width > max_utf8_bytes)
-                        or (max_utf16_units is not None and used_units + unit_width > max_utf16_units)):
-                    break
-                used_bytes += byte_width
-                used_units += unit_width
-                end += 1
+        end = min(start + width, length)
+        if unicode_budgets:
+            if tiny_windows:
+                char_end = end
+                end, used_bytes, used_units = start, 0, 0
+                while end < char_end:
+                    scalar = ord(text[end])
+                    byte_width = 1 if scalar <= 0x7F else 2 if scalar <= 0x7FF else 3 if scalar <= 0xFFFF else 4
+                    unit_width = 1 if scalar <= 0xFFFF else 2
+                    if ((max_utf8_bytes is not None and used_bytes + byte_width > max_utf8_bytes)
+                            or (max_utf16_units is not None and used_units + unit_width > max_utf16_units)):
+                        break
+                    used_bytes += byte_width
+                    used_units += unit_width
+                    end += 1
+            else:
+                end = _unicode_budget_end(text, start, end, max_utf8_bytes, max_utf16_units)
             if end == start:
                 raise ValueError("A code point cannot fit the supplied text chunk limits.")
         if end < length:

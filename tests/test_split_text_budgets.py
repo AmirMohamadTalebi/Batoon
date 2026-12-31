@@ -39,6 +39,18 @@ class SplitTextBudgetTests(unittest.TestCase):
         self.assert_parts("Aی😀B", 2, max_utf8_bytes=99, max_utf16_units=99, expected=("Aی", "😀B"))
         self.assert_parts("abc😀d", 3, max_utf8_bytes=100, max_utf16_units=3, expected=("abc", "😀d"))
 
+    def test_wide_budget_probe_discards_only_partial_final_scalar(self):
+        self.assert_parts("a" * 8 + "😀" + "b" * 8, 50, max_utf8_bytes=11,
+                          expected=("a" * 8, "😀" + "b" * 7, "b"))
+        self.assert_parts("a" * 8 + "😀" + "b" * 8, 50, max_utf16_units=9,
+                          expected=("a" * 8, "😀" + "b" * 7, "b"))
+        self.assert_parts("a" * 8 + "😀" + "b" * 9, 50, max_utf8_bytes=13, max_utf16_units=10,
+                          expected=("a" * 8 + "😀", "b" * 9))
+        # Capacity is measured in code units/bytes, not graphemes, and
+        # BOM-like and noncharacter scalars remain untouched.
+        self.assert_parts("\ufeff" * 4 + "\uffff" + "👩\u200d💻", 50, max_utf8_bytes=13,
+                          expected=("\ufeff" * 4, "\uffff👩\u200d", "💻"))
+
     def test_preferred_separator_uses_actual_maximal_viable_window(self):
         # The first nine-byte window has five code points; LF at its third
         # code point is eligible despite the nominal character limit of 20.
