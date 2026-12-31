@@ -1847,9 +1847,12 @@ class Bot:
         return result
 
     async def create_forum_topic(self, chat_id: int | str, name: str) -> ForumTopic:
+        """Create a topic; Telegram also accepts a supergroup username and up to 128 characters."""
         _check_native_telegram_chat_target(self, chat_id)
-        _check_topic_chat(chat_id)
-        _check_admin_text(name, "name", 64, empty=False, nonblank=True)
+        telegram = _webhook_platform(self) == "telegram"
+        if not telegram:
+            _check_topic_chat(chat_id)
+        _check_admin_text(name, "name", 128 if telegram else 64, empty=False, nonblank=True)
         result = await self._administrative_change("createForumTopic", chat_id=chat_id, name=name)
         if not isinstance(result, dict):
             raise ResponseError("createForumTopic did not return a topic.")
@@ -1862,13 +1865,15 @@ class Bot:
     async def edit_forum_topic(
         self, chat_id: int | str, message_thread_id: int, name: str,
     ) -> bool:
+        """Rename a topic; Telegram accepts a supergroup username and up to 128 characters."""
         _check_native_telegram_chat_target(self, chat_id)
-        _check_topic_chat(chat_id)
-        if _webhook_platform(self) == "telegram":
+        telegram = _webhook_platform(self) == "telegram"
+        if telegram:
             _check_native_positive_id(message_thread_id, "message_thread_id")
         else:
+            _check_topic_chat(chat_id)
             _check_exact_id(message_thread_id, "message_thread_id")
-        _check_admin_text(name, "name", 64, empty=True, nonblank=True)
+        _check_admin_text(name, "name", 128 if telegram else 64, empty=True, nonblank=True)
         result = await self._administrative_change(
             "editForumTopic", chat_id=chat_id, message_thread_id=message_thread_id, name=name,
         )
@@ -1877,11 +1882,12 @@ class Bot:
         return result
 
     async def delete_forum_topic(self, chat_id: int | str, message_thread_id: int) -> bool:
+        """Explicitly delete a topic; Telegram also accepts a supergroup username."""
         _check_native_telegram_chat_target(self, chat_id)
-        _check_topic_chat(chat_id)
         if _webhook_platform(self) == "telegram":
             _check_native_positive_id(message_thread_id, "message_thread_id")
         else:
+            _check_topic_chat(chat_id)
             _check_exact_id(message_thread_id, "message_thread_id")
         result = await self._administrative_change(
             "deleteForumTopic", chat_id=chat_id, message_thread_id=message_thread_id,
