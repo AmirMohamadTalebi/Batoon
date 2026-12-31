@@ -114,6 +114,37 @@ def _transfer_topic_params(
     return {"message_thread_id": topic}
 
 
+def _transfer_boolean_options(bot: object, **options: bool | None) -> dict[str, bool]:
+    result = {}
+    for name, value in options.items():
+        if value is None:
+            continue
+        if _webhook_platform(bot) != "telegram":
+            raise TypeError(f"{name} for forwarding or copying is available only on Telegram.")
+        if type(value) is not bool:
+            raise TypeError(f"{name} must be a boolean or None.")
+        result[name] = value
+    return result
+
+
+_TELEGRAM_TRANSFER_BATCH_MAX = 100
+
+
+def _snapshot_transfer_message_ids(message_ids: Sequence[int]) -> list[int]:
+    if not isinstance(message_ids, Sequence) or isinstance(message_ids, (str, bytes, bytearray, memoryview)):
+        raise TypeError("message_ids must be a sequence of integers.")
+    snapshot = list(islice(message_ids, _TELEGRAM_TRANSFER_BATCH_MAX + 1))
+    if not 1 <= len(snapshot) <= _TELEGRAM_TRANSFER_BATCH_MAX:
+        raise ValueError("message_ids must contain 1–100 IDs.")
+    previous = 0
+    for value in snapshot:
+        _check_native_positive_id(value, "message_ids item")
+        if value <= previous:
+            raise ValueError("message_ids must be in strictly increasing order.")
+        previous = value
+    return snapshot
+
+
 def _snapshot_media_group(
     bot: object, media: Sequence[AlbumPhoto | AlbumVideo],
 ) -> tuple[AlbumPhoto | AlbumVideo, ...]:
@@ -2208,6 +2239,64 @@ class Bot:
         if type(copied_id) is not int:
             raise ResponseError("copyMessage did not return a message ID.")
         return copied_id
+
+    async def forward_messages(
+        self, chat_id: int | str, from_chat_id: int | str, message_ids: Sequence[int], *,
+        message_thread_id: int | None = None, disable_notification: bool | None = None,
+        protect_content: bool | None = None,
+    ) -> list[int]:
+        """Forward 1–100 strictly increasing IDs in one Telegram request.
+
+        Only reported new message IDs are returned; Telegram may skip items,
+        report a scheduled ID of 0, or return an empty list. No fallback sends,
+        replay or positional mapping to input IDs is attempted.
+        """
+        return await self._telegram_message_batch(
+            "forwardMessages", chat_id, from_chat_id, message_ids, message_thread_id,
+            disable_notification=disable_notification, protect_content=protect_content,
+        )
+
+    async def copy_messages(
+        self, chat_id: int | str, from_chat_id: int | str, message_ids: Sequence[int], *,
+        message_thread_id: int | None = None, disable_notification: bool | None = None,
+        protect_content: bool | None = None, remove_caption: bool | None = None,
+    ) -> list[int]:
+        """Copy 1–100 strictly increasing IDs in one Telegram request.
+
+        An optional remove_caption applies to the batch. Only reported new
+        IDs are returned, possibly fewer than requested or none; a scheduled
+        placeholder of 0 is not a usable message ID. The batch is never replayed.
+        """
+        return await self._telegram_message_batch(
+            "copyMessages", chat_id, from_chat_id, message_ids, message_thread_id,
+            disable_notification=disable_notification, protect_content=protect_content, remove_caption=remove_caption,
+        )
+
+    async def _telegram_message_batch(
+        self, method: Literal["forwardMessages", "copyMessages"],
+        chat_id: int | str, from_chat_id: int | str, message_ids: Sequence[int],
+        message_thread_id: int | None, **options: bool | None,
+    ) -> list[int]:
+        if _webhook_platform(self) != "telegram":
+            raise ValueError("Batch message transfers are available only on Telegram.")
+        _check_native_telegram_chat_target(self, chat_id)
+        _check_native_telegram_chat_target(self, from_chat_id, "from_chat_id")
+        ids = _snapshot_transfer_message_ids(message_ids)
+        result = await self._private_request(
+            method, {
+                "chat_id": chat_id, "from_chat_id": from_chat_id, "message_ids": ids,
+                **_transfer_topic_params(self, message_thread_id), **_transfer_boolean_options(self, **options),
+            },
+        )
+        if not isinstance(result, list) or len(result) > len(ids):
+            raise ResponseError(f"{method} did not return a valid batch of message IDs.")
+        reported: list[int] = []
+        for row in result:
+            message_id = row.get("message_id") if isinstance(row, dict) else None
+            if type(message_id) is not int or not 0 <= message_id < 2**63:
+                raise ResponseError(f"{method} did not return a valid batch of message IDs.")
+            reported.append(message_id)
+        return reported
 
     async def leave_chat(self, chat_id: int | str) -> bool:
         """Explicitly remove this bot from a group or channel."""
