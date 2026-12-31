@@ -3012,6 +3012,53 @@ class Message:
             return None
         return await self._bot.get_chat_member(self._numeric_chat_id(), sender.id)
 
+    async def ask_review(self, delay_seconds: int = 0) -> bool:
+        """Explicitly ask Bale to offer its review form to this private sender.
+
+        Use after serving a user. This verifies only local message metadata,
+        not identity, consent, form display or submission.
+        """
+        from .client import Bot, ResponseError, _check_exact_id, _webhook_platform
+
+        if type(self) is not Message or not issubclass(type(self._bot), Bot):
+            raise TypeError("ask_review requires a native Message and Bot.")
+        if _webhook_platform(self._bot) != "bale":
+            raise ValueError("Message.ask_review is available only for Bale.")
+        _check_exact_id(delay_seconds, "delay_seconds")
+        if delay_seconds < 0:
+            raise ValueError("delay_seconds must not be negative.")
+
+        raw, chat = self.raw, self.chat
+        if type(raw) is not dict or any(type(key) is not str for key in raw):
+            raise ValueError("ask_review requires an ordinary private Bale message.")
+        if (
+            type(chat) is not Chat or type(chat.type) is not str or chat.type != "private"
+            or type(chat.id) is not int or not 0 < chat.id < 2**63
+            or type(self.message_id) is not int or not 0 < self.message_id < 2**63
+            or type(raw.get("message_id")) is not int or raw["message_id"] != self.message_id
+        ):
+            raise ValueError("ask_review requires an ordinary private Bale message.")
+
+        reported_chat, sender = raw.get("chat"), raw.get("from")
+        if (
+            type(reported_chat) is not dict or any(type(key) is not str for key in reported_chat)
+            or type(reported_chat.get("type")) is not str or reported_chat["type"] != "private"
+            or type(reported_chat.get("id")) is not int or reported_chat["id"] != chat.id
+            or type(sender) is not dict or any(type(key) is not str for key in sender)
+            or type(sender.get("id")) is not int or sender["id"] != chat.id
+            or sender.get("is_bot") is not False
+            or any(field in raw for field in (
+                "sender_chat", "forward_origin", "forward_from", "forward_from_chat", "forward_from_message_id",
+                "forward_date", "forward_sender_name", "forward_signature", "is_automatic_forward",
+                "message_thread_id", "is_topic_message", "via_bot",
+            ))
+        ):
+            raise ValueError("ask_review requires the direct non-bot sender of this private Bale chat.")
+        result = await self._bot.ask_review(chat.id, delay_seconds)
+        if type(result) is not bool:
+            raise ResponseError("askReview did not return a boolean result.")
+        return result
+
     async def send_chat_action(self, action: ChatAction) -> bool:
         """Send one status indicator to this chat or its supported Telegram topic."""
         from .client import _BALE_CHAT_ACTIONS, _CHAT_ACTIONS
