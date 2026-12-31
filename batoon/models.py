@@ -3829,6 +3829,31 @@ class CallbackQuery:
     _bot: Bot = field(repr=False, compare=False)
     update_id: int | None = field(default=None, kw_only=True, compare=False, repr=False)
 
+    @property
+    def bale_legacy_answer_client(self) -> bool | None:
+        """Classify Bale's reported ASCII '1' callback prefix.
+
+        None means the platform/identifier is unsupported or ambiguous. This
+        is a local hint only, not an acknowledgement or visibility guarantee.
+        """
+        from .client import Bot, _webhook_platform
+
+        if type(self) is not CallbackQuery or not issubclass(type(self._bot), Bot):
+            return None
+        try:
+            if _webhook_platform(self._bot) != "bale":
+                return None
+        except ValueError:
+            return None
+        raw, callback_id = self.raw, self.id
+        if (type(raw) is not dict or any(type(key) is not str for key in raw)
+                or type(callback_id) is not str or not _valid_wire_identifier(callback_id)):
+            return None
+        reported = raw.get("id")
+        if type(reported) is not str or reported != callback_id:
+            return None
+        return callback_id.startswith("1")
+
     def _telegram_callback_identifier(self, name: str) -> str | None:
         bot = CallbackQuery.__dict__["_bot"].__get__(self, CallbackQuery)
         try:
