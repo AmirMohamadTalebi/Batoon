@@ -52,6 +52,35 @@ class OrdinaryTextFilterTests(unittest.IsolatedAsyncioTestCase):
                     msg = self.message(value, raw)
                     self.assertIs(bt.filters.ordinary_text.matches(msg), is_ordinary_text(msg))
 
+    def test_all_controls_and_surrogates_and_nearby_characters(self):
+        for codepoint in (*range(0xa2), *range(0xd7ff, 0xe001)):
+            msg = self.message("a" + chr(codepoint) + "b")
+            self.assertIs(bt.filters.ordinary_text.matches(msg), is_ordinary_text(msg), codepoint)
+
+    def test_str_subclass_keeps_original_method_order_even_for_large_input(self):
+        calls = []
+
+        class AdjustedText(str):
+            def strip(self):
+                calls.append("strip")
+                return "nonblank"
+
+            def startswith(self, prefix):
+                calls.append(("startswith", prefix))
+                return False
+
+            def __iter__(self):
+                calls.append("iterate")
+                return iter("normal")
+
+            def encode(self, encoding):
+                calls.append(("encode", encoding))
+                return b"short"
+
+        msg = self.message(AdjustedText("/" + "\0" * 4096))
+        self.assertTrue(bt.filters.ordinary_text.matches(msg))
+        self.assertEqual(calls, ["strip", ("startswith", "/"), "iterate", ("encode", "utf-16-le")])
+
     def test_every_excluded_field_rejects_non_none_even_malformed(self):
         excluded = (
             "photo video document audio voice animation sticker video_note caption media_group_id "

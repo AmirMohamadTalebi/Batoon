@@ -246,17 +246,34 @@ _ORDINARY_TEXT_EXCLUDED = tuple((
 ).split())
 
 
+# Unicode Cc (except TAB, LF and CR), followed by Cs (surrogates).
+_ORDINARY_TEXT_INVALID = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\ud800-\udfff]")
+_ORDINARY_TEXT_MAX_UTF16_BYTES = 8192
+
+
 def _ordinary_text_matches(message: Message) -> bool:
     """Match bounded nonblank, non-command ordinary text only."""
     raw = message.raw
-    if type(raw) is not dict or any(raw.get(key) is not None for key in _ORDINARY_TEXT_EXCLUDED):
+    if type(raw) is not dict:
         return False
+    for key in _ORDINARY_TEXT_EXCLUDED:
+        if raw.get(key) is not None:
+            return False
     value = message.text
+    if type(value) is str:
+        # Every Unicode scalar occupies at least one UTF-16 code unit. Reject
+        # oversize inputs before scanning or encoding them, and skip allocating
+        # an encoded copy when length is already an exact byte-size measure.
+        if (len(value) > _ORDINARY_TEXT_MAX_UTF16_BYTES // 2 or not value.strip()
+                or value.startswith("/") or _ORDINARY_TEXT_INVALID.search(value) is not None):
+            return False
+        return value.isascii() or len(value.encode("utf-16-le")) <= _ORDINARY_TEXT_MAX_UTF16_BYTES
+    # Keep the original method and iteration order for string subclasses.
     if not isinstance(value, str) or not value.strip() or value.startswith("/"):
         return False
     if any((unicodedata.category(ch) == "Cc" and ch not in "\r\n\t") or unicodedata.category(ch) == "Cs" for ch in value):
         return False
-    return len(value.encode("utf-16-le")) <= 8192
+    return len(value.encode("utf-16-le")) <= _ORDINARY_TEXT_MAX_UTF16_BYTES
 
 
 ordinary_text = MessageFilter(_ordinary_text_matches)
