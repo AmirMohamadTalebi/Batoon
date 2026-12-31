@@ -151,11 +151,38 @@ def smoke(scratch, wheel_path, wheelhouse, *, expected_wheel_sha256=None):
     return archive, match[1]
 
 
-def smoke_retained_zip(scratch, archive, digest, wheel_path, *, expected_wheel_sha256=None):
+def canonical_temp_environment(temp_root):
+    """Keep every child scratch path anchored to the same canonical existing root."""
+    root = Path(temp_root).resolve(strict=True)
+    if not root.is_dir():
+        raise ValueError("Expected an existing canonical temporary directory.")
+    env = {name: value for name, value in clean_environment().items()
+           if name.upper() not in {"TEMP", "TMP", "TMPDIR"}}
+    env.update(TEMP=str(root), TMP=str(root), TMPDIR=str(root))
+    return env
+
+
+def smoke_retained_zip(scratch, archive, digest, wheel_path, *, expected_wheel_sha256=None,
+                       expected_source_root=None, canonical_temp_root=None):
     """Verify and install already-retained ZIP bytes without invoking the builder."""
-    env = clean_environment()
-    locks = builder.parse_lock(builder.LOCK.read_text(encoding="utf-8"))
-    license_bytes = (builder.ROOT / "LICENSE").read_bytes()
+    env = (clean_environment() if canonical_temp_root is None
+           else canonical_temp_environment(canonical_temp_root))
+    if expected_source_root is None:
+        locks = builder.parse_lock(builder.LOCK.read_text(encoding="utf-8"))
+        license_bytes = (builder.ROOT / "LICENSE").read_bytes()
+    else:
+        # A canonical lane supplies only a verified tracked archive extraction.
+        # A Windows checkout can transform LF into CRLF. Compare exact archived
+        # LICENSE bytes and the archived runtime lock, not transformed checkout
+        # bytes or normalized license text.
+        root = Path(expected_source_root)
+        license_path = root / "LICENSE"
+        lock_path = root / ".github" / "scripts" / "offline-runtime.lock"
+        if (root.is_symlink() or not root.is_dir()
+                or any(path.is_symlink() or not path.is_file() for path in (license_path, lock_path))):
+            raise ValueError("Expected regular archived license and runtime lock.")
+        license_bytes = license_path.read_bytes()
+        locks = builder.parse_lock(lock_path.read_bytes().decode("utf-8"))
     if expected_wheel_sha256 is None:
         files = verify_bundle(archive, digest, wheel_path, locks, license_bytes)
     else:

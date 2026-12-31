@@ -51,6 +51,16 @@ class CanonicalCandidateGateTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "missing file"):
                 gate.handoff(path, digest, _IDENTITY)
 
+    def test_check_rejects_symlink_artifact_root_before_resolving(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            with (
+                patch.object(Path, "is_symlink", return_value=True),
+                patch.object(Path, "resolve", side_effect=AssertionError("must reject first")),
+                self.assertRaisesRegex(ValueError, "regular artifact directory"),
+            ):
+                gate.check(root, "a"*64, _IDENTITY)
+
     def test_noncanonical_manifest_is_rejected_even_if_caller_passed_new_digest(self):
         with tempfile.TemporaryDirectory() as d:
             path = Path(d)

@@ -14,7 +14,8 @@ from unittest.mock import Mock, patch
 from zipfile import BadZipFile, ZipFile, ZipInfo
 
 from build_offline_bundle import LockedWheel, main as build_main, zip_bundle
-from offline_bundle_smoke import main as smoke_main, retain_verified_zip, smoke, verify_bundle
+from offline_bundle_smoke import (canonical_temp_environment, main as smoke_main, retain_verified_zip,
+                                  smoke, smoke_retained_zip, verify_bundle)
 from test_build_offline_bundle import data_for, wheel
 from wheel_smoke import (INSTALL_WITHOUT_NETWORK, NETWORK_GUARD, clean_environment, main as wheel_main,
                          offline_install_args, verify_environment_doctor, verify_generated_project_layout)
@@ -54,6 +55,48 @@ class OfflineBundleSmokeTests(unittest.TestCase):
             for name, contents in sorted(files.items()) if name != "SHA256SUMS"
         )
         return {**files, "SHA256SUMS": hashes.encode("ascii")}
+
+    def test_canonical_smoke_uses_exact_archived_license_and_lock_not_checkout(self):
+        archived = self.root / "exact tracked source"
+        (archived / ".github" / "scripts").mkdir(parents=True)
+        license_bytes = b"exact LICENSE\nsecond line\n"
+        lock_bytes = b"exact archived lock\n"
+        (archived / "LICENSE").write_bytes(license_bytes)
+        (archived / ".github" / "scripts" / "offline-runtime.lock").write_bytes(lock_bytes)
+        checkout = self.root / "checkout"
+        checkout.mkdir()
+        (checkout / "LICENSE").write_bytes(license_bytes.replace(b"\n", b"\r\n"))
+        checkout_lock = checkout / "offline-runtime.lock"
+        checkout_lock.write_bytes(b"different checkout lock")
+        with (
+            patch("offline_bundle_smoke.builder.ROOT", checkout),
+            patch("offline_bundle_smoke.builder.LOCK", checkout_lock),
+            patch("offline_bundle_smoke.builder.parse_lock", return_value=self.locks) as parse,
+            patch("offline_bundle_smoke.verify_bundle", side_effect=ValueError("stop before install")) as verify,
+            patch("offline_bundle_smoke.subprocess.run", side_effect=AssertionError("no install")),
+            self.assertRaisesRegex(ValueError, "stop before install"),
+        ):
+            smoke_retained_zip(self.root, self.archive, "a"*64, self.wheel_path,
+                               expected_wheel_sha256=self.batoon.digest,
+                               expected_source_root=archived, canonical_temp_root=self.root)
+        parse.assert_called_once_with(lock_bytes.decode("utf-8"))
+        verify.assert_called_once_with(self.archive, "a"*64, self.wheel_path, self.locks,
+                                       license_bytes, expected_wheel_sha256=self.batoon.digest)
+        with patch("offline_bundle_smoke.verify_bundle") as verify:
+            with self.assertRaisesRegex(ValueError, "regular archived license"):
+                smoke_retained_zip(self.root, self.archive, "a"*64, self.wheel_path,
+                                   expected_source_root=checkout)
+        verify.assert_not_called()
+
+    def test_canonical_temp_environment_resolves_existing_alias_and_cleans_all_case_variants(self):
+        component = self.root / "alias component"
+        component.mkdir()
+        alias = component / ".."
+        with patch("offline_bundle_smoke.clean_environment",
+                   return_value={"TMP": "old", "temp":"alias", "tmpdir":"old", "OTHER": "keep"}):
+            env = canonical_temp_environment(alias)
+        exact = str(alias.resolve(strict=True))
+        self.assertEqual(env, {"TEMP": exact, "TMP": exact, "TMPDIR": exact, "OTHER": "keep"})
 
     def test_accepts_clean_zip_but_rejects_outer_digest_and_inventory_changes(self):
         self.assertEqual(self.check(self.bundle), {k: v for k, v in self.bundle.items() if k != "SHA256SUMS"})

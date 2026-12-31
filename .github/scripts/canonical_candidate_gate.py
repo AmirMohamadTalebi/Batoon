@@ -198,17 +198,22 @@ def merge_typing_wheels(runtime, typing):
 
 
 def check(out, digest, expected_identity, *, wheelhouse=None):
-    from offline_bundle_smoke import smoke_retained_zip
+    from offline_bundle_smoke import canonical_temp_environment, smoke_retained_zip
     from sdist_smoke import tracked_source_digests, verify_sdist
-    from wheel_smoke import clean_environment, require_installed_unittest_report
+    from wheel_smoke import require_installed_unittest_report
 
+    # The inventory rejects a symlink root before canonical path resolution.
     pinned = handoff(out, digest, expected_identity)
+    out = out.resolve(strict=True)
     tracked, sdist, wheel, offline = names(expected_identity["version"])
     project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
-    env = clean_environment()
+    # Windows TEMP can contain an 8.3 alias. Canonicalize every child scratch
+    # root and compare resolved paths on both sides of the source import check.
+    temp_root = Path(tempfile.gettempdir()).resolve(strict=True)
+    env = canonical_temp_environment(temp_root)
 
-    with tempfile.TemporaryDirectory(prefix="Batoon canonical lane ") as directory:
-        scratch = Path(directory)
+    with tempfile.TemporaryDirectory(prefix="Batoon canonical lane ", dir=temp_root) as directory:
+        scratch = Path(directory).resolve(strict=True)
         extracted, exact_source = scratch / "from sdist", scratch / "tracked source"
         extracted.mkdir()
         exact_source.mkdir()
@@ -225,12 +230,14 @@ def check(out, digest, expected_identity, *, wheelhouse=None):
         zip_root = scratch / "zip"
         zip_root.mkdir()
         unpacked = smoke_retained_zip(zip_root, out / offline, pinned[offline]["sha256"], out / wheel,
-                                      expected_wheel_sha256=pinned[wheel]["sha256"])
+                                      expected_wheel_sha256=pinned[wheel]["sha256"],
+                                      expected_source_root=exact_source,
+                                      canonical_temp_root=temp_root)
         python = unpacked / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
         source_root = extracted / sdist.removesuffix(".tar.gz")
         subprocess.run(
             [str(python), "-X", "utf8", "-c", "import batoon, pathlib; "
-             "assert pathlib.Path(batoon.__file__).resolve().is_relative_to(pathlib.Path.cwd())"],
+             "assert pathlib.Path(batoon.__file__).resolve().is_relative_to(pathlib.Path.cwd().resolve(strict=True))"],
             cwd=source_root, env=env, check=True, timeout=60,
         )
         result = subprocess.run(
