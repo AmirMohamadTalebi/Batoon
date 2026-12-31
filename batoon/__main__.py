@@ -592,6 +592,7 @@ def _same_source(left: os.stat_result, right: os.stat_result, *, cross_view: boo
 
 def _starter_source_snapshot(
     root: Path, name: str, expected_root: os.stat_result, root_fd: int | None,
+    *, maximum_bytes: int = _STARTER_SOURCE_MAX_BYTES,
 ) -> tuple[bytes | None, str]:
     """Read one bounded, fixed child; never read observed links or nonregular files.
 
@@ -621,7 +622,7 @@ def _starter_source_snapshot(
             return None, "unavailable"
         if before.st_size <= 0:
             return None, "empty"
-        if before.st_size > _STARTER_SOURCE_MAX_BYTES:
+        if before.st_size > maximum_bytes:
             return None, "too_large"
         fd = os.open(name, flags, dir_fd=root_fd) if root_fd is not None else os.open(child, flags)
         try:
@@ -636,15 +637,15 @@ def _starter_source_snapshot(
             if not (_same_source(before, current) and _same_source(opened, current, cross_view=True)):
                 return None, "changed"
             data = bytearray()
-            while len(data) <= _STARTER_SOURCE_MAX_BYTES:
-                size = min(65536, _STARTER_SOURCE_MAX_BYTES + 1 - len(data))
+            while len(data) <= maximum_bytes:
+                size = min(65536, maximum_bytes + 1 - len(data))
                 chunk = os.read(fd, size)
                 if type(chunk) is not bytes or len(chunk) > size:
                     return None, "unavailable"
                 if not chunk:
                     break
                 data.extend(chunk)
-            if len(data) > _STARTER_SOURCE_MAX_BYTES:
+            if len(data) > maximum_bytes:
                 return None, "too_large"
             if (len(data) != opened.st_size or not _same_source(opened, os.fstat(fd))
                     or not root_unchanged()):
@@ -702,6 +703,35 @@ def _starter_source_syntax(source: bytes) -> _SyntaxFileReport:
     return _syntax_status("ok")
 
 
+def _starter_snapshot_anchor(
+    path: Path, expected_root: os.stat_result | None,
+) -> tuple[os.stat_result, int | None]:
+    root_entry = path.lstat()
+    if expected_root is None or not _same_entry(expected_root, root_entry, directory=True):
+        raise OSError
+    # POSIX directory anchoring/final nofollow: a directory or child
+    # replacement must not redirect a read. Windows falls back to
+    # the explicit reparse/identity checks in the snapshot helper.
+    if (os.open in os.supports_dir_fd and os.stat in os.supports_dir_fd
+            and os.stat in os.supports_follow_symlinks
+            and hasattr(os, "O_DIRECTORY") and hasattr(os, "O_NOFOLLOW")):
+        # These flags are guarded above and absent from Windows typeshed.
+        # No default is safe here: directory anchoring requires both.
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_DIRECTORY") | getattr(os, "O_NOFOLLOW")
+                     | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NONBLOCK", 0))
+        try:
+            if not _same_entry(root_entry, os.fstat(fd), directory=True):
+                raise OSError
+            return root_entry, fd
+        except BaseException:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+            raise
+    return root_entry, None
+
+
 def _starter_syntax_report(
     path: Path, directory: str, files: dict[str, str], required: tuple[str, ...],
     expected_root: os.stat_result | None,
@@ -711,21 +741,7 @@ def _starter_syntax_report(
     root_fd: int | None = None
     if directory == "present":
         try:
-            root_entry = path.lstat()
-            if expected_root is None or not _same_entry(expected_root, root_entry, directory=True):
-                raise OSError
-            # POSIX directory anchoring/final nofollow: a directory or child
-            # replacement must not redirect a read. Windows falls back to
-            # the explicit reparse/identity checks in the snapshot helper.
-            if (os.open in os.supports_dir_fd and os.stat in os.supports_dir_fd
-                    and os.stat in os.supports_follow_symlinks
-                    and hasattr(os, "O_DIRECTORY") and hasattr(os, "O_NOFOLLOW")):
-                # These flags are guarded above and absent from Windows typeshed.
-                # No default is safe here: directory anchoring requires both.
-                root_fd = os.open(path, os.O_RDONLY | getattr(os, "O_DIRECTORY") | getattr(os, "O_NOFOLLOW")
-                                  | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NONBLOCK", 0))
-                if not _same_entry(root_entry, os.fstat(root_fd), directory=True):
-                    raise OSError
+            root_entry, root_fd = _starter_snapshot_anchor(path, expected_root)
             for name in names:
                 if files[name] != "present":
                     continue
@@ -752,15 +768,67 @@ def _starter_syntax_report(
     }
 
 
+_STARTER_REQUIREMENT_MAX_BYTES = 256
+
+
+class _RequirementPinReport(TypedDict):
+    ok: bool
+    status: str
+
+
+def _starter_requirement_pin_report(
+    path: Path, directory: str, file_status: str, expected_root: os.stat_result | None,
+) -> _RequirementPinReport:
+    status = file_status
+    source: bytes | None = None
+    root_fd: int | None = None
+    if directory == "present" and file_status == "present":
+        try:
+            root_entry, root_fd = _starter_snapshot_anchor(path, expected_root)
+            source, status = _starter_source_snapshot(
+                path, "requirements.txt", root_entry, root_fd,
+                maximum_bytes=_STARTER_REQUIREMENT_MAX_BYTES,
+            )
+        except (OSError, ValueError):
+            status, source = "unavailable", None
+        finally:
+            if root_fd is not None:
+                try:
+                    os.close(root_fd)
+                except OSError:
+                    status, source = "unavailable", None
+    if source is not None:
+        # This is deliberately not a pip requirements parser. Accept just
+        # the generated single exact public Batoon pin, with LF/CRLF or no
+        # final newline. Do not echo input, load codecs, expand variables,
+        # follow includes, or consult package indexes.
+        body = source.removesuffix(b"\r\n") if source.endswith(b"\r\n") else source.removesuffix(b"\n")
+        if not body.startswith(b"batoon=="):
+            status = "unsupported_format"
+        else:
+            candidate = body[8:]
+            if len(candidate) > 128 or not candidate.isascii():
+                status = "unsupported_format"
+            else:
+                pinned = candidate.decode("ascii")
+                if not _PUBLIC_PACKAGE_VERSION.fullmatch(pinned):
+                    status = "unsupported_format"
+                else:
+                    installed = _starter_requirement_version()
+                    status = ("metadata_unavailable" if installed is None
+                              else "match" if pinned == installed else "mismatch")
+    return {"ok": status == "match", "status": status}
+
+
 def _project_check(
     path: Path, *, require_test: bool, as_json: bool, check_import_shadowing: bool = False,
     require_webhook_example: bool = False, check_syntax: bool = False,
     check_httpx_shadowing: bool = False, check_stdlib_shadowing: bool = False,
-    require_requirements: bool = False,
+    require_requirements: bool = False, check_requirements_pin: bool = False,
 ) -> int:
-    # Only the opt-in source mode captures the original directory identity.
+    # Only opt-in content checks capture the original directory identity.
     expected_root: os.stat_result | None = None
-    if check_syntax:
+    if check_syntax or check_requirements_pin:
         try:
             expected_root = path.lstat()
         except (OSError, ValueError):
@@ -773,7 +841,7 @@ def _project_check(
         required += ("webhook_example.py",)
         if require_test:
             required += ("test_webhook_example.py",)
-    if require_requirements:
+    if require_requirements or check_requirements_pin:
         names += ("requirements.txt",)
         required += ("requirements.txt",)
     files = {
@@ -789,6 +857,8 @@ def _project_check(
     httpx_shadow = _import_shadowing(path, directory, name="httpx") if check_httpx_shadowing else None
     stdlib_shadow = _stdlib_shadowing(path, directory) if check_stdlib_shadowing else None
     syntax = _starter_syntax_report(path, directory, files, required, expected_root) if check_syntax else None
+    pin = (_starter_requirement_pin_report(path, directory, files["requirements.txt"], expected_root)
+           if check_requirements_pin else None)
     if as_json:
         report: dict[str, object] = {
             "schema_version": 1,
@@ -805,6 +875,8 @@ def _project_check(
             report["stdlib_shadowing"] = stdlib_shadow
         if syntax is not None:
             report["syntax_check"] = syntax
+        if pin is not None:
+            report["requirements_pin"] = pin
         print(json.dumps(report))
     else:
         print("Starter layout: " + ("ok" if layout_ok else "needs attention"))
@@ -812,18 +884,31 @@ def _project_check(
         for name, status in files.items():
             label = " (optional)" if name not in required else ""
             print(f"{name}{label}: {status}")
-        if require_requirements:
+        if require_requirements and pin is None:
             print("Requirements check is layout only; the pin or file contents were not validated.")
         if syntax is None:
-            print("File layout only. No file contents or credentials were read; no project code was executed.")
+            if pin is None:
+                print("File layout only. No file contents or credentials were read; no project code was executed.")
         else:
             print("Syntax check: " + ("ok" if syntax["ok"] else "needs attention"))
             for name, item in syntax["files"].items():
                 position = (f" (line {item['line']}" + (f", column {item['column']}" if item["column"] is not None else "") + ")"
                             if item["line"] is not None else "")
                 print(f"{name}: {item['status']}{position}")
-            print("Only bounded UTF-8 starter Python sources were checked in memory; no project code was executed.")
+            print(("Bounded UTF-8 starter Python sources were checked in memory; no project code was executed."
+                   if pin is not None else
+                   "Only bounded UTF-8 starter Python sources were checked in memory; no project code was executed."))
             print("No token environment lookup or credential-file inspection. Output omits source text, private paths and parser messages.")
+        if pin is not None:
+            print("Starter Batoon pin: " + pin["status"])
+            print("This check accepts only a single exact public batoon==VERSION pin and compares it with this Python's installed metadata.")
+            print("No general requirements parsing, package installation, index lookup, or project code execution.")
+            if pin["status"] == "mismatch":
+                print("The starter pin and installed Batoon version differ. Inspect requirements.txt and run python -I -m batoon --version.")
+            elif pin["status"] == "unsupported_format":
+                print("This check supports only the single generated Batoon pin; review other requirements formats separately.")
+            elif pin["status"] == "metadata_unavailable":
+                print("Installed public Batoon version metadata is missing or unsupported. Check the selected Python environment.")
         if shadow is not None:
             print("Import shadowing: " + ("no checked candidate found" if shadow["ok"] else "needs attention"))
             print(f"batoon directory: {shadow['package_directory']}")
@@ -862,6 +947,8 @@ def _project_check(
               or (httpx_shadow is not None and not httpx_shadow["ok"])
               or (stdlib_shadow is not None and not stdlib_shadow["ok"])):
             print("Next: resolve the possible local import collision or check unavailable entry types and permissions.")
+        elif pin is not None and not pin["ok"]:
+            print("Next: review the starter pin status and selected Python environment; no files were changed.")
         elif syntax is not None and not syntax["ok"]:
             print("Next: inspect the reported source position or file status in your editor. Syntax checking does not validate bot behavior or credentials.")
         elif syntax is not None:
@@ -871,7 +958,8 @@ def _project_check(
     return 0 if (layout_ok and (shadow is None or shadow["ok"])
                  and (httpx_shadow is None or httpx_shadow["ok"])
                  and (stdlib_shadow is None or stdlib_shadow["ok"])
-                 and (syntax is None or syntax["ok"])) else 1
+                 and (syntax is None or syntax["ok"])
+                 and (pin is None or pin["ok"])) else 1
 
 
 class _CLIParser(argparse.ArgumentParser):
@@ -1072,6 +1160,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     project_check.add_argument("--with-test", action="store_true", help="require a starter test file")
     project_check.add_argument("--with-requirements", action="store_true",
                                help="require a regular nonempty requirements.txt (layout only)")
+    project_check.add_argument("--check-requirements-pin", action="store_true",
+                               help="compare the single generated exact Batoon pin with installed public metadata (no pip)")
     project_check.add_argument("--with-webhook-example", action="store_true", help="require the opt-in webhook example layout")
     project_check.add_argument("--check-import-shadowing", action="store_true",
                                help="inspect two known Batoon-named entries without importing them")
@@ -1168,6 +1258,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command == "project-check":
         if not args.directory.strip() or "\0" in args.directory:
             project_check.error("supply a valid project directory")
+        if args.check_requirements_pin:
+            return _project_check(Path(args.directory), require_test=args.with_test, as_json=args.json,
+                                  check_import_shadowing=args.check_import_shadowing,
+                                  require_webhook_example=args.with_webhook_example,
+                                  check_syntax=args.check_syntax, check_httpx_shadowing=args.check_httpx_shadowing,
+                                  check_stdlib_shadowing=args.check_stdlib_shadowing,
+                                  require_requirements=args.with_requirements, check_requirements_pin=True)
         if args.with_requirements:
             return _project_check(Path(args.directory), require_test=args.with_test, as_json=args.json,
                                   check_import_shadowing=args.check_import_shadowing,
