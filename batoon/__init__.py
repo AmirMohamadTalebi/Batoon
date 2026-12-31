@@ -35,6 +35,7 @@ from .models import (
 )
 from .invoices import LabeledPrice
 from .message_handle import MessageHandle
+from .offline_scenario import OfflineBotScenario
 from .locale import LocaleCatalog, LocaleCoverage
 from .media_group_buffer import MediaGroupBuffer, MediaGroupItem
 from .webhook_body import parse_webhook_body
@@ -60,6 +61,7 @@ from .state import BoundState, ConversationState, InspectingStateStore, Conditio
 from .webhook_receipts import SQLiteWebhookReceiptStore, WebhookClaim, WebhookReceiptCounts, WebhookReceiptHandle, WebhookReceiptStatus, WebhookDispatchOutcome
 
 __all__ = [
+    "OfflineBotScenario",
     "TextSendBatch", "TextSendBatchPhase", "TextSendReceipt",
     "FileDownloadBatch", "FileDownloadBatchPhase", "FileDownloadProgress", "FileDownloadReceipt",
     "ProjectStores",
