@@ -19,6 +19,7 @@ from .web_app_json import WebAppJSONResult, _parse_web_app_json
 if TYPE_CHECKING:
     from .client import Bot, ChatAction
     from .file_download_batch import FileDownloadBatch
+    from .text_send_batch import TextSendBatch
 
 
 def _is_telegram_bot(bot: object) -> bool:
@@ -3240,6 +3241,29 @@ class Message:
         """Send text to this chat/topic, quoting the incoming message by default."""
         self._set_reply_defaults(params)
         return await self._send_text(text, params)
+
+    def prepare_reply_text_batch(
+        self, text: str, *, max_chars: int, max_utf8_bytes: int | None = None,
+        max_utf16_units: int | None = None,
+        final_inline_keyboard: InlineKeyboard | None = None,
+    ) -> TextSendBatch:
+        """Prepare a local long reply to this native message; send it explicitly.
+
+        Capture the reported message address through the same validated
+        MessageHandle used for saved replies. Every chunk quotes that message,
+        and any native final_inline_keyboard is detached and included only on
+        the last planned part. No network access, remote lookup, authorization
+        or delivery occurs during preparation.
+        """
+        from .message_handle import MessageHandle
+
+        if type(self) is not Message:
+            raise TypeError("Text send batch reply requires a native Message.")
+        return MessageHandle.from_message(self).prepare_reply_text_batch(
+            text, max_chars=max_chars, max_utf8_bytes=max_utf8_bytes,
+            max_utf16_units=max_utf16_units,
+            final_inline_keyboard=final_inline_keyboard,
+        )
 
     async def reply_quote(self, text: str, *, quote: str, start: int | None = None,
                           **params: Any) -> Self:

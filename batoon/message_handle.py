@@ -269,11 +269,14 @@ class MessageHandle:
     def prepare_reply_text_batch(
         self, text: str, *, max_chars: int, max_utf8_bytes: int | None = None,
         max_utf16_units: int | None = None,
+        final_inline_keyboard: InlineKeyboard | None = None,
     ) -> TextSendBatch:
         """Split a saved-message reply locally for a later explicit batch send.
 
         Every part quotes the same saved message in its stored chat and topic.
-        This does not send, check the remote message, or add automatic retries.
+        An optional native final_inline_keyboard is snapshotted now and sent
+        only with the last planned part. This does not send, check the remote
+        message, or add automatic retries.
         """
         from .text_send_batch import TextSendBatch
 
@@ -281,6 +284,7 @@ class MessageHandle:
             self._bot, chat_id=self.chat_id, text=text, max_chars=max_chars,
             max_utf8_bytes=max_utf8_bytes, max_utf16_units=max_utf16_units,
             thread_id=self.thread_id, reply_to_message_id=self.message_id,
+            final_inline_keyboard=final_inline_keyboard,
         )
 
     async def reply_media(

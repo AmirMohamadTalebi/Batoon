@@ -1039,6 +1039,16 @@ async def use_message_handle_reply(handle: bt.MessageHandle) -> None:
     assert_type(await handle.reply_text("sample", reply_markup=bt.ReplyKeyboardMarkup(["next"])), bt.Message)
 
 
+def use_bound_reply_text_batch(message: bt.Message, handle: bt.MessageHandle) -> None:
+    keyboard = bt.InlineKeyboard().row(bt.InlineButton.callback("Next", "next"))
+    assert_type(message.prepare_reply_text_batch(
+        "review details", max_chars=4, final_inline_keyboard=keyboard,
+    ), bt.TextSendBatch)
+    assert_type(handle.prepare_reply_text_batch(
+        "review details", max_chars=4, final_inline_keyboard=keyboard,
+    ), bt.TextSendBatch)
+
+
 def use_state_for_update(app: bt.App, update: bt.Update) -> None:
     assert_type(app.state_for_update(update), bt.BoundState)
 
