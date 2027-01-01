@@ -500,6 +500,16 @@ def use_immutable_helper_constructor_signatures() -> None:
     assert_type(codec.decode(codec.encode(0)), bt.CallbackRevisionResult)
 
 
+async def use_formatted_text(bot: bt.Bot) -> None:
+    segment = assert_type(bt.TextPart.bold("Synthetic"), bt.TextPart)
+    formatted = assert_type(bt.FormattedText("Hello ", segment, bt.TextPart.code("x*y")), bt.FormattedText)
+    assert_type(formatted.text, str)
+    assert_type(formatted.utf16_units, int)
+    assert_type(formatted.entities, list[dict[str, str | int]])
+    assert_type(await bot.send_text(42, formatted.text, entities=formatted.entities), bt.Message)
+    bt.TextPart("x", style="link")  # type: ignore[arg-type]
+    bt.FormattedText(7)  # type: ignore[arg-type]
+
 def use_text_metrics() -> None:
     report = assert_type(bt.measure_text("متن 😀"), bt.TextMetrics)
     assert_type(report.codepoints, int)
