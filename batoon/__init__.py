@@ -3,7 +3,7 @@ from .album import AlbumPhoto, AlbumVideo, AlbumDocument, AlbumAudio
 from .action_spec import ActionSpec
 from .filter_spec import FilterSpec
 from .forms import FormField, FormResult
-from .form_schema import FormIssue, FormSchema, FormSchemaResult
+from .form_schema import FormIssue, FormRowIssue, FormRowsResult, FormSchema, FormSchemaResult
 from .form_draft import FormDraft, FormDraftReplyStep, FormDraftStep, FormDraftPromptBinding
 from .date_range import DateRangeResult, merge_date_ranges, validate_date_range
 from .time_range import TimeRangeResult, clock_ranges_overlap, validate_time_range
@@ -83,7 +83,7 @@ __all__ = [
     "CallbackAcknowledgement", "CallbackAcknowledgementPhase",
     "WebAppJSONResult",
     "FormField", "FormResult",
-    "FormIssue", "FormSchema", "FormSchemaResult", "FormDraft", "FormDraftStep", "FormDraftReplyStep", "FormDraftPromptBinding",
+    "FormIssue", "FormRowIssue", "FormRowsResult", "FormSchema", "FormSchemaResult", "FormDraft", "FormDraftStep", "FormDraftReplyStep", "FormDraftPromptBinding",
     "DateRangeResult", "validate_date_range", "merge_date_ranges",
     "TimeRangeResult", "validate_time_range", "clock_ranges_overlap",
     "WeeklyHours", "WeeklyHoursStatus",

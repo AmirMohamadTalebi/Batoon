@@ -1,7 +1,7 @@
 """Pure, bounded completeness validation for ordinary text form fields."""
 from dataclasses import dataclass, field
 from datetime import date
-from typing import Literal, Self, TypeVar, overload
+from typing import Literal, NoReturn, Self, TypeVar, overload
 
 from .forms import (
     FormField, FormReason, FormResult, _format_clock_time, _format_fixed_decimal, _inspect_text,
@@ -15,6 +15,7 @@ _Result = FormResult[int] | FormResult[str]
 _RuleT = TypeVar("_RuleT", bound=_Rule)
 _RawT = TypeVar("_RawT")
 _MAX_FIELDS = 32
+_MAX_ROWS = 32
 _MAX_SUPPLIED = 64
 _MAX_KEY_BYTES = 128
 _MAX_CONFIG_BYTES = 512 * 1024
@@ -374,6 +375,75 @@ class FormSchemaResult:
         )
 
 
+_CanonicalRow = tuple[tuple[str, int | str], ...]
+
+
+@dataclass(frozen=True, slots=True)
+class FormRowIssue:
+    """One ordinary schema issue and its 1-based input row position."""
+
+    row_index: int
+    issue: FormIssue
+
+    def __setstate__(self, state: object) -> None:
+        raise TypeError("Form row issues cannot be restored.")
+
+
+@dataclass(frozen=True, slots=True, init=False)
+class FormRowsResult:
+    """Immutable complete-row validation report with no partial row values.
+
+    Ordinary row failures report indices and the existing FormIssue records
+    only, in input row order and then the native schema issue order. A
+    successful batch holds canonical values in the input row order; values
+    returns fresh dictionaries only when every row passed.
+    """
+
+    row_count: int
+    invalid_rows: tuple[int, ...]
+    issues: tuple[FormRowIssue, ...] = field(repr=False)
+    _values: tuple[_CanonicalRow, ...] | None = field(repr=False)
+
+    def __init__(self) -> None:
+        raise TypeError("Use FormSchema.validate_rows to obtain a row report.")
+
+    @classmethod
+    def _create(
+        cls, row_count: int, invalid_rows: tuple[int, ...],
+        issues: tuple[FormRowIssue, ...], values: tuple[_CanonicalRow, ...] | None,
+    ) -> Self:
+        result = object.__new__(cls)
+        object.__setattr__(result, "row_count", row_count)
+        object.__setattr__(result, "invalid_rows", invalid_rows)
+        object.__setattr__(result, "issues", issues)
+        object.__setattr__(result, "_values", values)
+        return result
+
+    @property
+    def ok(self) -> bool:
+        """True only if every full row passed."""
+        return not self.invalid_rows
+
+    @property
+    def values(self) -> tuple[dict[str, int | str], ...]:
+        """Fresh canonical dictionaries, available only on whole-batch success."""
+        if self._values is None:
+            raise ValueError("Every complete form row must validate before accessing row values.")
+        return tuple(dict(row) for row in self._values)
+
+    def __copy__(self) -> Self:
+        return self
+
+    def __deepcopy__(self, memo: object) -> Self:
+        return self
+
+    def __reduce_ex__(self, protocol: object) -> NoReturn:
+        raise TypeError("Form row reports cannot be serialized.")
+
+    def __setstate__(self, state: object) -> None:
+        raise TypeError("Form row reports cannot be restored.")
+
+
 @dataclass(frozen=True, slots=True, init=False)
 class FormSchema:
     """A detached ordered set of 1–32 FormField rules, required in full mode.
@@ -548,6 +618,52 @@ class FormSchema:
             if key not in merged:
                 merged[key] = raw
         return FormSchema._validate(self, merged, require_all=True)
+
+    def validate_rows(
+        self, rows: list[dict[str, _RawT]] | tuple[dict[str, _RawT], ...],
+    ) -> FormRowsResult:
+        """Validate 1–32 explicit developer-provided rows using full validation.
+
+        Accept a plain list or tuple of plain dictionaries, retaining input
+        row order. Every row is independently checked by the same full
+        validate() rules, field order and per-row bounds (at most 64
+        entries and a 128 KiB UTF-8 processing budget). A malformed input
+        container or structural/budget validation error raises as in
+        validate(); ordinary missing, invalid and unknown field issues
+        are gathered for all rows, indexed from 1.
+
+        On success, values gives fresh canonical dictionaries in row order.
+        On ordinary failure, the report contains only indices, counts and
+        the ordinary FormIssue records, with no retained valid row values.
+        No partial/default mode, state, storage, cross-row constraints,
+        authorization, actual import or I/O occurs. Existing single-row
+        validation methods are unchanged.
+        """
+        if type(rows) is not list and type(rows) is not tuple:
+            raise TypeError("Form schema rows must be a plain list or tuple.")
+        if not 1 <= len(rows) <= _MAX_ROWS:
+            raise ValueError("Form schema row validation requires 1 to 32 rows.")
+        snapshot = tuple(rows[:_MAX_ROWS + 1])
+        if not 1 <= len(snapshot) <= _MAX_ROWS:
+            raise ValueError("Form schema row validation requires 1 to 32 rows.")
+        if any(type(row) is not dict for row in snapshot):
+            raise TypeError("Form schema rows must contain plain dictionaries.")
+
+        complete: list[_CanonicalRow] = []
+        invalid: list[int] = []
+        issues: list[FormRowIssue] = []
+        for index, row in enumerate(snapshot, 1):
+            result = FormSchema._validate(self, row, require_all=True)
+            if not result.ok:
+                invalid.append(index)
+                issues.extend(FormRowIssue(index, issue) for issue in result.issues)
+                complete.clear()
+            elif not invalid:
+                complete.append(tuple(result.values.items()))
+        return FormRowsResult._create(
+            len(snapshot), tuple(invalid), tuple(issues),
+            None if invalid else tuple(complete),
+        )
 
     def _validate(self, values: dict[str, _RawT], *, require_all: bool) -> FormSchemaResult:
         if type(values) is not dict:

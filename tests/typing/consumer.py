@@ -1718,3 +1718,15 @@ def use_command_option_aliases() -> None:
     restored = assert_type(bt.CommandOptions.from_dict(options.to_dict()), bt.CommandOptions)
     assert_type(restored.parse(bt.CommandTokens(("--q=2", "--b"), None)), bt.CommandOptionsResult)
     bt.CommandOptions({}, flags=("brief",), aliases={"b": 1})  # type: ignore[dict-item]
+
+
+def use_form_schema_rows(schema: bt.FormSchema) -> None:
+    report = assert_type(schema.validate_rows([{"quantity": "2"}, {"quantity": "3"}]), bt.FormRowsResult)
+    assert_type(report.row_count, int)
+    assert_type(report.invalid_rows, tuple[int, ...])
+    assert_type(report.issues, tuple[bt.FormRowIssue, ...])
+    assert_type(report.values, tuple[dict[str, int | str], ...])
+    for item in report.issues:
+        assert_type(item.row_index, int)
+        assert_type(item.issue, bt.FormIssue)
+    schema.validate_rows({"quantity": "2"})  # type: ignore[arg-type]
