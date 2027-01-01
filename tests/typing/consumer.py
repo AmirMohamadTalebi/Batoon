@@ -1547,6 +1547,11 @@ def use_offline_text_update() -> None:
         "yes", update_id=2, message_id=3, chat_id=42, user_id=7, reply_to_message_id=2,
     ), dict[str, Any])
     scene.text_update("x", update_id="1", message_id=2, chat_id=42, user_id=7)  # type: ignore[arg-type]
+    variants = [bt.PhotoSize("synthetic-p", "synthetic-u", 320, 240)]
+    assert_type(scene.photo_update(variants, update_id=1, message_id=2, chat_id=42,
+                                   user_id=7, caption="Synthetic"), dict[str, Any])
+    scene.photo_update(["synthetic-p"], update_id=1, message_id=2,  # type: ignore[list-item]
+                       chat_id=42, user_id=7)
 
 
 def use_offline_network_error() -> None:

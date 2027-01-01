@@ -12,8 +12,10 @@ from urllib.parse import quote
 import httpx
 
 from .client import Bot, _remote_file_parts
+from .models import PhotoSize
 
 _METHOD = re.compile(r"[A-Za-z][A-Za-z0-9]{0,63}\Z")
+_SYNTHETIC_PHOTO_ID = re.compile(r"synthetic-[A-Za-z0-9_-]{1,118}\Z")
 _TOKEN = "BATOON_OFFLINE_SYNTHETIC"
 _MAX_BODY = 1024 * 1024
 _MAX_TOTAL = 8 * 1024 * 1024
@@ -465,6 +467,89 @@ class OfflineBotScenario:
                 },
             },
         }
+        inspect_update_payload(payload)
+        return payload
+
+    @staticmethod
+    def photo_update(
+        variants: list[PhotoSize] | tuple[PhotoSize, ...], *,
+        update_id: int, message_id: int, chat_id: int, user_id: int,
+        caption: str | None = None, reply_to_message_id: int | None = None,
+    ) -> dict[str, Any]:
+        """Build one fresh synthetic private-chat incoming photo fixture.
+
+        Accept 1–16 native PhotoSize variants in the supplied order. Both
+        file ID strings must be explicit synthetic- tokens with a nonempty
+        ASCII letters/digits/underscore/hyphen suffix (at most 128 bytes
+        total). Width and height are positive plain integers up to 2**31-1;
+        reported file size is a nonnegative plain integer below 2**63 or
+        None (omit size metadata). Nothing references an actual file.
+
+        An optional literal caption permits empty text, valid Unicode and
+        newline/tab characters within 1024 UTF-16 units; other controls
+        and surrogates are rejected. None omits the caption field. No plain
+        text, entities, media-group/album metadata or actual file bytes are
+        added. Private-chat/message/sender/reply coordinates use the same
+        explicit synthetic bounds and fixed date/name as text_update().
+        Construction neither dispatches nor records/consumes expectations.
+        No file open/download/upload, sending or other I/O occurs.
+        """
+        from .filters import _ORDINARY_TEXT_INVALID
+        from .update_payload import inspect_update_payload
+
+        if type(variants) is not list and type(variants) is not tuple:
+            raise TypeError("Offline photo variants must be a plain list or tuple.")
+        if not 1 <= len(variants) <= 16:
+            raise ValueError("Offline photo updates require 1 to 16 variants.")
+        snapshot = tuple(variants[:17])
+        if not 1 <= len(snapshot) <= 16:
+            raise ValueError("Offline photo updates require 1 to 16 variants.")
+        photos: list[dict[str, str | int]] = []
+        for variant in snapshot:
+            if type(variant) is not PhotoSize:
+                raise TypeError("Offline photo updates require native PhotoSize variants.")
+            try:
+                file_id, unique_id = variant.file_id, variant.file_unique_id
+                width, height, size = variant.width, variant.height, variant.file_size
+            except AttributeError:
+                raise ValueError("Offline photo updates require initialized variants.") from None
+            for identifier in (file_id, unique_id):
+                if type(identifier) is not str:
+                    raise TypeError("Offline photo IDs must be plain strings.")
+                if len(identifier) > 128 or _SYNTHETIC_PHOTO_ID.fullmatch(identifier) is None:
+                    raise ValueError("Offline photo IDs require bounded synthetic- tokens.")
+            if type(width) is not int or type(height) is not int:
+                raise TypeError("Offline photo dimensions must be plain integers.")
+            if not (0 < width < 2**31 and 0 < height < 2**31):
+                raise ValueError("Offline photo dimensions are outside their fixture ranges.")
+            photo: dict[str, str | int] = {
+                "file_id": file_id, "file_unique_id": unique_id,
+                "width": width, "height": height,
+            }
+            if size is not None:
+                if type(size) is not int:
+                    raise TypeError("Offline photo file size must be a plain integer or None.")
+                if not 0 <= size < 2**63:
+                    raise ValueError("Offline photo file size is outside its fixture range.")
+                photo["file_size"] = size
+            photos.append(photo)
+        if caption is not None:
+            if type(caption) is not str:
+                raise TypeError("Offline photo caption must be plain text or None.")
+            if (len(caption) > 1024 or _ORDINARY_TEXT_INVALID.search(caption) is not None
+                    or len(caption.encode("utf-16-le")) > 2048):
+                raise ValueError("Offline photo caption requires bounded valid text without controls.")
+        # Reuse the existing coordinate/reply validation and fresh skeleton.
+        # The local placeholder text is removed before the fixture is returned.
+        payload = OfflineBotScenario.text_update(
+            "Synthetic", update_id=update_id, message_id=message_id,
+            chat_id=chat_id, user_id=user_id, reply_to_message_id=reply_to_message_id,
+        )
+        message = payload["message"]
+        del message["text"]
+        message["photo"] = photos
+        if caption is not None:
+            message["caption"] = caption
         inspect_update_payload(payload)
         return payload
 
