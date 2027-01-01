@@ -1576,3 +1576,12 @@ def use_keyboard_relayout(inline: bt.InlineKeyboard, reply: bt.ReplyKeyboardMark
     assert_type(reply.relayout((2, 0), (1,)), bt.ReplyKeyboardMarkup)
     inline.relayout([0, 1])  # type: ignore[arg-type]
     reply.relayout(("0", "1"))  # type: ignore[arg-type]
+
+
+def use_weekly_hours() -> None:
+    hours = assert_type(bt.WeeklyHours({0: (("09:00", "17:00"),)}), bt.WeeklyHours)
+    status = assert_type(hours.status(weekday=0, clock="10:00"), bt.WeeklyHoursStatus)
+    assert_type(status.is_open, bool)
+    assert_type(status.minutes_until_change, int | None)
+    hours.status(weekday="Monday", clock="10:00")  # type: ignore[arg-type]
+    status.is_open = False  # type: ignore[misc]

@@ -7,6 +7,7 @@ from .form_schema import FormIssue, FormSchema, FormSchemaResult
 from .form_draft import FormDraft, FormDraftReplyStep, FormDraftStep, FormDraftPromptBinding
 from .date_range import DateRangeResult, validate_date_range
 from .time_range import TimeRangeResult, clock_ranges_overlap, validate_time_range
+from .weekly_hours import WeeklyHours, WeeklyHoursStatus
 from .workflow_spec import WorkflowCaseReport, WorkflowSpec
 from .app import App
 from .command_menu_diff import CommandMenuDiff
@@ -83,6 +84,7 @@ __all__ = [
     "FormIssue", "FormSchema", "FormSchemaResult", "FormDraft", "FormDraftStep", "FormDraftReplyStep", "FormDraftPromptBinding",
     "DateRangeResult", "validate_date_range",
     "TimeRangeResult", "validate_time_range", "clock_ranges_overlap",
+    "WeeklyHours", "WeeklyHoursStatus",
     "SQLiteWebhookReceiptStore", "WebhookClaim", "WebhookReceiptCounts", "WebhookReceiptHandle", "WebhookReceiptStatus", "WebhookDispatchOutcome",
     "WorkflowSpec", "WorkflowCaseReport", "ActionSpec", "FilterSpec", "CallbackLane", "CallbackRouteExplanation", "CommandRoute", "CommandRouteExplanation", "KeyboardRouteIssue", "KeyboardRouteReport", "MessageLane", "RouteCommandChange", "RouteCommandDiff", "RouteManifest", "RouteSummary",
     "LabeledPrice", "MessageHandle",
