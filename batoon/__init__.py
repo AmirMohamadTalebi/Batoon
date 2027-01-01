@@ -5,7 +5,7 @@ from .filter_spec import FilterSpec
 from .forms import FormField, FormResult
 from .form_schema import FormIssue, FormRowIssue, FormRowsResult, FormSchema, FormSchemaResult
 from .form_draft import FormDraft, FormDraftReplyStep, FormDraftStep, FormDraftPromptBinding
-from .date_range import DateRangeResult, merge_date_ranges, validate_date_range
+from .date_range import DateRangeResult, intersect_date_ranges, merge_date_ranges, validate_date_range
 from .time_range import TimeRangeResult, clock_ranges_overlap, validate_time_range
 from .weekly_hours import WeeklyHours, WeeklyHoursStatus
 from .workflow_spec import WorkflowCaseReport, WorkflowSpec
@@ -84,7 +84,7 @@ __all__ = [
     "WebAppJSONResult",
     "FormField", "FormResult",
     "FormIssue", "FormRowIssue", "FormRowsResult", "FormSchema", "FormSchemaResult", "FormDraft", "FormDraftStep", "FormDraftReplyStep", "FormDraftPromptBinding",
-    "DateRangeResult", "validate_date_range", "merge_date_ranges",
+    "DateRangeResult", "validate_date_range", "merge_date_ranges", "intersect_date_ranges",
     "TimeRangeResult", "validate_time_range", "clock_ranges_overlap",
     "WeeklyHours", "WeeklyHoursStatus",
     "SQLiteWebhookReceiptStore", "WebhookClaim", "WebhookReceiptCounts", "WebhookReceiptHandle", "WebhookReceiptStatus", "WebhookDispatchOutcome",

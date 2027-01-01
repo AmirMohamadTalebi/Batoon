@@ -612,6 +612,14 @@ def use_date_range_union() -> None:
     bt.merge_date_ranges(["2027-02-01"])  # type: ignore[list-item]
 
 
+def use_date_range_intersection() -> None:
+    first = bt.validate_date_range("2027-02-01", "2027-02-04")
+    second = bt.validate_date_range("2027-02-03", "2027-02-05")
+    result = assert_type(bt.intersect_date_ranges([first], (second,)), tuple[bt.DateRangeResult, ...])
+    assert_type(result[0].days, int | None)
+    bt.intersect_date_ranges([first], ["2027-02-01"])  # type: ignore[list-item]
+
+
 def use_poll_tally(poll: bt.Poll) -> None:
     tally = assert_type(poll.reported_tally(), bt.PollTally)
     assert_type(tally.reported_option_counts, tuple[int, ...])

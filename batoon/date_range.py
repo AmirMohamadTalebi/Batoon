@@ -157,3 +157,43 @@ def merge_date_ranges(
         results.append(_result(None, start=first.isoformat(), end=last.isoformat(),
                                days=(last - first).days))
     return tuple(results)
+
+
+def intersect_date_ranges(
+    first: list[DateRangeResult] | tuple[DateRangeResult, ...],
+    second: list[DateRangeResult] | tuple[DateRangeResult, ...],
+) -> tuple[DateRangeResult, ...]:
+    """Intersect two explicit sets of accepted half-open Gregorian ranges.
+
+    Each side accepts 0–128 native DateRangeResult objects in a plain list
+    or tuple, with the same full canonical-date and elapsed-day checks as
+    merge_date_ranges(). Validate and merge the first side, then the
+    second, even if either side is empty. Overlapping or repeated ranges
+    on one side never duplicate days in the intersection.
+
+    Return fresh nonempty native ranges in chronological order, including
+    start dates and excluding end dates. Merely touching intervals on
+    opposite sides have no common days. At most 255 ranges can result.
+    This compares caller-defined nominal Gregorian dates, not real
+    calendar events, availability, times, timezones or bookings.
+    No storage or I/O occurs.
+    """
+    left = merge_date_ranges(first)
+    right = merge_date_ranges(second)
+    overlaps: list[DateRangeResult] = []
+    i = j = 0
+    while i < len(left) and j < len(right):
+        left_start, left_end = left[i].start, left[i].end
+        right_start, right_end = right[j].start, right[j].end
+        # merge_date_ranges gives only successful canonical nonempty ranges.
+        assert left_start is not None and left_end is not None
+        assert right_start is not None and right_end is not None
+        start = max(left_start, right_start)
+        end = min(left_end, right_end)
+        if start < end:
+            overlaps.append(validate_date_range(start, end))
+        if left_end <= right_end:
+            i += 1
+        if right_end <= left_end:
+            j += 1
+    return tuple(overlaps)
