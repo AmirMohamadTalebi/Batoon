@@ -601,6 +601,14 @@ def use_invoice_price_plan() -> None:
     bt.InvoicePricePlan([("book", 2, 1.5)])  # type: ignore[list-item]
 
 
+def use_date_range_union() -> None:
+    first = bt.validate_date_range("2027-02-01", "2027-02-04")
+    merged = assert_type(bt.merge_date_ranges([first]), tuple[bt.DateRangeResult, ...])
+    assert_type(bt.merge_date_ranges((first,)), tuple[bt.DateRangeResult, ...])
+    assert_type(merged[0].days, int | None)
+    bt.merge_date_ranges(["2027-02-01"])  # type: ignore[list-item]
+
+
 def use_poll_tally(poll: bt.Poll) -> None:
     tally = assert_type(poll.reported_tally(), bt.PollTally)
     assert_type(tally.reported_option_counts, tuple[int, ...])

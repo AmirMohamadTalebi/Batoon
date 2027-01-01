@@ -90,3 +90,58 @@ def validate_date_range(
     if days < minimum_days or (maximum_days is not None and days > maximum_days):
         return _result("out_of_range")
     return _result(None, start=first.isoformat(), end=last.isoformat(), days=days)
+
+
+def merge_date_ranges(
+    ranges: list[DateRangeResult] | tuple[DateRangeResult, ...],
+) -> tuple[DateRangeResult, ...]:
+    """Merge explicit accepted Gregorian ranges as a half-open date union.
+
+    Each interval includes its start date and excludes its end date.
+    Accept up to 128 native successful DateRangeResult values from a plain
+    list or tuple and validate each range's exact canonical date strings
+    and elapsed days before returning anything. Equal-date ranges are empty
+    and omitted. Overlapping and touching ranges are merged; genuinely
+    disjoint windows remain separate. Return fresh successful native ranges
+    in chronological order, with no duplicate days. No labels or original
+    grouping are represented or preserved by the union.
+
+    This compares caller-defined Gregorian dates (years 1–9999), not real
+    calendar events, times, timezones or availability. No inclusive-end
+    adjustment, booking, permission inference, storage or I/O occurs.
+    """
+    if type(ranges) not in (list, tuple):
+        raise TypeError("Date range union requires a plain list or tuple.")
+    if len(ranges) > 128:
+        raise ValueError("Date range union accepts at most 128 ranges.")
+    snapshot = tuple(ranges[:129])
+    if len(snapshot) > 128:
+        raise ValueError("Date range union accepts at most 128 ranges.")
+    pairs: list[tuple[str, str]] = []
+    for interval in snapshot:
+        if type(interval) is not DateRangeResult:
+            raise TypeError("Date range union requires native DateRangeResult objects.")
+        try:
+            start, end, days, reason = interval.start, interval.end, interval.days, interval.reason
+        except AttributeError:
+            raise ValueError("Date range union requires initialized accepted date ranges.") from None
+        if reason is not None or type(start) is not str or type(end) is not str or type(days) is not int:
+            raise ValueError("Date range union requires accepted date ranges with canonical dates and days.")
+        checked = validate_date_range(start, end)
+        if not checked.ok or checked.start != start or checked.end != end or checked.days != days:
+            raise ValueError("Date range union requires accepted date ranges with canonical dates and days.")
+        if days > 0:
+            pairs.append((start, end))
+
+    # Canonical ASCII YYYY-MM-DD strings sort in Gregorian date order.
+    # Comparing endpoints directly avoids any out-of-range day adjustment.
+    pairs.sort()
+    merged: list[tuple[str, str]] = []
+    for start, end in pairs:
+        if merged and start <= merged[-1][1]:
+            previous_start, previous_end = merged[-1]
+            if end > previous_end:
+                merged[-1] = previous_start, end
+        else:
+            merged.append((start, end))
+    return tuple(validate_date_range(start, end) for start, end in merged)
