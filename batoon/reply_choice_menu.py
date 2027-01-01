@@ -176,6 +176,68 @@ class ReplyChoiceMenu:
         object.__setattr__(result, "_row_sizes", tuple(sizes))
         return result
 
+    def relabel(self, labels: dict[str, str]) -> "ReplyChoiceMenu":
+        """Capture replacement display labels without changing this layout.
+
+        Supply exactly the existing key set in a plain dictionary. Incoming
+        dictionary order does not change the captured key order; uniform
+        columns or explicit row sizes and matching options are retained.
+        Validate every new label and reject effective matching collisions
+        with the existing native constructor. Return a fresh native menu.
+        The original snapshot continues to match its old labels. The new
+        snapshot has no old-label fallback; only current labels and their
+        configured matching equivalents can match.
+        Local text matching is not proof of a button tap or freshness.
+        """
+        if type(self) is not ReplyChoiceMenu:
+            raise TypeError("Reply choice relabel requires a native ReplyChoiceMenu.")
+        if type(labels) is not dict:
+            raise TypeError("Reply choice replacement labels must be a plain dictionary.")
+        try:
+            options, columns, sizes, rule = self._options, self._columns, self._row_sizes, self._rule
+        except AttributeError:
+            raise ValueError("Reply choice relabel requires an initialized menu.") from None
+        if len(labels) != len(options):
+            raise ValueError("Reply choice replacement labels require exactly the configured keys.")
+        captured: dict[str, str] = {}
+        for raw_key, value in labels.items():
+            if len(captured) >= _MAX_OPTIONS:
+                raise ValueError("Reply choice replacement labels exceed the option count limit.")
+            key, _ = _menu_key(raw_key)
+            if type(value) is not str:
+                raise TypeError("Reply choice labels must be plain strings.")
+            captured[key] = value
+        expected = {key for key, _ in options}
+        if captured.keys() != expected:
+            raise ValueError("Reply choice replacement labels require exactly the configured keys.")
+        ordered = {key: captured[key] for key, _ in options}
+        result = ReplyChoiceMenu(
+            ordered, columns=columns, trim=rule._trim, persian_letters=rule._persian_letters,
+        )
+        object.__setattr__(result, "_row_sizes", sizes)
+        return result
+
+    def relabel_from_catalog(
+        self, catalog: LocaleCatalog, *, language_code: object = None,
+    ) -> "ReplyChoiceMenu":
+        """Capture current catalog labels for the same keys and layout.
+
+        Use the explicit exact/primary/default lookup for every existing key,
+        never an inferred user locale. Missing keys or invalid/ambiguous
+        displayed labels fail without changing either snapshot. Preserve
+        matching options, key order and row layout as in relabel().
+        """
+        if type(self) is not ReplyChoiceMenu:
+            raise TypeError("Reply choice relabel requires a native ReplyChoiceMenu.")
+        if type(catalog) is not LocaleCatalog:
+            raise TypeError("Reply choice menu requires a LocaleCatalog instance.")
+        try:
+            options = self._options
+        except AttributeError:
+            raise ValueError("Reply choice relabel requires an initialized menu.") from None
+        labels = {key: catalog.text(key, language_code=language_code) for key, _ in options}
+        return self.relabel(labels)
+
     def to_dict(self) -> dict[str, _JSONValue]:
         """Return a fresh versioned snapshot of displayed labels and matching settings.
 
