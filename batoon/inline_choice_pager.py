@@ -100,6 +100,12 @@ class InlineChoicePager:
     _keys: frozenset[str] = field(repr=False)
     _item_namespace: str = field(repr=False)
     _codec: CallbackRevision = field(repr=False)
+    # Retain even initially invisible layout settings for future local refresh.
+    # Keep the existing rendered snapshot equality/hash behavior.
+    _page_size: int = field(repr=False, compare=False)
+    _columns: int = field(repr=False, compare=False)
+    _previous_text: str = field(repr=False, compare=False)
+    _next_text: str = field(repr=False, compare=False)
 
     def __init__(
         self, choices: _Choices, *, item_namespace: str,
@@ -171,6 +177,10 @@ class InlineChoicePager:
         object.__setattr__(self, "_keys", frozenset(keys))
         object.__setattr__(self, "_item_namespace", item_namespace)
         object.__setattr__(self, "_codec", codec)
+        object.__setattr__(self, "_page_size", page_size)
+        object.__setattr__(self, "_columns", columns)
+        object.__setattr__(self, "_previous_text", previous)
+        object.__setattr__(self, "_next_text", following)
 
     @property
     def page_count(self) -> int:
@@ -194,6 +204,31 @@ class InlineChoicePager:
         if not 1 <= number <= self.page_count:
             raise ValueError("Inline choice page is outside the available range.")
         return self._pages[number - 1]
+
+    def replace_choices(self, choices: _Choices, *, next_revision: int) -> "InlineChoicePager":
+        """Build a fresh catalog at a strictly newer explicit navigation revision.
+
+        Preserve item and navigation namespaces, page size, columns and both
+        navigation labels. New ordered choices are validated by the original
+        constructor, including all rendered keyboard and callback limits.
+        Previous navigation data is stale in the new pager. Item data for
+        retained keys stays stable and removed keys no longer decode there.
+        Item data remains nonrevisioned: a retained key is not proof of a
+        fresh tap or permission to act. The original pager remains unchanged;
+        no automatic send, edit, binding, persistence or I/O occurs.
+        """
+        if type(self) is not InlineChoicePager:
+            raise TypeError("Pager choice replacement requires a native InlineChoicePager.")
+        if type(next_revision) is not int:
+            raise TypeError("Next pager revision must be an integer.")
+        if next_revision <= self._codec.revision:
+            raise ValueError("Next pager revision must be strictly higher.")
+        return InlineChoicePager(
+            choices, item_namespace=self._item_namespace,
+            navigation_namespace=self._codec.namespace, revision=next_revision,
+            page_size=self._page_size, columns=self._columns,
+            previous_text=self._previous_text, next_text=self._next_text,
+        )
 
     def decode_navigation(self, data: object) -> CallbackRevisionResult:
         """Check navigation namespace, revision and page bounds, not actor/target."""

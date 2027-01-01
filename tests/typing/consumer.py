@@ -1283,6 +1283,13 @@ def use_inline_multi_select_pages(menu: bt.InlineMultiSelect) -> None:
     assert_type(pages.decode_navigation("pages:1:2"), bt.CallbackRevisionResult)
     menu.pages(navigation_namespace="pages", page_size="2")  # type: ignore[arg-type]
 
+def use_inline_choice_pager_replace(pager: bt.InlineChoicePager) -> None:
+    refreshed = assert_type(pager.replace_choices({"book": "کتاب"}, next_revision=2), bt.InlineChoicePager)
+    assert_type(refreshed.replace_choices([("pencil", "مداد")], next_revision=3), bt.InlineChoicePager)
+    assert_type(refreshed.revision, int)
+    pager.replace_choices({"book": "کتاب"}, next_revision="2")  # type: ignore[arg-type]
+
+
 def use_inline_choice_pager(data: str) -> None:
     choices: list[tuple[str, str]] = [("tea", "Tea"), ("coffee", "Coffee")]
     pager = assert_type(bt.InlineChoicePager(
