@@ -43,6 +43,57 @@ class AlbumAudio:
     caption: str | None = field(default=None, repr=False)
 
 
+_AlbumItemT = TypeVar("_AlbumItemT", bound=AlbumPhoto | AlbumVideo)
+
+
+def pack_photo_video_albums(
+    items: list[_AlbumItemT] | tuple[_AlbumItemT, ...], *, max_items: int = 10,
+) -> tuple[tuple[_AlbumItemT, ...], ...]:
+    """Plan contiguous groups of native photo/video descriptors without I/O.
+
+    Accept a plain list or tuple of at most 256 exact native AlbumPhoto or
+    AlbumVideo objects. The plain integer group cap is 2..10. Empty input
+    produces no groups. Each group contains at least two items; if no such
+    partition exists, raise instead of producing a singleton or dropping
+    an item. Use the minimum possible number of groups, preferring larger
+    earlier groups when possible (e.g. 11 items at cap10 -> 9 and 2).
+
+    Preserve literal registration order and exact descriptor identities.
+    Inspect only item types and counts; media references, captions, sizes,
+    thumbnails, file contents and availability are not read or checked.
+    This is local shape planning, not a send/album validity guarantee,
+    provider request construction, upload or file inspection. Nothing is sent.
+    """
+    if type(max_items) is not int:
+        raise TypeError("Photo/video album group cap must be a plain integer.")
+    if not 2 <= max_items <= 10:
+        raise ValueError("Photo/video album group cap must be between 2 and 10.")
+    if type(items) is not list and type(items) is not tuple:
+        raise TypeError("Photo/video album grouping requires a plain list or tuple.")
+    if len(items) > 256:
+        raise ValueError("Photo/video album grouping accepts at most 256 items.")
+    snapshot = tuple(items[:257])
+    count = len(snapshot)
+    if count > 256:
+        raise ValueError("Photo/video album grouping accepts at most 256 items.")
+    for item in snapshot:
+        if type(item) is not AlbumPhoto and type(item) is not AlbumVideo:
+            raise TypeError("Photo/video album grouping requires exact native photo/video descriptors.")
+    group_count = (count + max_items - 1) // max_items
+    if count < 2 * group_count:
+        raise ValueError("Photo/video album items cannot be partitioned without a singleton.")
+    groups: list[tuple[_AlbumItemT, ...]] = []
+    start = 0
+    for remaining_groups in range(group_count, 0, -1):
+        # Leave at least two for each following group while filling the
+        # current group as far as possible. The minimum group count above
+        # ensures the remainder always fits the upper group cap.
+        size = min(max_items, count - start - 2 * (remaining_groups - 1))
+        groups.append(snapshot[start:start + size])
+        start += size
+    return tuple(groups)
+
+
 def _extended_album_kind(item: object) -> Literal["document", "audio"] | None:
     # Determine actual type identity/inheritance without an application
     # object's overridable __class__ getter during platform preflight.

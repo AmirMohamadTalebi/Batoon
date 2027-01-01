@@ -1373,6 +1373,15 @@ def use_multi_select_callback(menu: bt.InlineMultiSelect, callback: bt.CallbackQ
     assert_type(step.menu, bt.InlineMultiSelect | None)
 
 
+def use_pack_photo_video_albums() -> None:
+    photos = [bt.AlbumPhoto("synthetic-photo")] * 11
+    assert_type(bt.pack_photo_video_albums(photos), tuple[tuple[bt.AlbumPhoto, ...], ...])
+    mixed: list[bt.AlbumPhoto | bt.AlbumVideo] = [bt.AlbumPhoto("synthetic-photo"), bt.AlbumVideo("synthetic-video")]
+    assert_type(bt.pack_photo_video_albums(mixed, max_items=3), tuple[tuple[bt.AlbumPhoto | bt.AlbumVideo, ...], ...])
+    bt.pack_photo_video_albums(["synthetic-photo"])  # type: ignore[type-var]
+    bt.pack_photo_video_albums(mixed, max_items="3")  # type: ignore[arg-type]
+
+
 async def use_saved_album_reply(handle: bt.MessageHandle) -> None:
     assert_type(await handle.reply_media_group([bt.AlbumPhoto("file_id"), bt.AlbumVideo("video_id")]),
                 list[bt.Message])

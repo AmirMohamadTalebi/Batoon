@@ -1,5 +1,5 @@
 from . import filters
-from .album import AlbumPhoto, AlbumVideo, AlbumDocument, AlbumAudio
+from .album import AlbumPhoto, AlbumVideo, AlbumDocument, AlbumAudio, pack_photo_video_albums
 from .action_spec import ActionSpec
 from .filter_spec import FilterSpec
 from .forms import FormField, FormResult
@@ -105,7 +105,7 @@ __all__ = [
     "ChatMenuButton", "TelegramChatDefaultPermissions",
     "TelegramLinkPreviewOptions",
     "CommandArguments", "CommandArgumentsResult",
-    "AlbumPhoto", "AlbumVideo", "AlbumDocument", "AlbumAudio",
+    "AlbumPhoto", "AlbumVideo", "AlbumDocument", "AlbumAudio", "pack_photo_video_albums",
     "APIError", "App", "BatoonError", "Bot", "BotCommand", "BotSetupField", "BotSetupReport", "ButtonStyle", "CallbackQuery", "Chat", "ChatAction",
     "ChatFullInfo", "ChatJoinRequest", "ChatMember", "ChatMemberChange", "ChatPermissionName", "ChatPermissionReport", "ChatPhoto", "Document", "InlineButton",
     "File", "FileTooLargeError", "FileUnavailableError", "ForumTopic", "ForumTopicCreated", "MediaAttachmentInfo", "InlineKeyboard",
