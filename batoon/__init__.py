@@ -40,7 +40,7 @@ from .models import (
     Contact, Location, LocationPointDistance, Dice, Poll, PollOption, PollTally, PollAnswer, InlineQuery, ChosenInlineResult, ReactionType, MessageReactionChange, ReactionCount, MessageReactionCounts, MessageGenerationStopped, WebAppData,
     ForumTopic, ForumTopicCreated, MediaAttachmentInfo, Message, PhotoSize, Update, UpdateContext, User, UserProfilePhotos, Video, WebhookDeliveryReport, WalletBalance, WalletTransaction, WebhookInfo,
 )
-from .invoices import LabeledPrice
+from .invoices import InvoicePricePlan, LabeledPrice
 from .message_handle import MessageHandle
 from .offline_scenario import OfflineBotScenario
 from .locale import (LocaleAudit, LocaleAuditMissingKeys, LocaleAuditTemplateIssue,
@@ -89,7 +89,7 @@ __all__ = [
     "WeeklyHours", "WeeklyHoursStatus",
     "SQLiteWebhookReceiptStore", "WebhookClaim", "WebhookReceiptCounts", "WebhookReceiptHandle", "WebhookReceiptStatus", "WebhookDispatchOutcome",
     "WorkflowSpec", "WorkflowCaseReport", "ActionSpec", "FilterSpec", "CallbackLane", "CallbackRouteExplanation", "CommandRoute", "CommandRouteExplanation", "KeyboardRouteIssue", "KeyboardRouteReport", "MessageLane", "RouteCommandChange", "RouteCommandDiff", "RouteManifest", "RouteSummary",
-    "LabeledPrice", "MessageHandle",
+    "InvoicePricePlan", "LabeledPrice", "MessageHandle",
     "LocaleCatalog", "LocaleCoverage", "LocaleTemplateIssue",
     "LocaleAudit", "LocaleAuditMissingKeys", "LocaleAuditTemplateIssue",
     "MediaGroupBuffer", "MediaGroupItem", "MediaGroupSummary",

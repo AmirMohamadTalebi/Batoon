@@ -592,6 +592,15 @@ def use_location_point_ranking(origin: bt.Location) -> None:
     origin.rank_points([(0.0, 0.1)], limit="2")  # type: ignore[arg-type]
 
 
+def use_invoice_price_plan() -> None:
+    plan = assert_type(bt.InvoicePricePlan([("book", 2, 15000)]), bt.InvoicePricePlan)
+    assert_type(plan.items, tuple[tuple[str, int, int], ...])
+    assert_type(plan.line_count, int)
+    assert_type(plan.total_rials, int)
+    assert_type(plan.prices(), tuple[bt.LabeledPrice, ...])
+    bt.InvoicePricePlan([("book", 2, 1.5)])  # type: ignore[list-item]
+
+
 def use_poll_tally(poll: bt.Poll) -> None:
     tally = assert_type(poll.reported_tally(), bt.PollTally)
     assert_type(tally.reported_option_counts, tuple[int, ...])
