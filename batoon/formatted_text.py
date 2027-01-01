@@ -3,8 +3,6 @@
 from dataclasses import dataclass, field
 from typing import Literal, NoReturn, Self
 
-from .text_metrics import measure_text
-
 _TextStyle = Literal["bold", "italic", "underline", "strikethrough", "code"]
 _STYLES = ("bold", "italic", "underline", "strikethrough", "code")
 _MAX_UTF16_UNITS = 4096
@@ -17,9 +15,22 @@ def _part_units(text: object, style: object) -> int:
         raise TypeError("Formatted text parts require plain strings.")
     if style is not None and (type(style) is not str or style not in _STYLES):
         raise ValueError("Unsupported formatted text style.")
-    if len(text) > _MAX_UTF16_UNITS:
+    count = len(text)
+    if count > _MAX_UTF16_UNITS:
         raise ValueError("Formatted text part exceeds its UTF-16 unit limit.")
-    size = measure_text(text).utf16_units
+    # 4096 code points fit measure_text's separate input and UTF-8
+    # byte bounds by construction. Strict UTF-16 encoding rejects the
+    # same non-scalar strings, without allocating unused UTF-8 metrics.
+    size: int | None = None
+    if text.isascii():
+        size = count
+    else:
+        try:
+            size = len(text.encode("utf-16-le")) // 2
+        except UnicodeError:
+            pass
+        if size is None:
+            raise ValueError("measure_text() requires valid UTF-8 text.")
     if size > _MAX_UTF16_UNITS:
         raise ValueError("Formatted text part exceeds its UTF-16 unit limit.")
     if style is not None and size == 0:
