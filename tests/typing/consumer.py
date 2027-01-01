@@ -1691,3 +1691,13 @@ def use_form_schema_defaults(schema: bt.FormSchema) -> None:
                          bt.FormSchemaResult)
     assert_type(result.values, dict[str, int | str])
     schema.validate_with_defaults({"size": "medium"}, defaults={"quantity": 1})  # type: ignore[dict-item]
+
+
+def use_bound_reply_text_blocks(message: bt.Message, handle: bt.MessageHandle,
+                                keyboard: bt.InlineKeyboard) -> None:
+    assert_type(message.prepare_reply_text_blocks(("record A", "record B"), max_chars=50,
+                                                   final_inline_keyboard=keyboard), bt.TextSendBatch)
+    assert_type(handle.prepare_reply_text_blocks(["record A"], max_chars=50, separator=" | ",
+                                                 max_utf8_bytes=80, max_utf16_units=50),
+                bt.TextSendBatch)
+    message.prepare_reply_text_blocks("record", max_chars=50)  # type: ignore[arg-type]

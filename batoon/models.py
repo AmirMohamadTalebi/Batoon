@@ -3533,6 +3533,36 @@ class Message:
             final_inline_keyboard=final_inline_keyboard,
         )
 
+    def prepare_reply_text_blocks(
+        self, blocks: list[str] | tuple[str, ...], *, max_chars: int,
+        separator: str = "\n\n", max_utf8_bytes: int | None = None,
+        max_utf16_units: int | None = None,
+        final_inline_keyboard: InlineKeyboard | None = None,
+    ) -> TextSendBatch:
+        """Prepare a local whole-block reply to this native message.
+
+        For example, three developer-owned product descriptions can remain
+        whole rather than being split across messages. Use pack_text_blocks()
+        with explicit budgets, capture this message's reported chat, topic
+        and reply ID through the existing MessageHandle, and retain any
+        detached final keyboard only for the last part.
+
+        The resulting native batch requires 1..64 nonblank parts.
+        No block is split; separators are present only within packed parts.
+        Preview the prepared parts before choosing whether to send explicitly.
+        No network access, remote lookup, authorization or delivery occurs
+        during preparation.
+        """
+        from .message_handle import MessageHandle
+
+        if type(self) is not Message:
+            raise TypeError("Text block reply requires a native Message.")
+        return MessageHandle.from_message(self).prepare_reply_text_blocks(
+            blocks, max_chars=max_chars, separator=separator,
+            max_utf8_bytes=max_utf8_bytes, max_utf16_units=max_utf16_units,
+            final_inline_keyboard=final_inline_keyboard,
+        )
+
     async def reply_quote(self, text: str, *, quote: str, start: int | None = None,
                           **params: Any) -> Self:
         """Reply to an exact plain-text selection in this ordinary Telegram message.

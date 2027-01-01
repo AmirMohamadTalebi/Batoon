@@ -355,6 +355,39 @@ class MessageHandle:
             final_inline_keyboard=final_inline_keyboard,
         )
 
+    def prepare_reply_text_blocks(
+        self, blocks: list[str] | tuple[str, ...], *, max_chars: int,
+        separator: str = "\n\n", max_utf8_bytes: int | None = None,
+        max_utf16_units: int | None = None,
+        final_inline_keyboard: InlineKeyboard | None = None,
+    ) -> TextSendBatch:
+        """Prepare a saved-message reply from complete developer-owned text blocks.
+
+        Pack consecutive whole blocks with pack_text_blocks() under the
+        explicit budgets; never split a block to make it fit. Separators
+        appear within packed parts, not between separately sent messages.
+        The native batch requires 1..64 parts; an empty, invalid, unfit or
+        over-cap plan raises rather than clipping or splitting records.
+
+        Every part quotes the same saved message in its stored chat and
+        topic. Any native final_inline_keyboard is detached by the existing
+        batch constructor and reserved for the last planned part only.
+        Inspect preview() and explicitly choose whether to send. No send,
+        remote lookup, authorization or automatic retry occurs here.
+        """
+        from .text_block_packing import pack_text_blocks
+        from .text_send_batch import TextSendBatch
+
+        parts = pack_text_blocks(
+            blocks, max_chars=max_chars, separator=separator,
+            max_utf8_bytes=max_utf8_bytes, max_utf16_units=max_utf16_units,
+        )
+        return TextSendBatch(
+            self._bot, chat_id=self.chat_id, texts=parts,
+            thread_id=self.thread_id, reply_to_message_id=self.message_id,
+            final_inline_keyboard=final_inline_keyboard,
+        )
+
     async def reply_media(
         self, kind: Literal["photo", "video", "document"], media: Path | str, *,
         caption: str | None = None, reply_markup: _SendMarkup | None = None,
