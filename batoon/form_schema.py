@@ -1,6 +1,7 @@
 """Pure, bounded completeness validation for ordinary text form fields."""
 from dataclasses import dataclass, field
 from datetime import date
+import re
 from typing import Literal, NoReturn, Self, TypeVar, overload
 
 from .forms import (
@@ -20,6 +21,7 @@ _MAX_SUPPLIED = 64
 _MAX_KEY_BYTES = 128
 _MAX_CONFIG_BYTES = 512 * 1024
 _MAX_RAW_BYTES = 128 * 1024
+_ASCII_CONTROL_KEY = re.compile(r"[\x00-\x1f\x7f]")
 
 
 def _key(value: object) -> tuple[str, int]:
@@ -36,7 +38,7 @@ def _key(value: object) -> tuple[str, int]:
         raise ValueError("Form schema key must contain valid UTF-8 text.")
     if size > _MAX_KEY_BYTES:
         raise ValueError("Form schema key exceeds its UTF-8 byte limit.")
-    if not value.strip() or any(ord(char) < 32 or ord(char) == 127 for char in value):
+    if not value.strip() or _ASCII_CONTROL_KEY.search(value) is not None:
         raise ValueError("Form schema keys must be nonblank text without ASCII control characters.")
     return value, size
 
