@@ -923,6 +923,14 @@ def use_form_email_address() -> None:
     bt.FormField.email_address(trim=1)  # type: ignore[arg-type]
     assert_type(bt.FormSchema({"email": field}), bt.FormSchema)
 
+def use_command_options_snapshot() -> None:
+    config = bt.CommandOptions({"limit": bt.FormField.integer(minimum=1, maximum=10)},
+                               defaults={"limit": 2}, flags=("brief",))
+    snapshot = config.to_dict()
+    restored = assert_type(bt.CommandOptions.from_dict(snapshot), bt.CommandOptions)
+    assert_type(restored.parse(bt.CommandTokens(("--brief",), None)), bt.CommandOptionsResult)
+
+
 def use_command_options(message: bt.Message) -> None:
     parser = bt.CommandOptions({"limit": bt.FormField.integer(minimum=1, maximum=10)}, required=("limit",))
     defaults: dict[str, int] = {"limit": 3}

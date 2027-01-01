@@ -7,6 +7,7 @@ from .command_tokens import CommandTokens
 from .forms import FormField, FormReason
 from .form_schema import FormSchema
 from .form_draft import _canonical
+from .state import _JSONValue
 
 _Rule = FormField[int] | FormField[str]
 _RuleT = TypeVar('_RuleT', bound=_Rule)
@@ -190,6 +191,88 @@ class CommandOptions:
         # canonical defaults are literal values, not command syntax.
         CommandTokens(tuple(str(value) for _, value in canonical), None)
         return tuple(canonical)
+
+    def to_dict(self) -> dict[str, _JSONValue]:
+        """Return fresh version-1 JSON-compatible developer configuration.
+
+        Preserve the configured field, required-name and flag order, the
+        supported FormSchema rule definitions, and explicit canonical default
+        values. A flag-only configuration uses a null schema. This explicit
+        payload contains configured names and defaults, not submitted tokens
+        or parsed answers. No persistence or code execution occurs.
+        """
+        required: list[_JSONValue] = list(self._required)
+        flags: list[_JSONValue] = list(self._flags)
+        defaults: dict[str, _JSONValue] = {name: value for name, value in self._defaults}
+        return {
+            'schema_version': 1,
+            'schema': None if self._schema is None else self._schema.to_dict(),
+            'required': required,
+            'flags': flags,
+            'defaults': defaults,
+        }
+
+    @classmethod
+    def from_dict(cls, payload: object) -> 'CommandOptions':
+        """Restore only the exact version-1 supported configuration shape.
+
+        Rebuild the existing FormSchema factories and call the normal
+        CommandOptions constructor, which applies all option-name, count,
+        required, flag, default compatibility and token-size constraints.
+        This accepts only a caller-owned dictionary, not Python source,
+        shell syntax, arbitrary rule callbacks or file references.
+        """
+        if type(payload) is not dict:
+            raise TypeError('Command options snapshot must be a plain dictionary.')
+        allowed = {'schema_version', 'schema', 'required', 'flags', 'defaults'}
+        if len(payload) != len(allowed):
+            raise ValueError('Command options snapshot requires exactly its supported fields.')
+        record: dict[str, object] = {}
+        for key, value in payload.items():
+            if type(key) is not str:
+                raise TypeError('Command options snapshot keys must be plain strings.')
+            if len(key) > 32 or key not in allowed or len(record) >= len(allowed):
+                raise ValueError('Command options snapshot requires exactly its supported fields.')
+            record[key] = value
+        if record.keys() != allowed:
+            raise ValueError('Command options snapshot requires exactly its supported fields.')
+        version = record['schema_version']
+        if type(version) is not int:
+            raise TypeError('Command options snapshot version must be a plain integer.')
+        if version != 1:
+            raise ValueError('Unsupported command options snapshot version.')
+
+        def names(raw: object) -> tuple[str, ...]:
+            if type(raw) is not list:
+                raise TypeError('Command options snapshot names must be plain lists.')
+            if len(raw) > _MAX_OPTIONS:
+                raise ValueError('Command options snapshot has too many names.')
+            result: list[str] = []
+            for name in raw[:_MAX_OPTIONS + 1]:
+                if type(name) is not str:
+                    raise TypeError('Command options snapshot names must be plain strings.')
+                if len(result) >= _MAX_OPTIONS or not _valid_name(name):
+                    raise ValueError('Command options snapshot has invalid names.')
+                result.append(name)
+            return tuple(result)
+
+        required, flags = names(record['required']), names(record['flags'])
+        raw_defaults = record['defaults']
+        if type(raw_defaults) is not dict:
+            raise TypeError('Command options snapshot defaults must be a plain dictionary.')
+        if len(raw_defaults) > _MAX_OPTIONS:
+            raise ValueError('Command options snapshot has too many defaults.')
+        defaults: dict[str, _Value] = {}
+        for name, value in raw_defaults.items():
+            if type(name) is not str or type(value) not in (str, int):
+                raise TypeError('Command options snapshot defaults require plain names and values.')
+            if len(defaults) >= _MAX_OPTIONS or not _valid_name(name):
+                raise ValueError('Command options snapshot has invalid default names.')
+            defaults[name] = value
+
+        schema = record['schema']
+        fields: dict[str, _Rule] = {} if schema is None else dict(FormSchema.from_dict(schema)._fields)
+        return cls(fields, required=required, defaults=defaults, flags=flags)
 
     def __setstate__(self, state: object) -> None:
         raise TypeError('CommandOptions cannot restore serialized state.')
