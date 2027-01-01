@@ -584,6 +584,14 @@ def use_sender_language_filter(router: bt.Router, message: bt.Message) -> None:
     bt.filters.sender_language("fa", primary="yes")  # type: ignore[arg-type]
 
 
+def use_poll_tally(poll: bt.Poll) -> None:
+    tally = assert_type(poll.reported_tally(), bt.PollTally)
+    assert_type(tally.reported_option_counts, tuple[int, ...])
+    assert_type(tally.reported_total_voter_count, int)
+    assert_type(tally.reported_selection_count, int)
+    assert_type(tally.leading_option_indices, tuple[int, ...])
+
+
 def use_polling_retry_explanation(error: bt.NetworkError | bt.APIError) -> None:
     decision = assert_type(bt.explain_polling_retry(error, failures=1, max_rate_limit_wait=5),
                            bt.PollingRetryDecision)

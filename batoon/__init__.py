@@ -37,7 +37,7 @@ from .models import (
     Animation, Audio, Sticker, Voice, TelegramStickerSet,
     ForwardOrigin, MessageEntity, ReplyQuoteInfo,
     Invoice, PreCheckoutQuery, SuccessfulPayment, Transaction,
-    Contact, Location, Dice, Poll, PollOption, PollAnswer, InlineQuery, ChosenInlineResult, ReactionType, MessageReactionChange, ReactionCount, MessageReactionCounts, MessageGenerationStopped, WebAppData,
+    Contact, Location, Dice, Poll, PollOption, PollTally, PollAnswer, InlineQuery, ChosenInlineResult, ReactionType, MessageReactionChange, ReactionCount, MessageReactionCounts, MessageGenerationStopped, WebAppData,
     ForumTopic, ForumTopicCreated, MediaAttachmentInfo, Message, PhotoSize, Update, UpdateContext, User, UserProfilePhotos, Video, WebhookDeliveryReport, WalletBalance, WalletTransaction, WebhookInfo,
 )
 from .invoices import LabeledPrice
@@ -114,7 +114,7 @@ __all__ = [
     "ForwardOrigin", "MessageEntity", "ReplyQuoteInfo",
     "Invoice", "PreCheckoutQuery", "SuccessfulPayment", "Transaction",
     "BoundState", "ConversationState", "InspectingStateStore", "ConditionalClearStateStore", "MergingTransitionStateStore", "MatchingTransitionStateStore", "MatchingUpdateStateStore", "MatchingClearStateStore", "RevisionedDraft", "RevisionedDraftStateStore", "RevisingDraftStateStore", "PruningTransitionStateStore", "RemovingStateStore", "UpdatingStateStore", "MemoryStateStore", "SQLiteStateStore", "StateStore", "TakenStateData", "TakingTransitionStateStore", "TransitionStateStore",
-    "Contact", "Location", "Dice", "Poll", "PollOption", "PollAnswer", "InlineQuery", "ChosenInlineResult", "InlineArticle", "InlineArticleCatalog", "ReactionType", "MessageReactionChange", "ReactionCount", "MessageReactionCounts", "MessageGenerationStopped", "WebAppData",
+    "Contact", "Location", "Dice", "Poll", "PollOption", "PollTally", "PollAnswer", "InlineQuery", "ChosenInlineResult", "InlineArticle", "InlineArticleCatalog", "ReactionType", "MessageReactionChange", "ReactionCount", "MessageReactionCounts", "MessageGenerationStopped", "WebAppData",
     "PhotoSize", "ReplyKeyboardMarkup", "ReplyKeyboardRemove", "ResponseError", "Router", "RouterCompositionConflict", "RouterIncludeConflict", "SQLiteOffsetStore", "Update", "UpdateContext", "User", "UserProfilePhotos",
     "Video", "WebhookDeliveryReport", "WalletBalance", "WalletTransaction", "WebhookInfo", "filters", "run_polling", "start_polling",
 ]

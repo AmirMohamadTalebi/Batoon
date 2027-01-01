@@ -354,6 +354,51 @@ class PollOption:
     persistent_id: str | None = field(default=None, kw_only=True, repr=False)
 
 
+@dataclass(frozen=True, slots=True, init=False)
+class PollTally:
+    """Count-only arithmetic on a reported poll, not an inferred result.
+
+    The option counts are in original order and selection count is their
+    exact arithmetic sum. The separately reported voter count is retained
+    unchanged, even if the two totals differ. Leading indices are zero-based
+    and include every option tied for the highest positive reported count.
+    All-zero reported counts produce no leading indices because zero may
+    indicate unavailable counts. No winner, correctness, unique voters or
+    percentages are inferred. Repr contains no option content or counts.
+    """
+
+    reported_option_counts: tuple[int, ...] = field(repr=False)
+    reported_total_voter_count: int = field(repr=False)
+    reported_selection_count: int = field(repr=False)
+    leading_option_indices: tuple[int, ...] = field(repr=False)
+
+    def __init__(self) -> None:
+        raise TypeError("Use Poll.reported_tally() to obtain a tally.")
+
+    @classmethod
+    def _create(cls, counts: tuple[int, ...], total: int) -> Self:
+        highest = max(counts)
+        result = object.__new__(cls)
+        object.__setattr__(result, "reported_option_counts", counts)
+        object.__setattr__(result, "reported_total_voter_count", total)
+        object.__setattr__(result, "reported_selection_count", sum(counts))
+        object.__setattr__(result, "leading_option_indices",
+                           tuple(index for index, count in enumerate(counts) if highest > 0 and count == highest))
+        return result
+
+    def __copy__(self) -> Self:
+        return self
+
+    def __deepcopy__(self, memo: object) -> Self:
+        return self
+
+    def __setstate__(self, state: object) -> NoReturn:
+        raise TypeError("Poll tallies cannot be restored.")
+
+    def __reduce_ex__(self, protocol: object) -> NoReturn:
+        raise TypeError("Poll tallies cannot be serialized.")
+
+
 @dataclass(frozen=True, slots=True)
 class Poll:
     """Detached subset of a reported Telegram poll, never a voting authorization."""
@@ -365,6 +410,40 @@ class Poll:
     is_anonymous: bool = field(repr=False)
     type: Literal["regular", "quiz"] = field(repr=False)
     correct_option_ids: tuple[int, ...] | None = field(default=None, kw_only=True, repr=False)
+
+    def reported_tally(self) -> PollTally:
+        """Summarize existing Telegram-reported counts only, without any I/O.
+
+        Use the same local 1–128 options and nonnegative signed-64-bit
+        per-count bounds as the reported model. This is not a validation of
+        unrelated poll metadata and cannot prove completeness, counts'
+        meaning, voter identity or election outcome. No option texts,
+        identifiers or quiz answer metadata are inspected or retained.
+        """
+        if type(self) is not Poll:
+            raise TypeError("Poll tally requires a native Poll object.")
+        try:
+            options, total = self.options, self.total_voter_count
+        except AttributeError:
+            raise ValueError("Poll tally requires initialized count metadata.") from None
+        if type(options) is not tuple or type(total) is not int:
+            raise TypeError("Poll tally requires a native option tuple and integer total.")
+        if not 1 <= len(options) <= 128 or not 0 <= total < 2**63:
+            raise ValueError("Poll tally count metadata is outside its reported bounds.")
+        counts: list[int] = []
+        for option in options:
+            if type(option) is not PollOption:
+                raise TypeError("Poll tally requires native PollOption objects.")
+            try:
+                count = option.voter_count
+            except AttributeError:
+                raise ValueError("Poll tally requires initialized count metadata.") from None
+            if type(count) is not int:
+                raise TypeError("Poll tally requires plain integer option counts.")
+            if not 0 <= count < 2**63:
+                raise ValueError("Poll tally option count is outside its reported bounds.")
+            counts.append(count)
+        return PollTally._create(tuple(counts), total)
 
     @classmethod
     def _from_optional_dict(cls, data: object) -> Self | None:
