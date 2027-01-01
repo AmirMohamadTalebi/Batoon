@@ -19,6 +19,16 @@ _MAX_OPTIONS = 32
 _MAX_ALIASES = 32
 
 
+def _usage_labels() -> dict[str, str]:
+    """Shared broad literal help hints for native form field kinds."""
+    return {
+        'integer': 'INTEGER', 'text': 'TEXT', 'choice': 'CHOICE',
+        'iso_date': 'YYYY-MM-DD', 'fixed_decimal': 'DECIMAL',
+        'phone_number': 'PHONE', 'clock_time': 'HH:MM',
+        'email_address': 'EMAIL', 'duration_minutes': 'MINUTES|H:MM',
+    }
+
+
 def _valid_name(name: object) -> bool:
     return (type(name) is str and 1 <= len(name) <= 32 and name.isascii()
             and name[0].isalpha() and all(char.isalnum() or char in '_-' for char in name))
@@ -246,12 +256,7 @@ class CommandOptions:
             [--size <CHOICE>] (default configured)
             [--brief]
         """
-        labels = {
-            'integer': 'INTEGER', 'text': 'TEXT', 'choice': 'CHOICE',
-            'iso_date': 'YYYY-MM-DD', 'fixed_decimal': 'DECIMAL',
-            'phone_number': 'PHONE', 'clock_time': 'HH:MM',
-            'email_address': 'EMAIL', 'duration_minutes': 'MINUTES|H:MM',
-        }
+        labels = _usage_labels()
         required = set(self._required)
         defaulted = {name for name, _ in self._defaults}
         aliases: dict[str, list[str]] = {}

@@ -6,7 +6,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Literal, Self, TypeVar, overload
 
-from .command_options import CommandOptionsResult
+from .command_options import CommandOptionsResult, _usage_labels
 from .command_tokens import CommandTokens
 from .form_draft import _canonical
 from .form_schema import FormSchema, _key
@@ -123,6 +123,33 @@ class CommandArguments:
         # configured value as a quoted command or allowing arbitrary adapters.
         CommandTokens(tuple(str(value) for _, value in validated), None)
         return tuple(validated)
+
+    def usage(self) -> str:
+        """Render literal positional help from developer-owned configuration.
+
+        Fields appear in configured order. Required positions are annotated;
+        trailing positions with explicit defaults have square brackets and
+        a default-configured note. Hints are broad input types shared with
+        CommandOptions.usage(), not complete validation rules. Field names
+        containing characters other than letters, numbers, underscore or
+        hyphen use quoted string representation for unambiguous display.
+
+        No command name, actual default values or choice literals are
+        included. The result is display text, not executable command syntax.
+        The caller chooses localization and how to present it.
+        """
+        labels = _usage_labels()
+        entries = self._schema._fields
+        required = len(entries) - len(self._defaults)
+        lines: list[str] = []
+        for index, (key, rule) in enumerate(entries):
+            label = key if all(char.isalnum() or char in "_-" for char in key) else repr(key)
+            hint = f"<{label}:{labels[rule._kind]}>"
+            if index < required:
+                lines.append(hint + " (required)")
+            else:
+                lines.append("[" + hint + "] (default configured)")
+        return "\n".join(lines)
 
     def to_dict(self) -> dict[str, _JSONValue]:
         """Return fresh version-1 JSON-compatible developer configuration.
