@@ -1,6 +1,7 @@
 include LICENSE
 include requirements-types.txt tests/typing/consumer.py
 include tests/guide_fixture.py tests/fixtures/guide_examples.json
+include tests/fixtures/offline_file_scenario.py
 prune build
 prune dist
 prune site
