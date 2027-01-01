@@ -36,6 +36,14 @@ def _id(value: object) -> int:
     return value
 
 
+def _time_ms(value: object) -> int:
+    if type(value) is not int:
+        raise TypeError("Album timing requires plain integer milliseconds.")
+    if not 0 <= value < 2**63:
+        raise ValueError("Album timing requires nonnegative signed 64-bit milliseconds.")
+    return value
+
+
 def _limit(value: object, maximum: int) -> int:
     if type(value) is not int:
         raise TypeError("Buffer limits must be exact integers.")
@@ -137,8 +145,9 @@ class MediaGroupBuffer:
     """Collect explicitly selected reported photo/video IDs in local arrival order.
 
     Use one buffer per trusted bot/account scope, from one synchronous caller
-    context. No thread/process coordination, timing or album completion policy
-    is provided. IDs are untrusted metadata, not proof of identity, permission,
+    context. Optional caller-supplied timestamps enable a local quiet-group
+    preview; no internal clock, timer or album completion policy is provided.
+    IDs are untrusted metadata, not proof of identity, permission,
     file availability or album completeness. No network or file I/O occurs.
 
     Group/file strings are capped at 128/1024 code points respectively (512/4096
@@ -148,7 +157,8 @@ class MediaGroupBuffer:
     are retained. The caller chooses when to take or discard a group.
     """
 
-    __slots__ = ("_groups", "_max_groups", "_max_items_per_group", "_max_utf8_bytes", "_bytes")
+    __slots__ = ("_groups", "_max_groups", "_max_items_per_group", "_max_utf8_bytes",
+                 "_bytes", "_timed_groups", "_last_timed")
 
     def __init__(
         self, *, max_groups: int = 128, max_items_per_group: int = 16,
@@ -166,6 +176,8 @@ class MediaGroupBuffer:
         self._max_utf8_bytes = byte_limit
         self._groups: dict[tuple[int, str], dict[int, tuple[MediaGroupItem, int]]] = {}
         self._bytes = 0
+        self._timed_groups: dict[tuple[int, str], int] = {}
+        self._last_timed: int | None = None
 
     def __copy__(self) -> MediaGroupBuffer:
         raise TypeError("Album buffers cannot be copied.")
@@ -187,6 +199,7 @@ class MediaGroupBuffer:
 
     def collect(
         self, message: Message, *, attachment: PhotoSize | Video,
+        received_at_ms: int | None = None,
     ) -> Literal["added", "duplicate"]:
         """Retain a selected file ID also reported by this message's typed inventory.
 
@@ -194,7 +207,17 @@ class MediaGroupBuffer:
         message.video. A valid duplicate within the current group keeps the
         first selection; malformed inputs are rejected even on duplicates.
         BufferError indicates capacity, without eviction or partial insertion.
+
+        Optionally provide nonnegative integer milliseconds from your own
+        consistent monotonic clock. Timed input cannot precede the last
+        accepted timed addition to this buffer. Only a successful addition
+        changes the group's last-arrival timestamp; duplicates and rejections
+        leave timing untouched. An untimed addition makes that group's
+        last-arrival time unknown until another timed addition.
         """
+        timestamp = None if received_at_ms is None else _time_ms(received_at_ms)
+        if timestamp is not None and self._last_timed is not None and timestamp < self._last_timed:
+            raise ValueError("Album timing cannot precede the last accepted timed addition.")
         if type(message) is not Message or type(message.raw) is not dict:
             raise TypeError("A native message with ordinary raw metadata is required.")
         if type(message.chat) is not Chat:
@@ -246,6 +269,11 @@ class MediaGroupBuffer:
         else:
             existing[message_id] = (item, charge)
         self._bytes += charge
+        if timestamp is None:
+            self._timed_groups.pop(key, None)
+        else:
+            self._timed_groups[key] = timestamp
+            self._last_timed = timestamp
         return "added"
 
     def pending_groups(self) -> tuple[MediaGroupSummary, ...]:
@@ -259,6 +287,38 @@ class MediaGroupBuffer:
         """
         result: list[MediaGroupSummary] = []
         for (chat_id, group_id), entries in self._groups.items():
+            photos = sum(item.kind == "photo" for item, _ in entries.values())
+            result.append(MediaGroupSummary._create(chat_id, group_id, photos, len(entries) - photos))
+        return tuple(result)
+
+    def quiet_groups(
+        self, *, now_ms: int, quiet_ms: int, minimum_items: int = 2,
+    ) -> tuple[MediaGroupSummary, ...]:
+        """Preview timestamped groups with no accepted addition within a local interval.
+
+        Supply now_ms from the same caller-owned monotonic clock as collection,
+        not the reported message date. Both times are nonnegative integer
+        milliseconds; now_ms cannot precede the last accepted timed addition.
+        A group qualifies when now_ms minus its last accepted timed arrival is
+        at least quiet_ms and its retained item count is at least minimum_items
+        (1–128). Zero quiet_ms is an immediate local preview. Untimed/unknown
+        groups are excluded. Preserve first-accepted group order.
+
+        Partial takes do not change last arrival; removing the entire group
+        removes its timing. This method reads only local retained metadata:
+        no clock, timer, network, mutation or proof that a provider album is
+        complete. Later arrivals remain possible and caller chooses all actions.
+        """
+        now = _time_ms(now_ms)
+        quiet = _time_ms(quiet_ms)
+        minimum = _limit(minimum_items, 128)
+        if self._last_timed is not None and now < self._last_timed:
+            raise ValueError("Album timing cannot precede the last accepted timed addition.")
+        result: list[MediaGroupSummary] = []
+        for (chat_id, group_id), entries in self._groups.items():
+            arrival = self._timed_groups.get((chat_id, group_id))
+            if arrival is None or now - arrival < quiet or len(entries) < minimum:
+                continue
             photos = sum(item.kind == "photo" for item, _ in entries.values())
             result.append(MediaGroupSummary._create(chat_id, group_id, photos, len(entries) - photos))
         return tuple(result)
@@ -412,6 +472,7 @@ class MediaGroupBuffer:
             self._groups[key] = remaining
         else:
             del self._groups[key]
+            self._timed_groups.pop(key, None)
         self._bytes -= charge
         return result
 
@@ -424,6 +485,7 @@ class MediaGroupBuffer:
         result = tuple(item for item, _ in entries.values())
         charge = sum(size for _, size in entries.values())
         del self._groups[key]
+        self._timed_groups.pop(key, None)
         self._bytes -= charge
         return result
 
@@ -435,5 +497,6 @@ class MediaGroupBuffer:
             return 0
         charge = sum(size for _, size in entries.values())
         del self._groups[key]
+        self._timed_groups.pop(key, None)
         self._bytes -= charge
         return len(entries)

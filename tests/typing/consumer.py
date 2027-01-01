@@ -757,6 +757,12 @@ def use_media_group_buffer(message: bt.Message) -> None:
     assert_type(buffer.clear(chat_id=42, media_group_id="example"), int)
 
 
+def use_quiet_album_groups(buffer: bt.MediaGroupBuffer, message: bt.Message, photo: bt.PhotoSize) -> None:
+    from typing import Literal
+    assert_type(buffer.collect(message, attachment=photo, received_at_ms=100), Literal["added", "duplicate"])
+    assert_type(buffer.quiet_groups(now_ms=1000, quiet_ms=750, minimum_items=2), tuple[bt.MediaGroupSummary, ...])
+    buffer.quiet_groups(now_ms="1000", quiet_ms=750)  # type: ignore[arg-type]
+
 def use_pending_album_groups(buffer: bt.MediaGroupBuffer) -> None:
     summaries = assert_type(buffer.pending_groups(), tuple[bt.MediaGroupSummary, ...])
     for group in summaries:
