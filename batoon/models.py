@@ -299,6 +299,14 @@ class Contact:
 
 
 @dataclass(frozen=True, slots=True)
+class LocationPointDistance:
+    """Index and approximate spherical distance to an explicit static point."""
+
+    index: int
+    distance_meters: float = field(repr=False)
+
+
+@dataclass(frozen=True, slots=True)
 class Location:
     """Reported shared point and optional Telegram metadata; no tracking or I/O."""
     latitude: float = field(repr=False)
@@ -334,6 +342,46 @@ class Location:
         half = math.hypot(math.sin(math.radians(latitude - lat1) / 2), shared * math.sin(delta_lon))
         other = math.hypot(math.sin(math.radians(latitude + lat1) / 2), shared * math.cos(delta_lon))
         return 12_742_000.0 * math.atan2(half, other)
+
+    def rank_points(
+        self, points: list[tuple[float, float]] | tuple[tuple[float, float], ...], *,
+        limit: int | None = None,
+    ) -> tuple[LocationPointDistance, ...]:
+        """Rank explicit developer-owned static points by approximate distance.
+
+        Accept 1–128 plain latitude/longitude tuples in a plain list or
+        tuple. Validate every point with distance_meters_to() before any
+        result is returned, including points omitted by the optional limit.
+        Return zero-based indices and approximate spherical meters, sorted
+        by computed distance then input index for exact computed ties.
+        The optional plain integer limit is 1–128; a limit above the point
+        count returns all points. Results retain no coordinates or labels,
+        and accuracy metadata is ignored. No current location is inferred;
+        no road-distance estimate, routing, tracking or I/O occurs. Distances
+        are not a precision or availability guarantee.
+        """
+        if type(self) is not Location:
+            raise TypeError("Point ranking requires a native Location.")
+        if limit is not None:
+            if type(limit) is not int:
+                raise TypeError("Point ranking limit must be an integer or None.")
+            if not 1 <= limit <= 128:
+                raise ValueError("Point ranking limit must be between 1 and 128.")
+        if type(points) not in (list, tuple):
+            raise TypeError("Point ranking requires a plain list or tuple of coordinate pairs.")
+        if not 1 <= len(points) <= 128:
+            raise ValueError("Point ranking requires between 1 and 128 points.")
+        snapshot = tuple(points[:129])
+        if not 1 <= len(snapshot) <= 128:
+            raise ValueError("Point ranking requires between 1 and 128 points.")
+        ranked: list[LocationPointDistance] = []
+        for index, point in enumerate(snapshot):
+            if type(point) is not tuple or len(point) != 2:
+                raise TypeError("Point ranking requires plain latitude/longitude pairs.")
+            distance = Location.distance_meters_to(self, point[0], point[1])
+            ranked.append(LocationPointDistance(index, distance))
+        ranked.sort(key=lambda record: (record.distance_meters, record.index))
+        return tuple(ranked[:limit])
 
 
 @dataclass(frozen=True, slots=True)

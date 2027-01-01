@@ -584,6 +584,14 @@ def use_sender_language_filter(router: bt.Router, message: bt.Message) -> None:
     bt.filters.sender_language("fa", primary="yes")  # type: ignore[arg-type]
 
 
+def use_location_point_ranking(origin: bt.Location) -> None:
+    result = assert_type(origin.rank_points([(0.0, 0.1), (0.0, 0.2)], limit=1),
+                         tuple[bt.LocationPointDistance, ...])
+    assert_type(result[0].index, int)
+    assert_type(result[0].distance_meters, float)
+    origin.rank_points([(0.0, 0.1)], limit="2")  # type: ignore[arg-type]
+
+
 def use_poll_tally(poll: bt.Poll) -> None:
     tally = assert_type(poll.reported_tally(), bt.PollTally)
     assert_type(tally.reported_option_counts, tuple[int, ...])
