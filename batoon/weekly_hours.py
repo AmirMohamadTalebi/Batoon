@@ -162,6 +162,41 @@ class WeeklyHours:
         next_minute = boundaries[index][0] if index < len(boundaries) else boundaries[0][0] + _WEEK_MINUTES
         return WeeklyHoursStatus._create(is_open, next_minute - position)
 
+    def open_windows(self, *, weekday: int) -> tuple[tuple[int, int], ...]:
+        """Return merged nominal opening windows clipped to one weekday.
+
+        Weekday is an explicit integer 0 (Monday) through 6 (Sunday).
+        Each pair is half-open and measured in minutes from the start of
+        that day. The exclusive end may be 1440 (the day boundary, not an
+        accepted HH:MM input). Include overnight carry-in, and merge
+        overlapping or touching windows. A closed day returns (), and an
+        entirely open day returns ((0, 1440),).
+
+        This displays the configured repeating weekly schedule only, not
+        actual opening status, real elapsed time, timezone or availability.
+        No clock lookup, booking, state change or I/O occurs.
+        """
+        day = _weekday(weekday)
+        boundaries = self._boundaries
+        if not boundaries:
+            return ((0, _DAY_MINUTES),) if self._always_open else ()
+        start = day * _DAY_MINUTES
+        end = start + _DAY_MINUTES
+        index = bisect_right(boundaries, (start, True))
+        open_start: int | None = start if boundaries[index - 1][1] else None
+        windows: list[tuple[int, int]] = []
+        for position, is_open in boundaries[index:]:
+            if position >= end:
+                break
+            if is_open:
+                open_start = position
+            elif open_start is not None:
+                windows.append((open_start - start, position - start))
+                open_start = None
+        if open_start is not None:
+            windows.append((open_start - start, _DAY_MINUTES))
+        return tuple(windows)
+
     def __copy__(self) -> Self:
         return self
 
