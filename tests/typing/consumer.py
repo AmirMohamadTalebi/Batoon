@@ -1626,3 +1626,11 @@ def use_router_check_composition(first: bt.Router, second: bt.Router) -> None:
         assert_type(item.right_section, int)
         assert_type(item.conflict, bt.RouterIncludeConflict)
     bt.Router.check_composition(first, "other")  # type: ignore[arg-type]
+
+
+def use_inline_article_catalog(article: bt.InlineArticle) -> None:
+    catalog = assert_type(bt.InlineArticleCatalog((article,), keywords={"id": ("alias",)}),
+                          bt.InlineArticleCatalog)
+    assert_type(catalog.search("alias", limit=5), tuple[bt.InlineArticle, ...])
+    catalog.search(1)  # type: ignore[arg-type]
+    bt.InlineArticleCatalog((article,), keywords={"id": ["alias"]})  # type: ignore[dict-item]

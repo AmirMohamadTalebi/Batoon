@@ -16,6 +16,7 @@ from .inline_multi_select import InlineMultiSelect, InlineMultiSelectCallbackSte
 from .inline_choice_pager import InlineChoicePage, InlineChoicePager, InlineChoiceClick, InlineChoicePagerBinding
 from .inline_menu_binding import InlineMenuBinding, InlineMenuResult
 from .inline_article import InlineArticle
+from .inline_article_catalog import InlineArticleCatalog
 from .prompt_binding import PromptBinding, PromptResult
 from .callback_acknowledgement import CallbackAcknowledgement, CallbackAcknowledgementPhase
 from .web_app_json import WebAppJSONResult
@@ -113,7 +114,7 @@ __all__ = [
     "ForwardOrigin", "MessageEntity", "ReplyQuoteInfo",
     "Invoice", "PreCheckoutQuery", "SuccessfulPayment", "Transaction",
     "BoundState", "ConversationState", "InspectingStateStore", "ConditionalClearStateStore", "MergingTransitionStateStore", "MatchingTransitionStateStore", "MatchingUpdateStateStore", "MatchingClearStateStore", "RevisionedDraft", "RevisionedDraftStateStore", "RevisingDraftStateStore", "PruningTransitionStateStore", "RemovingStateStore", "UpdatingStateStore", "MemoryStateStore", "SQLiteStateStore", "StateStore", "TakenStateData", "TakingTransitionStateStore", "TransitionStateStore",
-    "Contact", "Location", "Dice", "Poll", "PollOption", "PollAnswer", "InlineQuery", "ChosenInlineResult", "InlineArticle", "ReactionType", "MessageReactionChange", "ReactionCount", "MessageReactionCounts", "MessageGenerationStopped", "WebAppData",
+    "Contact", "Location", "Dice", "Poll", "PollOption", "PollAnswer", "InlineQuery", "ChosenInlineResult", "InlineArticle", "InlineArticleCatalog", "ReactionType", "MessageReactionChange", "ReactionCount", "MessageReactionCounts", "MessageGenerationStopped", "WebAppData",
     "PhotoSize", "ReplyKeyboardMarkup", "ReplyKeyboardRemove", "ResponseError", "Router", "RouterCompositionConflict", "RouterIncludeConflict", "SQLiteOffsetStore", "Update", "UpdateContext", "User", "UserProfilePhotos",
     "Video", "WebhookDeliveryReport", "WalletBalance", "WalletTransaction", "WebhookInfo", "filters", "run_polling", "start_polling",
 ]
