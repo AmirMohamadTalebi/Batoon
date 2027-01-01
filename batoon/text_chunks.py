@@ -1,5 +1,8 @@
 """Pure, bounded splitting of plain text, independent of the Bot API."""
 
+from collections import deque
+
+_MAX_NONBLANK_PARTS = 64
 _MAX_INPUT_CHARS = 65536
 _MAX_INPUT_BYTES = 256 * 1024
 _MAX_CHUNKS = 4096
@@ -143,3 +146,86 @@ def split_text(
         chunks.append(text[start:end])
         start = end
     return tuple(chunks)
+
+
+def _nonblank_partition(
+    text: str, *, max_chars: int, max_utf8_bytes: int | None, max_utf16_units: int | None,
+) -> tuple[str, ...] | None:
+    """Find a bounded lossless sendable partition of already validated text.
+
+    For each end, a sliding window gives the smallest feasible start under
+    every Unicode budget. The most recent non-whitespace character gives
+    the largest start that makes the part nonblank. Both bounds move only
+    forward. A monotonic deque keeps the least number of prior parts in
+    that interval, yielding a minimum-count partition in O(n) time and
+    O(n) storage, capped at the existing 65,536-character input limit.
+    """
+    if not text.strip():
+        return None
+
+    def widths(char: str) -> tuple[int, int]:
+        scalar = ord(char)
+        return (1 if scalar <= 0x7F else 2 if scalar <= 0x7FF else 3 if scalar <= 0xFFFF else 4,
+                1 if scalar <= 0xFFFF else 2)
+
+    fixed_window: int | None = None
+    if type(text) is str:
+        if max_utf8_bytes is None and max_utf16_units is None:
+            fixed_window = max_chars
+        elif text.isascii():
+            # For ASCII each code point uses one byte and one UTF-16 unit.
+            fixed_window = max_chars
+            if max_utf8_bytes is not None:
+                fixed_window = min(fixed_window, max_utf8_bytes)
+            if max_utf16_units is not None:
+                fixed_window = min(fixed_window, max_utf16_units)
+
+    length = len(text)
+    unreachable = _MAX_NONBLANK_PARTS + 1
+    counts = [unreachable] * (length + 1)
+    previous = [-1] * (length + 1)
+    counts[0] = 0
+    eligible: deque[int] = deque()
+    left = next_candidate = used_bytes = used_units = 0
+    for end, char in enumerate(text, 1):
+        if fixed_window is not None:
+            # No width accounting is needed when the viable left boundary
+            # depends only on the exact number of code points.
+            left = end - fixed_window if end > fixed_window else 0
+        else:
+            byte_width, unit_width = widths(char)
+            used_bytes += byte_width
+            used_units += unit_width
+            while (end - left > max_chars
+                   or (max_utf8_bytes is not None and used_bytes > max_utf8_bytes)
+                   or (max_utf16_units is not None and used_units > max_utf16_units)):
+                byte_width, unit_width = widths(text[left])
+                used_bytes -= byte_width
+                used_units -= unit_width
+                left += 1
+        # Each possible start is added once when a new nonblank character
+        # makes it eligible. Equal-cost ties use the later cut.
+        if not char.isspace():
+            while next_candidate < end:
+                candidate = next_candidate
+                next_candidate += 1
+                if candidate < left or counts[candidate] >= _MAX_NONBLANK_PARTS:
+                    continue
+                while eligible and counts[eligible[-1]] >= counts[candidate]:
+                    eligible.pop()
+                eligible.append(candidate)
+        while eligible and eligible[0] < left:
+            eligible.popleft()
+        if eligible:
+            start = eligible[0]
+            counts[end] = counts[start] + 1
+            previous[end] = start
+    if counts[length] > _MAX_NONBLANK_PARTS:
+        return None
+    parts: list[str] = []
+    end = length
+    while end:
+        start = previous[end]
+        parts.append(text[start:end])
+        end = start
+    return tuple(reversed(parts))

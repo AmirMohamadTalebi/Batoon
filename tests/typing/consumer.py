@@ -519,6 +519,9 @@ def use_formatted_text_join() -> None:
     assert_type(bt.FormattedText.join([title, content], separator="\n"), bt.FormattedText)
     assert_type(bt.FormattedText.join((title, content), separator=""), bt.FormattedText)
     bt.FormattedText.join(["text"])  # type: ignore[list-item]
+    assert_type(title.split(max_utf16_units=3), tuple[bt.FormattedText, ...])
+    assert_type(content.split(max_chars=3, max_utf8_bytes=10), tuple[bt.FormattedText, ...])
+    title.split(max_utf16_units="3")  # type: ignore[arg-type]
 
 
 async def use_formatted_text(bot: bt.Bot) -> None:

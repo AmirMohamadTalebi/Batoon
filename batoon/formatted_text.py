@@ -3,6 +3,8 @@
 from dataclasses import dataclass, field
 from typing import Literal, NoReturn, Self
 
+from .text_chunks import _MAX_NONBLANK_PARTS, _nonblank_partition, split_text
+
 _TextStyle = Literal["bold", "italic", "underline", "strikethrough", "code"]
 _STYLES = ("bold", "italic", "underline", "strikethrough", "code")
 _MAX_UTF16_UNITS = 4096
@@ -227,6 +229,79 @@ class FormattedText:
         object.__setattr__(result, "utf16_units", offset)
         object.__setattr__(result, "_spans", tuple(spans))
         return result
+
+    def split(
+        self, *, max_utf16_units: int = 1024, max_chars: int | None = None,
+        max_utf8_bytes: int | None = None,
+    ) -> tuple["FormattedText", ...]:
+        """Split an existing native literal text into smaller formatted sections.
+
+        Return 1..64 fresh, nonblank native fragments under every supplied
+        budget. The UTF-16 budget defaults to 1024 units and accepts
+        1..4096; optional positive plain-integer code-point and UTF-8 budgets
+        have the same meaning as split_text() (None means no extra limit).
+
+        Preserve the preferred ordinary split_text() partition if it has no
+        blank sections and fits the fragment count. Otherwise, use the same
+        bounded lossless nonblank partition as native plain-text batches.
+        Reject if no such partition exists, without clipping or trimming.
+        Concatenating the literal texts exactly reproduces the original text.
+
+        Slice each original style at scalar-aligned cuts and rebase offsets
+        in UTF-16 units; distinct spans remain distinct. Rejoining fragments
+        may retain additional span boundaries where a style was split and
+        therefore can exceed the normal join span limit.
+        This is local preparation only: no markup interpretation, grapheme
+        preservation, platform acceptance guarantee or sending.
+        """
+        if type(max_utf16_units) is not int:
+            raise TypeError("Formatted text limit must be a plain integer.")
+        if not 1 <= max_utf16_units <= _MAX_UTF16_UNITS:
+            raise ValueError("Formatted text limit must be between 1 and 4096 UTF-16 units.")
+        # The existing composition path validates native text and scalar-aligned
+        # spans and yields a fresh immutable source snapshot.
+        source = FormattedText.join([self], separator="")
+        chars = _MAX_UTF16_UNITS if max_chars is None else max_chars
+        parts = split_text(source.text, max_chars=chars, max_utf8_bytes=max_utf8_bytes,
+                           max_utf16_units=max_utf16_units)
+        if len(parts) > _MAX_NONBLANK_PARTS or any(not part.strip() for part in parts):
+            balanced = _nonblank_partition(
+                source.text, max_chars=chars, max_utf8_bytes=max_utf8_bytes,
+                max_utf16_units=max_utf16_units,
+            )
+            if balanced is None:
+                raise ValueError("Formatted text cannot fit into at most 64 nonblank fragments.")
+            parts = balanced
+        results: list[FormattedText] = []
+        chunk_start = 0
+        first_span = 0
+        # Each original span is considered only while it overlaps a chunk.
+        # Input is validated already and cuts are scalar-aligned.
+        for part in parts:
+            units = _part_units(part, None)
+            chunk_end = chunk_start + units
+            fragment_spans: list[tuple[_TextStyle, int, int]] = []
+            index = first_span
+            while index < len(source._spans):
+                style, offset, length = source._spans[index]
+                if offset >= chunk_end:
+                    break
+                span_end = offset + length
+                begin = max(offset, chunk_start)
+                end = min(span_end, chunk_end)
+                if begin < end:
+                    fragment_spans.append((style, begin - chunk_start, end - begin))
+                if span_end > chunk_end:
+                    break
+                index += 1
+            first_span = index
+            result = object.__new__(FormattedText)
+            object.__setattr__(result, "text", part)
+            object.__setattr__(result, "utf16_units", units)
+            object.__setattr__(result, "_spans", tuple(fragment_spans))
+            results.append(result)
+            chunk_start = chunk_end
+        return tuple(results)
 
     @property
     def entities(self) -> list[dict[str, str | int]]:
