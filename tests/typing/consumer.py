@@ -1609,3 +1609,13 @@ def use_pack_text_blocks() -> None:
                                     max_utf8_bytes=32), tuple[str, ...])
     bt.pack_text_blocks("not a block list", max_chars=32)  # type: ignore[arg-type]
     bt.pack_text_blocks(["item A"], max_chars="32")  # type: ignore[arg-type]
+
+
+def use_router_check_composition(first: bt.Router, second: bt.Router) -> None:
+    report = assert_type(bt.Router.check_composition(first, second),
+                         tuple[bt.RouterCompositionConflict, ...])
+    for item in report:
+        assert_type(item.left_section, int)
+        assert_type(item.right_section, int)
+        assert_type(item.conflict, bt.RouterIncludeConflict)
+    bt.Router.check_composition(first, "other")  # type: ignore[arg-type]

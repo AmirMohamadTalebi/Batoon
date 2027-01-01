@@ -65,7 +65,7 @@ from .command_arguments import CommandArguments, CommandArgumentsResult
 from .offset_store import AdvancingOffsetStore, OffsetCheckpoint, SQLiteOffsetStore
 from .project_stores import ProjectStores
 from .route_manifest import CallbackLane, CallbackRouteExplanation, CommandRoute, CommandRouteExplanation, KeyboardRouteIssue, KeyboardRouteReport, MessageLane, RouteCommandChange, RouteCommandDiff, RouteManifest, RouteSummary
-from .router import MessageRoute, MessageRouteExplanation, OffsetStore, PollingRetryDecision, Router, RouterIncludeConflict, explain_polling_retry, run_polling, start_polling
+from .router import MessageRoute, MessageRouteExplanation, OffsetStore, PollingRetryDecision, Router, RouterCompositionConflict, RouterIncludeConflict, explain_polling_retry, run_polling, start_polling
 from .sqlite_state import SQLiteStateStore
 from .state import BoundState, ConversationState, InspectingStateStore, ConditionalClearStateStore, MergingTransitionStateStore, MatchingTransitionStateStore, MatchingUpdateStateStore, MatchingClearStateStore, RevisionedDraft, RevisionedDraftStateStore, RevisingDraftStateStore, PruningTransitionStateStore, RemovingStateStore, UpdatingStateStore, MemoryStateStore, StateStore, TakenStateData, TakingTransitionStateStore, TransitionStateStore
 
@@ -114,6 +114,6 @@ __all__ = [
     "Invoice", "PreCheckoutQuery", "SuccessfulPayment", "Transaction",
     "BoundState", "ConversationState", "InspectingStateStore", "ConditionalClearStateStore", "MergingTransitionStateStore", "MatchingTransitionStateStore", "MatchingUpdateStateStore", "MatchingClearStateStore", "RevisionedDraft", "RevisionedDraftStateStore", "RevisingDraftStateStore", "PruningTransitionStateStore", "RemovingStateStore", "UpdatingStateStore", "MemoryStateStore", "SQLiteStateStore", "StateStore", "TakenStateData", "TakingTransitionStateStore", "TransitionStateStore",
     "Contact", "Location", "Dice", "Poll", "PollOption", "PollAnswer", "InlineQuery", "ChosenInlineResult", "InlineArticle", "ReactionType", "MessageReactionChange", "ReactionCount", "MessageReactionCounts", "MessageGenerationStopped", "WebAppData",
-    "PhotoSize", "ReplyKeyboardMarkup", "ReplyKeyboardRemove", "ResponseError", "Router", "RouterIncludeConflict", "SQLiteOffsetStore", "Update", "UpdateContext", "User", "UserProfilePhotos",
+    "PhotoSize", "ReplyKeyboardMarkup", "ReplyKeyboardRemove", "ResponseError", "Router", "RouterCompositionConflict", "RouterIncludeConflict", "SQLiteOffsetStore", "Update", "UpdateContext", "User", "UserProfilePhotos",
     "Video", "WebhookDeliveryReport", "WalletBalance", "WalletTransaction", "WebhookInfo", "filters", "run_polling", "start_polling",
 ]

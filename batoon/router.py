@@ -308,6 +308,15 @@ class RouterIncludeConflict:
     command_names: tuple[str, ...] | None = field(default=None, repr=False)
 
 
+@dataclass(frozen=True, slots=True)
+class RouterCompositionConflict:
+    """One pair of conflicting input sections, with 1-based positions."""
+
+    left_section: int
+    right_section: int
+    conflict: RouterIncludeConflict
+
+
 def _include_error_message(conflict: RouterIncludeConflict) -> str:
     kind = conflict.kind
     if kind == "self":
@@ -494,6 +503,45 @@ class Router:
         for section in sections:
             combined.include_router(section)
         return combined
+
+    @staticmethod
+    def check_composition(
+        *sections: "Router", include_command_names: bool = False,
+    ) -> tuple[RouterCompositionConflict, ...]:
+        """Preview every pairwise conflict between up to 32 configured routers.
+
+        Validate the complete input first, then report conflicts in increasing
+        1-based section-pair order and the same order within a pair as
+        include_conflicts(). Passing the very same Router in two positions
+        reports a self conflict for that pair. Distinct routers sharing
+        nested sources report the existing source conflict and any other
+        collisions. An empty or conflict-free composition returns ().
+
+        Only counts and section indices are reported by default; optionally
+        include sorted conflicting command names exactly as include_conflicts()
+        does. Callback data and group names are never exposed. The number of
+        pairs is bounded (at most 496); command-name details, if requested,
+        reflect the existing configured sets. No copying, mutation, handler
+        or filter invocation, dispatch, authorization or I/O occurs. This
+        previews the present configuration, not future modifications.
+        """
+        if type(include_command_names) is not bool:
+            raise TypeError("include_command_names must be a boolean.")
+        if len(sections) > 32:
+            raise ValueError("Router composition check accepts at most 32 sections.")
+        if any(not isinstance(section, Router) for section in sections):
+            raise TypeError("Router composition check expects Router sections.")
+        conflicts: list[RouterCompositionConflict] = []
+        for left_index, left in enumerate(sections, 1):
+            for right_index in range(left_index + 1, len(sections) + 1):
+                right = sections[right_index - 1]
+                conflicts.extend(
+                    RouterCompositionConflict(left_index, right_index, conflict)
+                    for conflict in Router._iter_include_conflicts(
+                        left, right, include_command_names=include_command_names,
+                    )
+                )
+        return tuple(conflicts)
 
     def include_conflicts(
         self, other: "Router", *, include_command_names: bool = False,
