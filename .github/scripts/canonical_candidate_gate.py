@@ -26,6 +26,7 @@ SHA = re.compile(r"[0-9a-f]{40}")
 DIGEST = re.compile(r"[0-9a-f]{64}")
 BETA = re.compile(r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}b[1-9][0-9]*")
 FIRST_STABLE_VERSION = "1.0.2"
+NEXT_STABLE_VERSION = "1.0.3"
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -47,8 +48,8 @@ def exact_candidate_version(version):
     # milestone; this syntactic guard does not count SDK changes or accept
     # arbitrary stable versions. The held 1.0.0 and 1.0.1 tags are not admitted here.
     # All existing canonical beta rules remain.
-    require(type(version) is str and (BETA.fullmatch(version) or version == FIRST_STABLE_VERSION),
-            "Expected an exact canonical beta or first stable 1.0.2 version.")
+    require(type(version) is str and (BETA.fullmatch(version) or version in (FIRST_STABLE_VERSION, NEXT_STABLE_VERSION)),
+            "Expected an exact canonical beta or explicitly approved stable 1.0.2 or 1.0.3 version.")
     return version
 
 

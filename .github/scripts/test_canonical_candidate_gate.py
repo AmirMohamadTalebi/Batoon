@@ -91,12 +91,14 @@ class CanonicalCandidateGateTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "tag"):
                 gate.identity(_ENV, _IDENTITY["sha"], "1.0.0b3")
 
-    def test_first_stable_only_and_existing_exact_beta_spellings(self):
+    def test_explicit_stable_versions_and_existing_exact_beta_spellings(self):
         class CustomText(str):
             pass
-        for version in ("1.0.2", "1.0.0b3", "0.1.2b1", "2.3.4b12"):
+        for version in ("1.0.2", "1.0.3", "1.0.0b3", "0.1.2b1", "2.3.4b12"):
             self.assertEqual(gate.exact_candidate_version(version), version)
-        for version in ("1.0", "1.0.01", "01.0.2", "1.0.0", "1.0.1", "1.0.3", "2.0.0", "1.1.0", "v1.0.2",
+        for version in ("1.0", "1.0.01", "01.0.2", "1.0.0", "1.0.1", "1.0.4", "2.0.0", "1.1.0", "v1.0.2", "v1.0.3",
+                        "1.0.03", "1.0.3rc1", "1.0.3.post1", "1.0.3+local", "1.0.3.dev1", "1.0.3 ",
+                        " 1.0.3", "1.0.3/../", b"1.0.3", CustomText("1.0.3"),
                         "1.0.2rc1", "1.0.2.post1", "1.0.2+local", "1.0.2.dev1", "1.0.0B3",
                         "1.0.0b0", "1.0.0b03", "1.0.2 ", " 1.0.2", "1.0.2/../", b"1.0.2",
                         True, None, CustomText("1.0.2")):
@@ -154,6 +156,59 @@ class CanonicalCandidateGateTests(unittest.TestCase):
                 gate.handoff(out, digest, _IDENTITY)
             with self.assertRaisesRegex(ValueError, "another dispatch"):
                 gate.handoff(out, digest, {**stable, "tag": _IDENTITY["tag"]})
+
+    def test_next_stable_exact_identity_and_bound_artifacts(self):
+        stable = {**_IDENTITY, "version": "1.0.3", "tag": "v1.0.3"}
+        self.assertEqual(gate.names("1.0.3"), (
+            "tracked.tar", "batoon-1.0.3.tar.gz", "batoon-1.0.3-py3-none-any.whl", "batoon-1.0.3-offline.zip",
+        ))
+        with patch("canonical_candidate_gate.ROOT") as root, patch("canonical_candidate_gate.git") as git:
+            project = root.__truediv__.return_value.read_text
+            project.return_value = '[project]\nname="batoon"\nversion="1.0.3"'
+            git.side_effect = (stable["sha"], stable["sha"], stable["tree"])
+            self.assertEqual(gate.identity(_ENV, stable["sha"], "1.0.3"), stable)
+            self.assertEqual(git.call_args_list[1].args, ("refs/tags/v1.0.3^{commit}",))
+            project.return_value = '[project]\nname="batoon"\nversion="1.0.2"'
+            git.side_effect = (stable["sha"],)
+            with self.assertRaises(SystemExit):
+                gate.identity(_ENV, stable["sha"], "1.0.3")
+            project.return_value = '[project]\nname="batoon"\nversion="1.0.3"'
+            git.side_effect = (stable["sha"], "3" * 40)
+            with self.assertRaisesRegex(ValueError, "tag"):
+                gate.identity(_ENV, stable["sha"], "1.0.3")
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d)
+            for name in gate.names(stable["version"]):
+                (path / name).write_bytes(name.encode("ascii"))
+            files = {name: gate.file_record(path / name) for name in gate.names(stable["version"])}
+            payload = gate.encode({"identity": stable, "files": files})
+            (path / gate.MANIFEST).write_bytes(payload)
+            digest = sha256(payload).hexdigest()
+            self.assertEqual(gate.handoff(path, digest, stable), files)
+            with self.assertRaisesRegex(ValueError, "Unexpected or missing file"):
+                gate.handoff(path, digest, {**stable, "version": "1.0.2", "tag": "v1.0.2"})
+            with self.assertRaisesRegex(ValueError, "another dispatch"):
+                gate.handoff(path, digest, {**stable, "tag": "v1.0.2"})
+
+    def test_next_stable_requires_both_exact_registry_absences(self):
+        def reject(code):
+            return HTTPError("https://example.invalid", code, "synthetic", {}, None)
+
+        opener = Mock()
+        opener.open.side_effect = [reject(404), reject(404)]
+        gate.require_unpublished("1.0.3", opener)
+        self.assertEqual([item.args[0].full_url for item in opener.open.call_args_list], [
+            "https://pypi.org/pypi/batoon/1.0.3/json",
+            f"https://api.github.com/repos/{gate.REPO}/releases/tags/v1.0.3",
+        ])
+        self.assertTrue(all(item.args[0].get_header("Authorization") is None for item in opener.open.call_args_list))
+        opener.open.reset_mock()
+        opener.open.side_effect = [reject(404), reject(403)]
+        with self.assertRaisesRegex(ValueError, "Could not confirm"):
+            gate.require_unpublished("1.0.3", opener)
+        opener.open = MagicMock()
+        with self.assertRaisesRegex(ValueError, "already has a public release"):
+            gate.require_unpublished("1.0.3", opener)
 
     def test_version_lookup_requires_explicit_404_in_both_public_registries(self):
         def reject(code):

@@ -38,8 +38,8 @@ class TelegramStarterTests(unittest.TestCase):
         self.assertNotIn("BALE_BOT_TOKEN", readme)
         self.assertIn("X-Telegram-Bot-Api-Secret-Token", readme)
         self.assertIn("bt.verify_telegram_webhook_secret(expected, supplied)", readme)
-        self.assertIn("https://mintra.ir/telegram/", readme)
-        self.assertNotIn("https://mintra.ir/quickstart/", readme)
+        self.assertIn("https://docs.mintra.ir/telegram/", readme)
+        self.assertNotIn("https://docs.mintra.ir/quickstart/", readme)
         self.assertIn("Telegram bot token", readme)
         self.assertIn("آزمایشی", readme)
         expected = {"bot.py", ".gitignore", "README.md", "test_bot.py",

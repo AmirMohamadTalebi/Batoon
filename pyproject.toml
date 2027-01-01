@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "batoon"
-version = "1.0.2"
+version = "1.0.3"
 description = "Async client and router for the Bale Bot API"
 readme = "README.md"
 license = "LicenseRef-Batoon-Use-1.0"
@@ -21,7 +21,7 @@ dependencies = ["httpx>=0.28,<1"]
 
 [project.urls]
 Repository = "https://github.com/AmirMohamadTalebi/Batoon"
-Documentation = "https://mintra.ir/"
+Documentation = "https://docs.mintra.ir/"
 Issues = "https://github.com/AmirMohamadTalebi/Batoon/issues"
 
 [tool.setuptools.packages.find]

@@ -6,12 +6,12 @@
 
 <a href="https://github.com/AmirMohamadTalebi/Batoon/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/AmirMohamadTalebi/Batoon?style=flat-square&logo=github&color=087387"></a>
 <a href="https://www.python.org/"><img alt="Python 3.11+" src="https://img.shields.io/badge/Python-3.11%2B-3776AB?style=flat-square&logo=python&logoColor=white"></a>
-<a href="https://mintra.ir/"><img alt="Persian documentation" src="https://img.shields.io/badge/Docs-Persian-087387?style=flat-square"></a>
+<a href="https://docs.mintra.ir/"><img alt="Persian documentation" src="https://img.shields.io/badge/Docs-Persian-087387?style=flat-square"></a>
 <a href="LICENSE"><img alt="Batoon License 1.0" src="https://img.shields.io/badge/License-Batoon%201.0-547185?style=flat-square"></a>
 
-[مستندات فارسی](https://mintra.ir/) · [شروع سریع](https://mintra.ir/quickstart/) · [مرجع API](https://mintra.ir/api-at-a-glance/) · [English](#english)
+[مستندات فارسی](https://docs.mintra.ir/) · [شروع سریع](https://docs.mintra.ir/quickstart/) · [مرجع API](https://docs.mintra.ir/api-at-a-glance/) · [English](#english)
 
-<a href="https://mintra.ir/"><img width="960" alt="پیش‌نمایش وب‌سایت راهنمای فارسی Batoon" src="https://mintra.ir/assets/batoon-preview.webp"></a>
+<a href="https://docs.mintra.ir/"><img width="960" alt="پیش‌نمایش وب‌سایت راهنمای فارسی Batoon" src="https://docs.mintra.ir/assets/batoon-preview.webp"></a>
 
 </div>
 
@@ -23,19 +23,19 @@ Batoon کتابخانه‌ای ناهمگام برای ساخت بازو (ربا
 
 **ساده برای شروع، قدرتمند برای توسعه.**
 
-این نسخه گزینهٔ آزمایشی تلگرام را هم در اختیار توسعه‌دهنده می‌گذارد: می‌توانید با همان ساختار App و Router پروژه‌ای برای Telegram بسازید. برای انتخاب بستر، تفاوت‌ها و مواردی که هنوز پشتیبانی نمی‌شوند، [راهنمای تلگرام](https://mintra.ir/telegram/) را بخوانید؛ این قابلیت به معنای پوشش کامل یا تأیید سرویس واقعی تلگرام نیست.
+این نسخه گزینهٔ آزمایشی تلگرام را هم در اختیار توسعه‌دهنده می‌گذارد: می‌توانید با همان ساختار App و Router پروژه‌ای برای Telegram بسازید. برای انتخاب بستر، تفاوت‌ها و مواردی که هنوز پشتیبانی نمی‌شوند، [راهنمای تلگرام](https://docs.mintra.ir/telegram/) را بخوانید؛ این قابلیت به معنای پوشش کامل یا تأیید سرویس واقعی تلگرام نیست.
 
 | قابلیت | چه کاری انجام می‌دهد؟ |
 | --- | --- |
-| [فرمان‌ها و Router](https://mintra.ir/routing/) | پاسخ به فرمان‌ها، دسته‌بندی پیام‌ها و جداسازی بخش‌های پروژه |
-| [فیلترهای پیام](https://mintra.ir/filters/) | انتخاب پیام‌ها بر اساس متن، نوع رسانه یا شرایط دیگر |
-| [دکمه‌ها و callback](https://mintra.ir/keyboard/) | ساخت منو، دکمهٔ تأیید و تعامل چندمرحله‌ای |
-| [پیام و رسانه](https://mintra.ir/media/) | ارسال و دریافت متن، عکس، ویدیو و فایل |
-| [حافظهٔ گفتگو](https://mintra.ir/state-data/) | نگه‌داری وضعیت و داده‌ با ذخیره‌سازی محلی اختیاری SQLite |
-| [Polling و Webhook](https://mintra.ir/updates/) | دریافت رویدادها و اجرای پایدار بازو |
-| [تمرین آفلاین](https://mintra.ir/testing/) | آزمایش منطق بازو با دادهٔ ساختگی، بدون ارتباط واقعی با بله |
+| [فرمان‌ها و Router](https://docs.mintra.ir/routing/) | پاسخ به فرمان‌ها، دسته‌بندی پیام‌ها و جداسازی بخش‌های پروژه |
+| [فیلترهای پیام](https://docs.mintra.ir/filters/) | انتخاب پیام‌ها بر اساس متن، نوع رسانه یا شرایط دیگر |
+| [دکمه‌ها و callback](https://docs.mintra.ir/keyboard/) | ساخت منو، دکمهٔ تأیید و تعامل چندمرحله‌ای |
+| [پیام و رسانه](https://docs.mintra.ir/media/) | ارسال و دریافت متن، عکس، ویدیو و فایل |
+| [حافظهٔ گفتگو](https://docs.mintra.ir/state-data/) | نگه‌داری وضعیت و داده‌ با ذخیره‌سازی محلی اختیاری SQLite |
+| [Polling و Webhook](https://docs.mintra.ir/updates/) | دریافت رویدادها و اجرای پایدار بازو |
+| [تمرین آفلاین](https://docs.mintra.ir/testing/) | آزمایش منطق بازو با دادهٔ ساختگی، بدون ارتباط واقعی با بله |
 
-> **وضعیت نسخه:** وضعیت انتشار و بستهٔ دقیق هر نسخه را در [صفحهٔ نسخه‌ها](https://mintra.ir/releases/) بررسی کنید. شمارهٔ نسخهٔ نصب‌شده را با `python -m batoon --version` بررسی کنید.
+> **وضعیت نسخه:** وضعیت انتشار و بستهٔ دقیق هر نسخه را در [صفحهٔ نسخه‌ها](https://docs.mintra.ir/releases/) بررسی کنید. شمارهٔ نسخهٔ نصب‌شده را با `python -m batoon --version` بررسی کنید.
 
 ## نصب و شروع در چند دقیقه
 
@@ -64,9 +64,9 @@ py -3 -m venv .venv
 
 <div dir="rtl">
 
-**اول تمرین بدون توکن:** از [راهنمای ساخت پروژهٔ آزمایشی](https://mintra.ir/quickstart/#cli-init-with-test) استفاده کنید. این تمرین برای پاسخ به فرمان `/start` نیازی به حساب بله یا اتصال به API ندارد؛ نصب وابستگی‌ها ممکن است به اینترنت نیاز داشته باشد.
+**اول تمرین بدون توکن:** از [راهنمای ساخت پروژهٔ آزمایشی](https://docs.mintra.ir/quickstart/#cli-init-with-test) استفاده کنید. این تمرین برای پاسخ به فرمان `/start` نیازی به حساب بله یا اتصال به API ندارد؛ نصب وابستگی‌ها ممکن است به اینترنت نیاز داشته باشد.
 
-**سپس اجرای واقعی:** توکن بازوی آزمایشی را طبق [راهنمای امن env](https://mintra.ir/quickstart/#setup-token) در متغیر محیطی `BALE_BOT_TOKEN` قرار دهید. توکن را داخل کد یا فرمان ننویسید. کد زیر را در `bot.py` ذخیره کنید.
+**سپس اجرای واقعی:** توکن بازوی آزمایشی را طبق [راهنمای امن env](https://docs.mintra.ir/quickstart/#setup-token) در متغیر محیطی `BALE_BOT_TOKEN` قرار دهید. توکن را داخل کد یا فرمان ننویسید. کد زیر را در `bot.py` ذخیره کنید.
 
 </div>
 
@@ -104,9 +104,9 @@ Development-source option: register `@app.on_message(bt.filters.ordinary_text)` 
 
 | روش | توضیح |
 | --- | --- |
-| [PyPI](https://mintra.ir/quickstart/#install-pypi) | نصب آنلاین در صورت موجود بودن نسخهٔ موردنظر در PyPI |
-| [Wheel](https://mintra.ir/quickstart/#install-wheel) | نصب فایل `.whl` معتبر؛ ممکن است وابستگی‌های جداگانه لازم باشند |
-| [ZIP آفلاین](https://mintra.ir/offline-install/) | در صورت ارائهٔ بستهٔ آماده، شامل wheelهای سازگار وابستگی‌ها؛ با هش همان نسخه بررسی شود |
+| [PyPI](https://docs.mintra.ir/quickstart/#install-pypi) | نصب آنلاین در صورت موجود بودن نسخهٔ موردنظر در PyPI |
+| [Wheel](https://docs.mintra.ir/quickstart/#install-wheel) | نصب فایل `.whl` معتبر؛ ممکن است وابستگی‌های جداگانه لازم باشند |
+| [ZIP آفلاین](https://docs.mintra.ir/offline-install/) | در صورت ارائهٔ بستهٔ آماده، شامل wheelهای سازگار وابستگی‌ها؛ با هش همان نسخه بررسی شود |
 
 فایل ZIP سورس گیت‌هاب به‌تنهایی بستهٔ نصب آفلاین نیست. اگر نصب از سورس را انتخاب کرده‌اید، نسخهٔ همان checkout نصب می‌شود.
 
@@ -114,13 +114,13 @@ Development-source option: register `@app.on_message(bt.filters.ordinary_text)` 
 
 | اگر می‌خواهید… | از اینجا شروع کنید |
 | --- | --- |
-| env، Bot، Router و App را بفهمید | [مفاهیم پایه](https://mintra.ir/concepts/) |
-| اولین پروژه را آفلاین بسازید | [بازوی پشتیبانی](https://mintra.ir/first-project/) |
-| نمونه‌های واقعی‌تری ببینید | [فهرست پروژه‌های نمونه](https://mintra.ir/examples/) |
-| بازو را پایدار اجرا کنید | [اجرا و بازیابی](https://mintra.ir/running-reliably/) |
-| نام دقیق متدها و پارامترها را پیدا کنید | [امضاهای متد Bot](https://mintra.ir/bot-api/) · [مرجع مدل‌ها](https://mintra.ir/reference/) |
+| env، Bot، Router و App را بفهمید | [مفاهیم پایه](https://docs.mintra.ir/concepts/) |
+| اولین پروژه را آفلاین بسازید | [بازوی پشتیبانی](https://docs.mintra.ir/first-project/) |
+| نمونه‌های واقعی‌تری ببینید | [فهرست پروژه‌های نمونه](https://docs.mintra.ir/examples/) |
+| بازو را پایدار اجرا کنید | [اجرا و بازیابی](https://docs.mintra.ir/running-reliably/) |
+| نام دقیق متدها و پارامترها را پیدا کنید | [امضاهای متد Bot](https://docs.mintra.ir/bot-api/) · [مرجع مدل‌ها](https://docs.mintra.ir/reference/) |
 
-[تمام مستندات Batoon](https://mintra.ir/) · [گزارش مشکل در GitHub](https://github.com/AmirMohamadTalebi/Batoon/issues)
+[تمام مستندات Batoon](https://docs.mintra.ir/) · [گزارش مشکل در GitHub](https://github.com/AmirMohamadTalebi/Batoon/issues)
 
 ## مجوز
 
@@ -131,17 +131,17 @@ Batoon تحت [Batoon License 1.0](LICENSE) منتشر می‌شود؛ مجوز 
 - تغییر کد مجاز است؛ هنگام توزیع نسخهٔ تغییرکردهٔ کتابخانه باید کد منبع آن، رایگان و عمومی، با همان مجوز در دسترس باشد.
 - تغییرات خصوصی و توزیع‌نشده نیازی به انتشار ندارند.
 
-متن حاکم در فایل [LICENSE](LICENSE) و [توضیح فارسی](https://mintra.ir/license/) قابل دسترسی است.
+متن حاکم در فایل [LICENSE](LICENSE) و [توضیح فارسی](https://docs.mintra.ir/license/) قابل دسترسی است.
 
 </div>
 
 ## English
 
-Batoon is an async Python SDK for building bots on **Bale**. It supports command and callback routing, message and media helpers, keyboards, polling/webhooks, and optional SQLite state. Requires **Python 3.11+**. This release also offers opt-in, experimental Telegram support through the common App and Router APIs; see the [Telegram guide](https://mintra.ir/telegram/) for platform differences and limitations. Full live Telegram compatibility is not claimed.
+Batoon is an async Python SDK for building bots on **Bale**. It supports command and callback routing, message and media helpers, keyboards, polling/webhooks, and optional SQLite state. Requires **Python 3.11+**. This release also offers opt-in, experimental Telegram support through the common App and Router APIs; see the [Telegram guide](https://docs.mintra.ir/telegram/) for platform differences and limitations. Full live Telegram compatibility is not claimed.
 
-- **Get started:** choose an installation method for the version you need, or use the matching source checkout with the commands above. Follow the [offline start exercise](https://mintra.ir/quickstart/#cli-init-with-test), which uses synthetic events without a real token or Bale connection.
-- **Package status:** check the [releases page](https://mintra.ir/releases/) for the current publication status and exact package version. PyPI, wheel and offline ZIP installation guides apply when the corresponding version or artifact is available. Check your installed version with `python -m batoon --version`.
-- **Explore:** [Persian documentation](https://mintra.ir/), [example projects](https://mintra.ir/examples/), and [API reference](https://mintra.ir/api-at-a-glance/).
+- **Get started:** choose an installation method for the version you need, or use the matching source checkout with the commands above. Follow the [offline start exercise](https://docs.mintra.ir/quickstart/#cli-init-with-test), which uses synthetic events without a real token or Bale connection.
+- **Package status:** check the [releases page](https://docs.mintra.ir/releases/) for the current publication status and exact package version. PyPI, wheel and offline ZIP installation guides apply when the corresponding version or artifact is available. Check your installed version with `python -m batoon --version`.
+- **Explore:** [Persian documentation](https://docs.mintra.ir/), [example projects](https://docs.mintra.ir/examples/), and [API reference](https://docs.mintra.ir/api-at-a-glance/).
 - **License:** source-available under [Batoon License 1.0](LICENSE), not OSI-approved. Commercial independent applications are permitted; selling the standalone library is prohibited. Distributed modifications of the library require corresponding source under the same license at no charge; private undistributed modifications are exempt.
 
 ---
