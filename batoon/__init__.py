@@ -51,6 +51,7 @@ from .reply_choice_menu import ReplyChoiceMenu
 from .message_rate_gate import MessageRateBudget, MessageRateDecision, MessageRateGate
 from .text_chunks import split_text
 from .text_metrics import TextMetrics, measure_text
+from .telegram_markdown import escape_telegram_markdown_v2
 from .text_preview import truncate_text
 from .formatted_text import FormattedText, TextPart
 from .text_send_batch import TextSendBatch, TextSendBatchPhase, TextSendProgress, TextSendReceipt, TextSendPreview
@@ -93,6 +94,7 @@ __all__ = [
     "split_text",
     "FormattedText", "TextPart",
     "TextMetrics", "measure_text", "truncate_text",
+    "escape_telegram_markdown_v2",
     "BotProfileSnapshot", "CommandMenuDiff", "CommandTokens", "CommandOptions", "CommandOptionsResult",
     "ChatMenuButton", "TelegramChatDefaultPermissions",
     "TelegramLinkPreviewOptions",
