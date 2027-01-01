@@ -25,7 +25,11 @@ _MAX_HEADER_VALUE_BYTES = 4096
 _MAX_HEADER_BYTES = 16 * 1024
 _MAX_FILE_PATH_CHARS = 1024
 _MAX_FILE_PATH_BYTES = 4096
-_UPLOAD_METHODS = {"sendDocument": "document", "sendPhoto": "photo"}
+_UPLOAD_METHODS = {
+    "sendDocument": "document", "sendPhoto": "photo", "sendVideo": "video",
+    "sendAudio": "audio", "sendVoice": "voice", "sendAnimation": "animation",
+    "sendSticker": "sticker",
+}
 _UPLOAD_FIELD = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,63}\Z")
 _UPLOAD_CONTENT_TYPE = re.compile(r"multipart/form-data; boundary=[0-9a-f]{32}\Z")
 _MAX_UPLOAD_FIELDS = 32
@@ -238,8 +242,9 @@ class OfflineBotScenario:
     or write files themselves; an explicit Bot download still writes its
     caller-selected destination under the regular download safeguards. No
     environment token, live HTTP transport or sandbox for application code
-    is provided. One-file upload steps match ordinary native sendDocument
-    or sendPhoto serialization using caller-supplied synthetic bytes.
+    is provided. One-file upload steps match ordinary native document,
+    photo, video, audio, voice, animation and sticker send serialization
+    using caller-supplied synthetic bytes.
     """
 
     _platform: Literal["bale", "telegram"]
@@ -347,7 +352,10 @@ class OfflineBotScenario:
         return self._append_step(_FileStep(encoded_path, content, status_code))
 
     def expect_file_upload(
-        self, method: Literal["sendDocument", "sendPhoto"], fields: dict[str, str], *,
+        self, method: Literal[
+            "sendDocument", "sendPhoto", "sendVideo", "sendAudio", "sendVoice",
+            "sendAnimation", "sendSticker",
+        ], fields: dict[str, str], *,
         filename: str, content: bytes, response: dict[str, Any], status_code: int = 200,
     ) -> Self:
         """Script one ordinary native one-file multipart upload and JSON response.
@@ -358,16 +366,19 @@ class OfflineBotScenario:
         HTTPX serializes the expected fixture using the observed normal
         random boundary, so no external MIME parser or native file read is
         needed to compare the request. All other serialization must match.
-        Only sendDocument and sendPhoto are supported, not albums, thumbnails
-        or arbitrary multipart/HTTP endpoints. File fixtures are capped at
-        512 KiB and field text at 64 KiB. Like the existing mock transport,
+        Supports sendDocument, sendPhoto, sendVideo, sendAudio, sendVoice,
+        sendAnimation and sendSticker, not albums, thumbnails, sticker-pack
+        file uploads or arbitrary multipart/HTTP endpoints. These synthetic
+        byte fixtures do not validate media codecs or provider acceptance.
+        File fixtures are capped at 512 KiB and field text at 64 KiB. Like
+        the existing mock transport,
         actual request bodies are already buffered before matching; the local
         request-size check is not a streaming-memory limit.
         """
         if self._started:
             raise RuntimeError("Offline scenario expectations are already sealed.")
         if type(method) is not str or method not in _UPLOAD_METHODS:
-            raise ValueError("Offline scenario upload supports sendDocument or sendPhoto.")
+            raise ValueError("Offline scenario upload requires a supported native single-file media send method.")
         if type(content) is not bytes:
             raise TypeError("Offline scenario upload file content must be plain bytes.")
         if len(content) > _MAX_UPLOAD_CONTENT_BYTES:

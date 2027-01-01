@@ -121,7 +121,9 @@ class OfflineFileUploadTests(unittest.IsolatedAsyncioTestCase):
         scenario = bt.OfflineBotScenario()
         valid = {"filename": "receipt.pdf", "content": b"x", "response": self.response()}
         for method, fields, changes, error in (
-            ("sendVideo", {"chat_id": "42"}, {}, ValueError),
+            ("sendMediaGroup", {"chat_id": "42"}, {}, ValueError),
+            ("uploadStickerFile", {"chat_id": "42"}, {}, ValueError),
+            ("sendVideoNote", {"chat_id": "42"}, {}, ValueError),
             ("sendDocument", {}, {}, ValueError),
             ("sendDocument", {"caption": "example"}, {}, ValueError),
             ("sendDocument", {"chat_id": 42}, {}, TypeError),

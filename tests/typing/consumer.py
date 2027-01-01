@@ -1461,7 +1461,18 @@ def use_offline_file_upload(scenario: bt.OfflineBotScenario) -> None:
         response={"ok": True, "result": {"message_id": 7, "chat": {"id": 42}}},
     ), bt.OfflineBotScenario)
     assert_type(result, bt.OfflineBotScenario)
-    scenario.expect_file_upload("sendVideo", {}, filename="x", content=b"", response={})  # type: ignore[arg-type]
+    assert_type(scenario.expect_file_upload("sendVideo", {"chat_id": "42"}, filename="x.mp4",
+                                            content=b"video", response={}), bt.OfflineBotScenario)
+    assert_type(scenario.expect_file_upload("sendAudio", {"chat_id": "42"}, filename="x.mp3",
+                                            content=b"audio", response={}), bt.OfflineBotScenario)
+    assert_type(scenario.expect_file_upload("sendVoice", {"chat_id": "42"}, filename="x.ogg",
+                                            content=b"voice", response={}), bt.OfflineBotScenario)
+    assert_type(scenario.expect_file_upload("sendAnimation", {"chat_id": "42"}, filename="x.gif",
+                                            content=b"animation", response={}), bt.OfflineBotScenario)
+    assert_type(scenario.expect_file_upload("sendSticker", {"chat_id": "42"}, filename="x.webp",
+                                            content=b"sticker", response={}), bt.OfflineBotScenario)
+    scenario.expect_file_upload("sendMediaGroup", {}, filename="x", content=b"", response={})  # type: ignore[arg-type]
+    scenario.expect_file_upload("uploadStickerFile", {}, filename="x", content=b"", response={})  # type: ignore[arg-type]
     scenario.expect_file_upload("sendPhoto", {"chat_id": 42}, filename="x", content=b"", response={})  # type: ignore[dict-item]
 
 
