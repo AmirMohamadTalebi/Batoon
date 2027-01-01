@@ -1775,3 +1775,11 @@ def use_command_argument_snapshot(arguments: bt.CommandArguments) -> None:
     assert_type(bt.CommandArguments.from_dict(snapshot), bt.CommandArguments)
     assert_type(bt.CommandArguments.from_dict(snapshot).parse(bt.CommandTokens(("lesson",), None)),
                 bt.CommandArgumentsResult)
+
+
+def use_form_schema_optional(schema: bt.FormSchema) -> None:
+    result = assert_type(schema.validate_with_optional({"quantity": "2", "date": "2027-01-01"},
+                                                       optional=("note",)), bt.FormSchemaResult)
+    assert_type(result.values, dict[str, int | str])
+    assert_type(result.is_partial, bool)
+    schema.validate_with_optional({}, optional=["note"])  # type: ignore[arg-type]

@@ -293,8 +293,9 @@ class FormSchemaResult:
     known fields in configured order, then unknown keys in submitted order.
     All successful values are available as a fresh detached dictionary only
     if the chosen validation passes. Full validation checks completeness;
-    partial validation ignores absent fields. A partial result is not proof
-    of completeness, even when ok is True.
+    partial validation ignores all absent fields, while explicit optional
+    mode ignores only named optional absences. Partial mode does not by
+    itself prove all schema fields are present, even when ok is True.
     """
 
     _results: tuple[tuple[str, _Result], ...] = field(repr=False)
@@ -322,7 +323,12 @@ class FormSchemaResult:
 
     @property
     def is_partial(self) -> bool:
-        """Whether the caller validated only supplied fields, not completeness."""
+        """Whether the chosen mode permits any configured fields to be absent.
+
+        True for validate_partial() and nonempty explicit optional mode,
+        even if all fields were supplied. This describes the mode, not
+        the actual number of fields present.
+        """
         return self._is_partial
 
     @property
@@ -332,7 +338,11 @@ class FormSchemaResult:
 
     @property
     def missing_keys(self) -> tuple[str, ...]:
-        """Required absent keys in full mode; empty in partial mode."""
+        """Absent required keys under the chosen mode, in configured order.
+
+        Full mode requires all fields; explicit optional mode requires
+        all except named optional fields. validate_partial() requires none.
+        """
         return self._missing
 
     @property
@@ -356,7 +366,9 @@ class FormSchemaResult:
 
     @property
     def ok(self) -> bool:
-        """True for successful chosen validation; partial does not prove completeness."""
+        """True if every required field is present, every supplied known field
+        is valid and no unknown keys were supplied, under the chosen mode.
+        """
         return not self._missing and not self._unknown and all(result.ok for _, result in self._results)
 
     @property
@@ -364,6 +376,8 @@ class FormSchemaResult:
         """Fresh configured-order values only after the selected validation passes."""
         if not self.ok:
             if self._is_partial:
+                if self._missing:
+                    raise ValueError("The required and supplied form fields must validate before accessing their values.")
                 raise ValueError("The supplied form fields must validate before accessing their values.")
             raise ValueError("The complete form must validate before accessing its values.")
         values: dict[str, int | str] = {}
@@ -461,9 +475,11 @@ class FormSchema:
     callbacks.
 
     Full validation checks completeness; validate_partial explicitly checks
-    supplied fields only. validate_with_defaults accepts explicit one-shot
-    defaults without changing the schema. This is local validation, not a workflow, permission
-    check, persistence operation, or guarantee that a message can be sent.
+    supplied fields only. validate_with_optional permits explicitly named
+    absent fields. validate_with_defaults accepts explicit one-shot defaults.
+    Neither changes the schema. This is local validation, not a workflow,
+    permission check, persistence operation, or guarantee that a message
+    can be sent.
     """
 
     _fields: tuple[tuple[str, _Rule], ...] = field(repr=False)
@@ -571,6 +587,47 @@ class FormSchema:
         """
         return FormSchema._validate(self, values, require_all=False)
 
+    def validate_with_optional(
+        self, values: dict[str, _RawT], *, optional: tuple[str, ...],
+    ) -> FormSchemaResult:
+        """Validate required and supplied fields with explicit optional names.
+
+        Supply a plain tuple of distinct configured keys (at most the
+        number of fields). Invalid optional configuration raises before
+        input validation. An empty tuple is equivalent to validate();
+        naming every field is equivalent to validate_partial().
+
+        Only absent optional keys are ignored. All supplied known fields
+        undergo their usual rule, including explicit None or invalid text;
+        unknown keys and existing input budgets behave exactly as in
+        validate(). Missing required fields and invalid known fields
+        preserve configured issue order, followed by unknown keys.
+        Successful values contain only the supplied, canonical fields.
+        is_partial is true whenever optional is nonempty, even if all
+        fields were supplied. ok refers to chosen required completeness,
+        not presence of every configured field.
+
+        For quantity, date and note, optional=("note",) permits an absent
+        note but still requires quantity and date. Nothing is added to
+        the schema, submitted values, defaults or bot state.
+        """
+        if type(optional) is not tuple:
+            raise TypeError("Optional form schema keys must be a plain tuple.")
+        if len(optional) > len(self._fields):
+            raise ValueError("Optional form schema keys must be distinct configured names.")
+        if not optional:
+            return FormSchema._validate(self, values, require_all=True)
+        configured = {key for key, _ in self._fields}
+        names: set[str] = set()
+        for raw_key in optional:
+            key, _ = _key(raw_key)
+            if key not in configured or key in names:
+                raise ValueError("Optional form schema keys must be distinct configured names.")
+            names.add(key)
+        if len(names) == len(configured):
+            return FormSchema._validate(self, values, require_all=False)
+        return FormSchema._validate(self, values, require_all=True, optional=frozenset(names))
+
     def validate_with_defaults(
         self, values: dict[str, _RawT], *, defaults: dict[str, str],
     ) -> FormSchemaResult:
@@ -671,7 +728,10 @@ class FormSchema:
             None if invalid else tuple(complete),
         )
 
-    def _validate(self, values: dict[str, _RawT], *, require_all: bool) -> FormSchemaResult:
+    def _validate(
+        self, values: dict[str, _RawT], *, require_all: bool,
+        optional: frozenset[str] = frozenset(),
+    ) -> FormSchemaResult:
         if type(values) is not dict:
             raise TypeError("Form schema values must be a plain dictionary.")
         if len(values) > _MAX_SUPPLIED:
@@ -706,9 +766,9 @@ class FormSchema:
                 results.append((key, result))
                 if result.reason is not None:
                     issues.append(FormIssue._create(key, "invalid", result.reason))
-            elif require_all:
+            elif require_all and key not in optional:
                 missing.append(key)
                 issues.append(FormIssue._create(key, "missing"))
         issues.extend(FormIssue._create(key, "unknown") for key in unknown)
         return FormSchemaResult._create(tuple(results), tuple(missing), tuple(unknown), tuple(issues),
-                                        is_partial=not require_all)
+                                        is_partial=not require_all or bool(optional))
