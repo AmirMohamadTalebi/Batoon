@@ -1683,6 +1683,12 @@ def use_inline_article_catalog(article: bt.InlineArticle) -> None:
     catalog = assert_type(bt.InlineArticleCatalog((article,), keywords={"id": ("alias",)}),
                           bt.InlineArticleCatalog)
     assert_type(catalog.search("alias", limit=5), tuple[bt.InlineArticle, ...])
+    page = assert_type(catalog.search_page("alias", offset=5, limit=5), bt.InlineArticleSearchPage)
+    assert_type(page.articles, tuple[bt.InlineArticle, ...])
+    assert_type(page.total_matches, int)
+    assert_type(page.next_offset, int | None)
+    catalog.search_page("alias", offset="5")  # type: ignore[arg-type]
+    page.total_matches = 0  # type: ignore[misc]
     catalog.search(1)  # type: ignore[arg-type]
     bt.InlineArticleCatalog((article,), keywords={"id": ["alias"]})  # type: ignore[dict-item]
 

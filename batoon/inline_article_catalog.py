@@ -13,6 +13,45 @@ _MAX_RESULTS = 50
 
 
 @dataclass(frozen=True, slots=True, init=False)
+class InlineArticleSearchPage:
+    """Immutable local matching cards, total count and next matching offset.
+
+    Contains the original native article objects, in registration order.
+    The optional offset is a numeric local list position, not a provider
+    request parameter or continuation credential.
+    """
+
+    articles: tuple[InlineArticle, ...] = field(repr=False)
+    total_matches: int
+    next_offset: int | None
+
+    def __init__(self) -> None:
+        raise TypeError("Use InlineArticleCatalog.search_page to obtain a page.")
+
+    @classmethod
+    def _create(
+        cls, articles: tuple[InlineArticle, ...], total_matches: int, next_offset: int | None,
+    ) -> Self:
+        result = object.__new__(cls)
+        object.__setattr__(result, "articles", articles)
+        object.__setattr__(result, "total_matches", total_matches)
+        object.__setattr__(result, "next_offset", next_offset)
+        return result
+
+    def __copy__(self) -> Self:
+        return self
+
+    def __deepcopy__(self, memo: object) -> Self:
+        return self
+
+    def __reduce_ex__(self, protocol: object) -> NoReturn:
+        raise TypeError("Inline article search pages cannot be serialized.")
+
+    def __setstate__(self, state: object) -> NoReturn:
+        raise TypeError("Inline article search pages cannot be restored.")
+
+
+@dataclass(frozen=True, slots=True, init=False)
 class InlineArticleCatalog:
     """Immutable ordered developer-owned article choices and explicit search aliases.
 
@@ -137,6 +176,54 @@ class InlineArticleCatalog:
                 if len(matches) == limit:
                     break
         return tuple(matches)
+
+    def search_page(
+        self, query: str, *, offset: int = 0, limit: int = _MAX_RESULTS,
+    ) -> "InlineArticleSearchPage":
+        """Return one local page and the exact total count of matching cards.
+
+        The plain integer offset (0..256) counts **matches**, not source
+        registration indices. Limit is a plain integer in 1..50; a page
+        past the end is empty and has no next offset. Query validation and
+        literal matching use search() semantics. Match counts describe only
+        this immutable local catalog; no provider cursor, answer, account,
+        authorization, tracking, state or network operation occurs.
+        """
+        if type(self) is not InlineArticleCatalog:
+            raise TypeError("Inline article search pages require a native catalog.")
+        if type(offset) is not int:
+            raise TypeError("Inline article search page offset must be a plain integer.")
+        if not 0 <= offset <= _MAX_ARTICLES:
+            raise ValueError("Inline article search page offset must be between 0 and 256.")
+        if type(limit) is not int:
+            raise TypeError("Inline article catalog limit must be a plain integer.")
+        if not 1 <= limit <= _MAX_RESULTS:
+            raise ValueError("Inline article catalog limit must be between 1 and 50.")
+        # Let the unchanged native public search validate and match through
+        # its first fifty results. If the result is shorter, it is complete.
+        matches = InlineArticleCatalog.search(self, query, limit=_MAX_RESULTS)
+        if len(matches) == _MAX_RESULTS:
+            # IDs are distinct in the immutable native catalog, so the last
+            # returned article has a unique identity in the original sequence.
+            # Advance to it by identity, without repeating any prior matching.
+            last = matches[-1]
+            remaining = iter(self._entries)
+            for article, _ in remaining:
+                if article is last:
+                    break
+            else:
+                raise RuntimeError("Inline article catalog returned an inconsistent search match.")
+            terms = query.casefold().split()
+            complete = list(matches)
+            for article, fields in remaining:
+                if all(any(term in value for value in fields) for term in terms):
+                    complete.append(article)
+            matches = tuple(complete)
+        total_matches = len(matches)
+        end = offset + limit
+        return InlineArticleSearchPage._create(
+            matches[offset:end], total_matches, end if end < total_matches else None,
+        )
 
     def __copy__(self) -> Self:
         return self
