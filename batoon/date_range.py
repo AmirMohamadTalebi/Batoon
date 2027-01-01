@@ -127,8 +127,12 @@ def merge_date_ranges(
             raise ValueError("Date range union requires initialized accepted date ranges.") from None
         if reason is not None or type(start) is not str or type(end) is not str or type(days) is not int:
             raise ValueError("Date range union requires accepted date ranges with canonical dates and days.")
-        checked = validate_date_range(start, end)
-        if not checked.ok or checked.start != start or checked.end != end or checked.days != days:
+        # Repeat the same date checks without constructing a temporary result.
+        first = _date(start)
+        last = None if first is None else _date(end)
+        if (first is None or last is None or last < first
+                or first.isoformat() != start or last.isoformat() != end
+                or (last - first).days != days):
             raise ValueError("Date range union requires accepted date ranges with canonical dates and days.")
         if days > 0:
             pairs.append((start, end))
@@ -144,4 +148,12 @@ def merge_date_ranges(
                 merged[-1] = previous_start, end
         else:
             merged.append((start, end))
-    return tuple(validate_date_range(start, end) for start, end in merged)
+    # Both endpoints of every merged interval were validated above. Keep
+    # only canonical strings while merging, then calculate exact elapsed
+    # days from those canonical dates and create fresh native results.
+    results: list[DateRangeResult] = []
+    for start, end in merged:
+        first, last = date.fromisoformat(start), date.fromisoformat(end)
+        results.append(_result(None, start=first.isoformat(), end=last.isoformat(),
+                               days=(last - first).days))
+    return tuple(results)
