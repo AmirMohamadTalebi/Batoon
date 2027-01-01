@@ -1456,6 +1456,15 @@ async def use_telegram_delete_messages(bot: bt.Bot) -> None:
     await bot.delete_messages(-43, "123")  # type: ignore[arg-type]
 
 
+def use_offline_text_update() -> None:
+    scene = bt.OfflineBotScenario()
+    assert_type(scene.text_update("/start", update_id=1, message_id=2, chat_id=42, user_id=7), dict[str, Any])
+    assert_type(bt.OfflineBotScenario.text_update(
+        "yes", update_id=2, message_id=3, chat_id=42, user_id=7, reply_to_message_id=2,
+    ), dict[str, Any])
+    scene.text_update("x", update_id="1", message_id=2, chat_id=42, user_id=7)  # type: ignore[arg-type]
+
+
 def use_offline_network_error() -> None:
     script = bt.OfflineBotScenario()
     assert_type(script.expect_network_error("getMe", {}), bt.OfflineBotScenario)

@@ -359,6 +359,58 @@ class OfflineBotScenario:
     def remaining_count(self) -> int:
         return len(self._steps) - self._matched
 
+    @staticmethod
+    def text_update(
+        text: str, *, update_id: int, message_id: int, chat_id: int, user_id: int,
+        reply_to_message_id: int | None = None,
+    ) -> dict[str, Any]:
+        """Build one fresh synthetic private-chat text/command update.
+
+        Supply explicit synthetic coordinates; update IDs are nonnegative,
+        message/reply IDs are positive and within signed 64-bit range, and
+        private chat/sender IDs are positive and below 2**52. The text is
+        nonblank, valid Unicode, within 4096 UTF-16 units and may be a slash
+        command. The fixture uses a fixed date (1) and synthetic nonbot
+        sender name, with no inferred username, entity or group metadata.
+        An optional reply reference contains only the distinct message ID,
+        same chat and fixed date, not original text or author information.
+        This does not dispatch an update, register a request expectation,
+        authenticate, retain inputs, read a clock, or perform any I/O.
+        """
+        from .filters import _ORDINARY_TEXT_INVALID, _ORDINARY_TEXT_MAX_UTF16_BYTES
+        from .update_payload import inspect_update_payload
+
+        if type(text) is not str:
+            raise TypeError("Offline text update requires plain text.")
+        if (len(text) > _ORDINARY_TEXT_MAX_UTF16_BYTES // 2 or not text.strip()
+                or _ORDINARY_TEXT_INVALID.search(text) is not None
+                or len(text.encode("utf-16-le")) > _ORDINARY_TEXT_MAX_UTF16_BYTES):
+            raise ValueError("Offline text update requires bounded nonblank valid text without controls.")
+        ids = (update_id, message_id, chat_id, user_id)
+        if any(type(value) is not int for value in ids):
+            raise TypeError("Offline text update IDs must be plain integers.")
+        if (not 0 <= update_id < 2**63 or not 0 < message_id < 2**63
+                or not 0 < chat_id < 2**52 or not 0 < user_id < 2**52):
+            raise ValueError("Offline text update IDs are outside their fixture ranges.")
+        if reply_to_message_id is not None:
+            if type(reply_to_message_id) is not int:
+                raise TypeError("Offline text update reply ID must be a plain integer.")
+            if not 0 < reply_to_message_id < 2**63 or reply_to_message_id == message_id:
+                raise ValueError("Offline text update requires a distinct positive bounded reply ID.")
+        chat: dict[str, Any] = {"id": chat_id, "type": "private"}
+        message: dict[str, Any] = {
+            "message_id": message_id, "date": 1, "chat": chat,
+            "from": {"id": user_id, "first_name": "Synthetic", "is_bot": False},
+            "text": text,
+        }
+        if reply_to_message_id is not None:
+            message["reply_to_message"] = {
+                "message_id": reply_to_message_id, "date": 1, "chat": dict(chat),
+            }
+        payload = {"update_id": update_id, "message": message}
+        inspect_update_payload(payload)
+        return payload
+
     def expect(self, method: str, params: dict[str, Any], *, result: Any) -> Self:
         """Expect one JSON POST and a synthetic successful Bot API result."""
         return self.expect_response(method, params, response={"ok": True, "result": result})
