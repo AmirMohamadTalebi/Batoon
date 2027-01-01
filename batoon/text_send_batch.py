@@ -377,9 +377,10 @@ class TextSendBatch:
 
         Use caller-chosen Unicode budgets, not service-size limits. The
         batch requires 1..64 nonblank chunks. When the ordinary native
-        split creates whitespace-only parts, try a bounded, lossless
-        nonblank partition under those same limits. Existing accepted
-        splits remain unchanged. Reject if no sendable partition exists;
+        split creates whitespace-only parts or exceeds the part-count cap,
+        try a bounded, lossless nonblank partition under the same limits.
+        Existing accepted splits remain unchanged. Reject if no sendable
+        partition exists;
         nothing is trimmed or discarded, and no markup or grapheme
         guarantee is made for the split itself. An explicitly supplied native
         final_inline_keyboard is detached and sent only with the final planned
@@ -397,7 +398,7 @@ class TextSendBatch:
                            max_utf16_units=max_utf16_units)
         # Preserve ordinary accepted plans, existing rejection order when
         # no fallback exists, and the legacy subclass construction seam.
-        if cls is TextSendBatch and any(not part.strip() for part in parts):
+        if cls is TextSendBatch and (len(parts) > _MAX_PARTS or any(not part.strip() for part in parts)):
             balanced = _nonblank_partition(
                 text, max_chars=max_chars, max_utf8_bytes=max_utf8_bytes,
                 max_utf16_units=max_utf16_units,
