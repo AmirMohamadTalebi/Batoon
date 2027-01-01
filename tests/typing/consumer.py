@@ -229,6 +229,9 @@ def use_locale_catalog(user: bt.User) -> None:
     assert_type(catalog.default, str)
     assert_type(catalog.text("welcome", language_code=user.language_code), str)
     assert_type(catalog.text("welcome"), str)
+    from batoon.state import _JSONValue
+    snapshot = assert_type(catalog.to_dict(), dict[str, _JSONValue])
+    assert_type(bt.LocaleCatalog.from_dict(snapshot), bt.LocaleCatalog)
 
 
 def use_form_inputs(message: bt.Message) -> None:

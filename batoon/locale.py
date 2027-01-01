@@ -5,6 +5,8 @@ import re
 from types import MappingProxyType
 from typing import Literal, Self, NoReturn
 
+from .state import _JSONValue
+
 _MAX_LOCALES = 32
 _MAX_KEYS = 128
 _MAX_KEY_BYTES = 128
@@ -316,6 +318,107 @@ class LocaleCatalog:
 
         object.__setattr__(self, "default", default_tag)
         object.__setattr__(self, "_translations", MappingProxyType(copied))
+
+    def to_dict(self) -> dict[str, _JSONValue]:
+        """Export a fresh version-1 developer translation configuration.
+
+        Preserve canonical stored locale tags, every explicit literal text,
+        and the configured locale/key order in ordered lists. Missing entries
+        stay missing; an explicit empty string stays present. The snapshot
+        contains the translation texts themselves, not rendered values,
+        caller language hints, user data or an audit result. No I/O occurs.
+        """
+        locales: list[_JSONValue] = []
+        for tag, messages in self._translations.items():
+            entries: list[_JSONValue] = []
+            for key, text in messages.items():
+                pair: list[_JSONValue] = [key, text]
+                entries.append(pair)
+            locales.append({"tag": tag, "entries": entries})
+        return {"schema_version": 1, "default": self.default, "locales": locales}
+
+    @classmethod
+    def from_dict(cls, payload: object) -> Self:
+        """Restore the closed version-1 ordered translation configuration.
+
+        Validate the plain dictionary/list shape and reject duplicate
+        normalized locale tags or exact keys before collapsing any pairs.
+        Reuse the native constructor's existing limits, text validation and
+        default completeness rules. No template is rendered, repaired or
+        audited implicitly: malformed configured templates remain literal
+        texts for the existing audit/render behavior. No storage or I/O.
+        """
+        if type(payload) is not dict:
+            raise TypeError("Locale catalog snapshot must be a plain dictionary.")
+        if len(payload) != 3:
+            raise ValueError("Locale catalog snapshot requires exactly its supported fields.")
+        record: dict[str, object] = {}
+        for key, value in payload.items():
+            if type(key) is not str:
+                raise TypeError("Locale catalog snapshot keys must be plain strings.")
+            if key not in ("schema_version", "default", "locales"):
+                raise ValueError("Locale catalog snapshot requires exactly its supported fields.")
+            record[key] = value
+        if record.keys() != {"schema_version", "default", "locales"}:
+            raise ValueError("Locale catalog snapshot requires exactly its supported fields.")
+        version = record["schema_version"]
+        if type(version) is not int:
+            raise TypeError("Locale catalog snapshot version must be a plain integer.")
+        if version != 1:
+            raise ValueError("Unsupported locale catalog snapshot version.")
+        default = _configured_tag(record["default"])
+        raw_locales = record["locales"]
+        if type(raw_locales) is not list:
+            raise TypeError("Locale catalog snapshot locales must be a plain list.")
+        if not 1 <= len(raw_locales) <= _MAX_LOCALES:
+            raise ValueError("Locale catalog requires between 1 and 32 locales.")
+        locales = tuple(raw_locales[:_MAX_LOCALES + 1])
+        if not 1 <= len(locales) <= _MAX_LOCALES:
+            raise ValueError("Locale catalog requires between 1 and 32 locales.")
+        translations: dict[str, dict[str, str]] = {}
+        for raw_locale in locales:
+            if type(raw_locale) is not dict:
+                raise TypeError("Locale catalog snapshot locale must be a plain dictionary.")
+            if len(raw_locale) != 2:
+                raise ValueError("Locale catalog snapshot locale requires exactly its supported fields.")
+            locale: dict[str, object] = {}
+            for field_name, value in raw_locale.items():
+                if type(field_name) is not str:
+                    raise TypeError("Locale catalog snapshot keys must be plain strings.")
+                if field_name not in ("tag", "entries"):
+                    raise ValueError("Locale catalog snapshot locale requires exactly its supported fields.")
+                locale[field_name] = value
+            if locale.keys() != {"tag", "entries"}:
+                raise ValueError("Locale catalog snapshot locale requires exactly its supported fields.")
+            tag = _configured_tag(locale["tag"])
+            if tag in translations:
+                raise ValueError("Locale catalog contains duplicate normalized locale tags.")
+            raw_entries = locale["entries"]
+            if type(raw_entries) is not list:
+                raise TypeError("Locale catalog snapshot entries must be a plain list.")
+            if len(raw_entries) > _MAX_KEYS:
+                raise ValueError("Locale catalog locale exceeds its key count limit.")
+            entries = tuple(raw_entries[:_MAX_KEYS + 1])
+            if len(entries) > _MAX_KEYS:
+                raise ValueError("Locale catalog locale exceeds its key count limit.")
+            messages: dict[str, str] = {}
+            for row in entries:
+                if type(row) is not list:
+                    raise TypeError("Locale catalog snapshot entries must be plain lists.")
+                if len(row) != 2:
+                    raise ValueError("Locale catalog snapshot entry requires exactly two values.")
+                pair = tuple(row[:3])
+                if len(pair) != 2:
+                    raise ValueError("Locale catalog snapshot entry requires exactly two values.")
+                key, text = pair
+                if type(key) is not str or type(text) is not str:
+                    raise TypeError("Locale catalog snapshot entries require plain strings.")
+                _key_size(key)
+                if key in messages:
+                    raise ValueError("Locale catalog snapshot contains duplicate exact keys.")
+                messages[key] = text
+            translations[tag] = messages
+        return cls(translations, default=default)
 
     def text(self, key: str, *, language_code: object = None) -> str:
         """Return configured text unchanged; invalid or missing hints use the default.
