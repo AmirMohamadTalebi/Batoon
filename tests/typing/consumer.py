@@ -450,6 +450,19 @@ def use_message_timestamps(message: bt.Message) -> None:
     assert_type(message.forward_date, int | None)
 
 
+def use_route_command_diff(current: bt.RouteManifest, previous: bt.RouteManifest) -> None:
+    diff = assert_type(current.diff_commands(previous), bt.RouteCommandDiff)
+    assert_type(diff.added, tuple[bt.CommandRoute, ...])
+    assert_type(diff.removed, tuple[bt.CommandRoute, ...])
+    assert_type(diff.changed, tuple[bt.RouteCommandChange, ...])
+    assert_type(diff.has_changes, bool)
+    assert_type(diff.order_changed, bool)
+    for change in diff.changed:
+        assert_type(change.before, bt.CommandRoute)
+        assert_type(change.after, bt.CommandRoute)
+    current.diff_commands([])  # type: ignore[arg-type]
+
+
 def use_command_route_explanation(app: bt.App, router: bt.Router, message: bt.Message) -> None:
     report = assert_type(app.explain_command_route(message, username="MyBot"), bt.CommandRouteExplanation)
     assert_type(router.explain_command_route(message, edited=True), bt.CommandRouteExplanation)

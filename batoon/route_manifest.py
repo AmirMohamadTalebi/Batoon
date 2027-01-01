@@ -12,6 +12,62 @@ class CommandRoute:
     exact: bool = field(default=False, repr=False)
 
 
+@dataclass(frozen=True, slots=True, repr=False)
+class RouteCommandChange:
+    """One shared registration whose described attributes changed."""
+
+    before: CommandRoute
+    after: CommandRoute
+
+    def __repr__(self) -> str:
+        return "RouteCommandChange()"
+
+
+@dataclass(frozen=True, slots=True, init=False, repr=False)
+class RouteCommandDiff:
+    """Detached local command registration comparison, not a dispatch report.
+
+    Added/changed records follow the new manifest; removed records follow
+    the previous one. Order changes compare only shared keys. Repr shows
+    counts, while explicitly accessing records exposes described names.
+    """
+
+    added: tuple[CommandRoute, ...]
+    removed: tuple[CommandRoute, ...]
+    changed: tuple[RouteCommandChange, ...]
+    order_changed: bool
+
+    def __init__(self) -> None:
+        raise TypeError("Use RouteManifest.diff_commands() to obtain a comparison.")
+
+    @classmethod
+    def _create(
+        cls, previous: dict[str, CommandRoute], current: dict[str, CommandRoute],
+    ) -> Self:
+        result = object.__new__(cls)
+        object.__setattr__(result, "added", tuple(record for name, record in current.items() if name not in previous))
+        object.__setattr__(result, "removed", tuple(record for name, record in previous.items() if name not in current))
+        object.__setattr__(result, "changed", tuple(
+            RouteCommandChange(previous[name], record) for name, record in current.items()
+            if name in previous and previous[name] != record
+        ))
+        object.__setattr__(result, "order_changed",
+                           tuple(name for name in previous if name in current)
+                           != tuple(name for name in current if name in previous))
+        return result
+
+    @property
+    def has_changes(self) -> bool:
+        return bool(self.added or self.removed or self.changed or self.order_changed)
+
+    def __repr__(self) -> str:
+        return (f"RouteCommandDiff(added={len(self.added)}, removed={len(self.removed)}, "
+                f"changed={len(self.changed)}, order_changed={self.order_changed})")
+
+    def __setstate__(self, state: object) -> None:
+        raise TypeError("RouteCommandDiff cannot restore serialized state.")
+
+
 @dataclass(frozen=True, slots=True)
 class CommandRouteExplanation:
     """Configured command priority and message lane, without evaluating predicates.
@@ -227,6 +283,18 @@ class RouteManifest:
     pre_checkout_registered: bool = False
     unknown_update_registered: bool = field(default=False, kw_only=True, repr=False)
 
+    def diff_commands(self, previous: "RouteManifest") -> RouteCommandDiff:
+        """Compare only described local command registrations with a previous snapshot.
+
+        Uses the normalized keys, alias ownership and filter/exact flags
+        already exposed in the manifest. Handler identity, filter behavior,
+        exact spelling variants, descriptions, callbacks and other lanes
+        are deliberately not compared. No route is executed or changed.
+        Each input is capped at 4096 keys, 4096 code points per name and
+        256 KiB total UTF-8 name/alias text; these are comparison-only limits.
+        """
+        return RouteCommandDiff._create(_command_snapshot(previous), _command_snapshot(self))
+
     def to_dict(self) -> dict[str, Any]:
         """Build a fresh JSON-safe payload. Opted-in callback data is included."""
         callbacks: dict[str, Any] = {
@@ -256,3 +324,50 @@ class RouteManifest:
             "callbacks": callbacks,
             **({"unknown_update": {"has_handler": True}} if self.unknown_update_registered else {}),
         }
+
+
+_MAX_DIFF_COMMANDS = 4096
+_MAX_DIFF_NAME_CHARS = 4096
+_MAX_DIFF_TEXT_BYTES = 256 * 1024
+
+
+def _command_snapshot(manifest: RouteManifest) -> dict[str, CommandRoute]:
+    # Accept only described native records. Do not inspect predicates,
+    # handlers, or even the other manifest lanes.
+    from .filters import _is_local_command_token
+
+    if type(manifest) is not RouteManifest:
+        raise TypeError("Route command comparison requires native RouteManifest objects.")
+    try:
+        records = manifest.commands
+    except AttributeError:
+        raise ValueError("Route command comparison requires initialized command records.") from None
+    if type(records) is not tuple:
+        raise TypeError("Route command comparison requires a plain command tuple.")
+    if len(records) > _MAX_DIFF_COMMANDS:
+        raise ValueError("Route command comparison exceeds its key count limit.")
+    result: dict[str, CommandRoute] = {}
+    size = 0
+    for record in records:
+        if type(record) is not CommandRoute:
+            raise TypeError("Route command comparison requires native CommandRoute records.")
+        try:
+            name, alias, has_filter, exact = record.name, record.alias_of, record.has_filter, record.exact
+        except AttributeError:
+            raise ValueError("Route command comparison requires initialized command records.") from None
+        if type(name) is not str or (alias is not None and type(alias) is not str):
+            raise TypeError("Route command comparison requires plain command names.")
+        if type(has_filter) is not bool or type(exact) is not bool:
+            raise TypeError("Route command comparison requires boolean command flags.")
+        for text in (name, alias):
+            if text is None:
+                continue
+            if len(text) > _MAX_DIFF_NAME_CHARS or not _is_local_command_token(text) or text.casefold() != text:
+                raise ValueError("Route command comparison requires bounded normalized native command keys.")
+            size += len(text.encode("utf-8"))
+            if size > _MAX_DIFF_TEXT_BYTES:
+                raise ValueError("Route command comparison exceeds its UTF-8 text limit.")
+        if name in result or name == alias:
+            raise ValueError("Route command comparison requires distinct native command keys.")
+        result[name] = CommandRoute(name, alias, has_filter, exact)
+    return result

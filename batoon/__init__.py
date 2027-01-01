@@ -62,7 +62,7 @@ from .command_options import CommandOptions, CommandOptionsResult
 from .command_arguments import CommandArguments, CommandArgumentsResult
 from .offset_store import AdvancingOffsetStore, OffsetCheckpoint, SQLiteOffsetStore
 from .project_stores import ProjectStores
-from .route_manifest import CallbackLane, CallbackRouteExplanation, CommandRoute, CommandRouteExplanation, KeyboardRouteIssue, KeyboardRouteReport, MessageLane, RouteManifest, RouteSummary
+from .route_manifest import CallbackLane, CallbackRouteExplanation, CommandRoute, CommandRouteExplanation, KeyboardRouteIssue, KeyboardRouteReport, MessageLane, RouteCommandChange, RouteCommandDiff, RouteManifest, RouteSummary
 from .router import MessageRoute, MessageRouteExplanation, OffsetStore, PollingRetryDecision, Router, RouterIncludeConflict, explain_polling_retry, run_polling, start_polling
 from .sqlite_state import SQLiteStateStore
 from .state import BoundState, ConversationState, InspectingStateStore, ConditionalClearStateStore, MergingTransitionStateStore, MatchingTransitionStateStore, MatchingUpdateStateStore, MatchingClearStateStore, RevisionedDraft, RevisionedDraftStateStore, RevisingDraftStateStore, PruningTransitionStateStore, RemovingStateStore, UpdatingStateStore, MemoryStateStore, StateStore, TakenStateData, TakingTransitionStateStore, TransitionStateStore
@@ -84,7 +84,7 @@ __all__ = [
     "DateRangeResult", "validate_date_range",
     "TimeRangeResult", "validate_time_range", "clock_ranges_overlap",
     "SQLiteWebhookReceiptStore", "WebhookClaim", "WebhookReceiptCounts", "WebhookReceiptHandle", "WebhookReceiptStatus", "WebhookDispatchOutcome",
-    "WorkflowSpec", "WorkflowCaseReport", "ActionSpec", "FilterSpec", "CallbackLane", "CallbackRouteExplanation", "CommandRoute", "CommandRouteExplanation", "KeyboardRouteIssue", "KeyboardRouteReport", "MessageLane", "RouteManifest", "RouteSummary",
+    "WorkflowSpec", "WorkflowCaseReport", "ActionSpec", "FilterSpec", "CallbackLane", "CallbackRouteExplanation", "CommandRoute", "CommandRouteExplanation", "KeyboardRouteIssue", "KeyboardRouteReport", "MessageLane", "RouteCommandChange", "RouteCommandDiff", "RouteManifest", "RouteSummary",
     "LabeledPrice", "MessageHandle",
     "LocaleCatalog", "LocaleCoverage", "LocaleTemplateIssue",
     "LocaleAudit", "LocaleAuditMissingKeys", "LocaleAuditTemplateIssue",
