@@ -36,6 +36,9 @@ _MAX_UPLOAD_FIELDS = 32
 _MAX_UPLOAD_FIELD_BYTES = 64 * 1024
 _MAX_UPLOAD_FILENAME_CHARS = 128
 _MAX_UPLOAD_CONTENT_BYTES = 512 * 1024
+_ALBUM_FIELDS = {"chat_id", "media", "message_thread_id", "reply_to_message_id", "reply_parameters"}
+_MAX_ALBUM_ITEMS = 10
+_MAX_ALBUM_FILES = 10
 
 
 def _encode(value: object) -> bytes:
@@ -201,6 +204,88 @@ def _check_upload_filename(filename: str) -> None:
     raise ValueError("Offline scenario upload filename requires valid UTF-8.")
 
 
+def _snapshot_album_files(
+    fields: dict[str, str], files: dict[str, tuple[str, bytes]],
+) -> tuple[tuple[str, tuple[str, bytes]], ...]:
+    # Only the bounded declared media fixture is decoded, never the incoming
+    # multipart body. Match the ordinary native photo/video attachment order.
+    if not fields.keys() <= _ALBUM_FIELDS or "media" not in fields:
+        raise ValueError("Offline album requires ordinary native form fields including media.")
+    entries: Any = None
+    try:
+        entries = json.loads(fields["media"], object_pairs_hook=_unique_object,
+                             parse_constant=_invalid_constant)
+    except (ValueError, RecursionError):
+        pass
+    if type(entries) is not list or not 2 <= len(entries) <= _MAX_ALBUM_ITEMS:
+        raise ValueError("Offline album requires two to ten ordinary photo/video entries.")
+    names: list[str] = []
+    for index, entry in enumerate(entries):
+        if type(entry) is not dict or entry.get("type") not in ("photo", "video"):
+            raise ValueError("Offline album supports only ordinary photo/video entries.")
+        is_video = entry["type"] == "video"
+        allowed = {"type", "media", "caption"}
+        if is_video:
+            allowed.update(("width", "height", "duration", "thumbnail"))
+        if not entry.keys() <= allowed:
+            raise ValueError("Offline album requires ordinary native entry fields.")
+        source = entry.get("media")
+        if type(source) is not str or not source.strip():
+            raise ValueError("Offline album requires a file ID or native attachment reference.")
+        media_name = f"media_{index}"
+        local = source == "attach://" + media_name
+        if local:
+            names.append(media_name)
+        elif source.lstrip().casefold().startswith("attach://") or "://" in source:
+            raise ValueError("Offline album fixtures support file IDs and native attachments only.")
+        if "caption" in entry and (type(entry["caption"]) is not str or len(entry["caption"]) > 1024):
+            raise ValueError("Offline album requires ordinary caption text.")
+        for key in ("width", "height", "duration"):
+            if key in entry and (type(entry[key]) is not int or entry[key] < 0):
+                raise ValueError("Offline album video dimensions require nonnegative integers.")
+        if "thumbnail" in entry:
+            thumb_name = f"thumb_{index}"
+            if not local or entry["thumbnail"] != "attach://" + thumb_name:
+                raise ValueError("Offline album thumbnail requires a native local-video attachment.")
+            names.append(thumb_name)
+    # The fixture declares the exact native JSON wire representation, not
+    # equivalent alternate whitespace, escaped text, or numeric spellings.
+    if json.dumps(entries, ensure_ascii=False, allow_nan=False) != fields["media"]:
+        raise ValueError("Offline album requires exact native media JSON wire text.")
+    if type(files) is not dict:
+        raise TypeError("Offline album files must be a plain dictionary.")
+    if not 1 <= len(files) <= _MAX_ALBUM_FILES:
+        raise ValueError("Offline album requires one to ten ordered native attachment files.")
+    if any(type(name) is not str for name in files):
+        raise TypeError("Offline album attachment names must be plain strings.")
+    if not 1 <= len(names) <= _MAX_ALBUM_FILES or list(files) != names:
+        raise ValueError("Offline album requires one to ten ordered native attachment files.")
+    result: list[tuple[str, tuple[str, bytes]]] = []
+    size = 0
+    for name, pair in files.items():
+        if type(name) is not str or type(pair) is not tuple or len(pair) != 2:
+            raise TypeError("Offline album files require plain name and filename/bytes pairs.")
+        filename, content = pair
+        _check_upload_filename(filename)
+        if type(content) is not bytes:
+            raise TypeError("Offline album file content must be plain bytes.")
+        if len(content) > _MAX_UPLOAD_CONTENT_BYTES:
+            raise ValueError("Offline album file content exceeds its byte limit.")
+        size += len(content)
+        if size > _MAX_BODY:
+            raise ValueError("Offline album file content exceeds its combined byte limit.")
+        result.append((name, (filename, content)))
+    return tuple(result)
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class _AlbumUploadStep:
+    fields: tuple[tuple[str, str], ...]
+    files: tuple[tuple[str, tuple[str, bytes]], ...]
+    response: bytes
+    status_code: int
+
+
 @dataclass(frozen=True, slots=True, repr=False)
 class _UploadStep:
     method: str
@@ -244,7 +329,8 @@ class OfflineBotScenario:
     environment token, live HTTP transport or sandbox for application code
     is provided. One-file upload steps match ordinary native document,
     photo, video, audio, voice, animation and sticker send serialization
-    using caller-supplied synthetic bytes.
+    using caller-supplied synthetic bytes. Separate album fixtures cover
+    ordinary native photo/video multipart albums with synthetic files.
     """
 
     _platform: Literal["bale", "telegram"]
@@ -258,7 +344,7 @@ class OfflineBotScenario:
             raise ValueError("Offline scenario platform must be bale or telegram.")
         self._platform = platform
         self._host = "api.telegram.org" if platform == "telegram" else "tapi.bale.ai"
-        self._steps: list[_Step | _FileStep | _UploadStep] = []
+        self._steps: list[_Step | _FileStep | _UploadStep | _AlbumUploadStep] = []
         self._total_size = 0
         self._matched = 0
         self._started = False
@@ -394,11 +480,52 @@ class OfflineBotScenario:
         return self._append_step(_UploadStep(method, snapshot, filename, content,
                                              _encode(response), status_code))
 
-    def _append_step(self, step: _Step | _FileStep | _UploadStep) -> Self:
+    def expect_album_upload(
+        self, fields: dict[str, str], *, files: dict[str, tuple[str, bytes]],
+        response: dict[str, Any], status_code: int = 200,
+    ) -> Self:
+        """Script one ordinary native sendMediaGroup multipart fixture.
+
+        Supply the exact ordered form wire strings (including chat_id and
+        native media JSON) and ordered attachment names mapped to filename
+        and synthetic bytes. Supports 2–10 photo/video items, file IDs mixed
+        with 1–10 local attachments (including optional local-video thumbnails).
+        Each file is limited to 512 KiB and the serialized multipart body to
+        1 MiB. These are fixture limits, not provider or native Bot limits.
+        All-ID albums still use expect() with JSON. No file reads, media
+        decoding, provider communication or arbitrary multipart methods.
+        """
+        if self._started:
+            raise RuntimeError("Offline scenario expectations are already sealed.")
+        if type(response) is not dict:
+            raise TypeError("Offline scenario upload response must be a plain JSON object.")
+        if type(status_code) is not int or not 200 <= status_code <= 599:
+            raise ValueError("Offline scenario HTTP status must be an integer from 200 to 599.")
+        if len(self._steps) >= _MAX_STEPS:
+            raise ValueError("Offline scenario has too many expectations.")
+        snapshot = _snapshot_upload_fields(fields, "")
+        attachments = _snapshot_album_files(dict(snapshot), files)
+        # All native random boundaries have the same byte length. Reject an
+        # over-cap expected multipart body before registering a fixture.
+        expected = httpx.Request(
+            "POST", f"https://{self._host}/bot{_TOKEN}/sendMediaGroup",
+            data=dict(snapshot), files=dict(attachments),
+            headers={"content-type": "multipart/form-data; boundary=" + "0" * 32},
+        ).read()
+        if len(expected) > _MAX_BODY:
+            raise ValueError("Offline album fixture exceeds its multipart byte limit.")
+        return self._append_step(_AlbumUploadStep(snapshot, attachments, _encode(response), status_code))
+
+    def _append_step(self, step: _Step | _FileStep | _UploadStep | _AlbumUploadStep) -> Self:
         if isinstance(step, _FileStep):
             size = len(step.encoded_path) + len(step.response)
         elif isinstance(step, _UploadStep):
             size = (len(step.content) + len(step.response) + len(step.filename.encode("utf-8"))
+                    + sum(len(name) + len(value.encode("utf-8")) for name, value in step.fields))
+        elif isinstance(step, _AlbumUploadStep):
+            size = (len(step.response)
+                    + sum(len(name) + len(filename.encode("utf-8")) + len(content)
+                          for name, (filename, content) in step.files)
                     + sum(len(name) + len(value.encode("utf-8")) for name, value in step.fields))
         else:
             size = len(step.params) + len(step.response) + _header_size(step.headers)
@@ -423,6 +550,8 @@ class OfflineBotScenario:
         if isinstance(step, _FileStep):
             return self._respond_file(request, step)
         if isinstance(step, _UploadStep):
+            return self._respond_upload(request, step)
+        if isinstance(step, _AlbumUploadStep):
             return self._respond_upload(request, step)
         expected_url = httpx.URL(f"https://{self._host}/bot{_TOKEN}/{step.method}")
         if request.method != "POST" or request.url != expected_url:
@@ -455,8 +584,9 @@ class OfflineBotScenario:
         return httpx.Response(step.status_code, headers=[("content-type", "application/json"), *step.headers],
                               content=step.response)
 
-    def _respond_upload(self, request: httpx.Request, step: _UploadStep) -> httpx.Response:
-        expected_url = httpx.URL(f"https://{self._host}/bot{_TOKEN}/{step.method}")
+    def _respond_upload(self, request: httpx.Request, step: _UploadStep | _AlbumUploadStep) -> httpx.Response:
+        method = step.method if isinstance(step, _UploadStep) else "sendMediaGroup"
+        expected_url = httpx.URL(f"https://{self._host}/bot{_TOKEN}/{method}")
         if request.method != "POST" or request.url != expected_url:
             self._fail("unexpected upload request method or destination")
         content_type = request.headers.get("content-type")
@@ -474,7 +604,8 @@ class OfflineBotScenario:
         try:
             expected = httpx.Request(
                 "POST", expected_url, data=dict(step.fields),
-                files={_UPLOAD_METHODS[step.method]: (step.filename, step.content)},
+                files=({_UPLOAD_METHODS[step.method]: (step.filename, step.content)}
+                       if isinstance(step, _UploadStep) else dict(step.files)),
                 headers={"content-type": content_type},
             )
             expected_body = expected.read()

@@ -1540,3 +1540,10 @@ def use_locale_audit(catalog: bt.LocaleCatalog) -> None:
         assert_type(issue.unexpected_names, tuple[str, ...])
     report.missing_keys = ()  # type: ignore[misc]
     catalog.audit(language_code="fa")  # type: ignore[call-arg]
+
+
+def use_offline_album_upload(scenario: bt.OfflineBotScenario) -> None:
+    fields = {"chat_id": "42", "media": '[{"type": "photo", "media": "attach://media_0"}, '
+                                          '{"type": "photo", "media": "other-id"}]'}
+    assert_type(scenario.expect_album_upload(fields, files={"media_0": ("photo.jpg", b"synthetic")},
+                                             response={"ok": True, "result": []}), bt.OfflineBotScenario)
