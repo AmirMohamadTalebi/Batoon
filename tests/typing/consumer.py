@@ -1344,6 +1344,8 @@ def use_inline_choice_pager(data: str) -> None:
         choices, item_namespace="product", navigation_namespace="pages", revision=1,
     ), bt.InlineChoicePager)
     page = assert_type(pager.page(1), bt.InlineChoicePage)
+    assert_type(pager.page_for_key("item-1"), bt.InlineChoicePage | None)
+    pager.page_for_key(1)  # type: ignore[arg-type]
     assert_type(page.number, int)
     assert_type(page.item_keys, tuple[str, ...])
     assert_type(page.keyboard(), bt.InlineKeyboard)

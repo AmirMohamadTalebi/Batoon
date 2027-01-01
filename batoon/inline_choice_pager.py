@@ -205,6 +205,30 @@ class InlineChoicePager:
             raise ValueError("Inline choice page is outside the available range.")
         return self._pages[number - 1]
 
+    def page_for_key(self, key: str) -> InlineChoicePage | None:
+        """Find the immutable page containing an explicit configured item key.
+
+        Keys are exact, case-sensitive, nonblank plain UTF-8 text of 1–64
+        characters. Return None for an unknown key. This is a local lookup
+        of developer-configured item metadata, not raw callback decoding,
+        a real selection, current existence or authorization. No keyboard
+        is sent or changed.
+        """
+        if type(key) is not str:
+            raise TypeError("Inline choice page lookup key must be a plain string.")
+        if not 1 <= len(key) <= 64 or not key.strip():
+            raise ValueError("Inline choice page lookup key must contain bounded, nonblank text.")
+        try:
+            key.encode("utf-8")
+        except UnicodeError:
+            raise ValueError("Inline choice page lookup key must contain valid UTF-8 text.") from None
+        if key not in self._keys:
+            return None
+        for page in self._pages:
+            if key in page.item_keys:
+                return page
+        return None
+
     def replace_choices(self, choices: _Choices, *, next_revision: int) -> "InlineChoicePager":
         """Build a fresh catalog at a strictly newer explicit navigation revision.
 
