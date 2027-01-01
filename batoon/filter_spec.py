@@ -4,7 +4,7 @@ from dataclasses import dataclass, field
 from typing import Any, Self, cast, get_args
 
 from . import filters
-from .action_spec import _json_nesting_is_bounded
+from .action_spec import _has_surrogate, _json_nesting_is_bounded
 from .models import _MediaKind
 
 _MAX_JSON_BYTES = 256 * 1024
@@ -107,7 +107,7 @@ def _canonical(document: object) -> dict[str, Any]:
             text = node["value"]
             if type(text) is not str or not 1 <= len(text) <= _MAX_TEXT:
                 raise ValueError("Filter text must contain 1 to 512 characters.")
-            if any(0xD800 <= ord(ch) <= 0xDFFF for ch in text):
+            if _has_surrogate(text):
                 raise ValueError("Filter text must contain valid Unicode.")
             if op in _PERSIAN_OPS:
                 return {"op": op, "value": text}

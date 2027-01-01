@@ -4,7 +4,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass, field
 from typing import Any, Literal, Self, cast, NoReturn
 
-from .action_spec import ActionSpec, _action_palette, _json_nesting_is_bounded
+from .action_spec import ActionSpec, _action_palette, _has_surrogate, _json_nesting_is_bounded
 from .filter_spec import FilterSpec, _CHAT_TYPES, _MAX_FILTER_JSON_DEPTH, _MEDIA_KINDS, _filter_palette, _media_kind_list
 from .filters import MessageFilter
 from .models import Message, WebAppData, _MediaKind
@@ -59,16 +59,16 @@ class _MessageFixture:
         if type(chat_type) is not str or chat_type not in _CHAT_TYPES:
             raise ValueError("Unsupported synthetic chat type.")
         if text is not None and (type(text) is not str or len(text) > _MAX_FIXTURE_TEXT
-                                 or any(0xD800 <= ord(c) <= 0xDFFF for c in text)):
+                                 or _has_surrogate(text)):
             raise ValueError("Invalid synthetic message text.")
         web_data = obj.get("web_app_data")
         if web_data is not None and (type(web_data) is not str or len(web_data) > _MAX_FIXTURE_TEXT
-                                     or any(0xD800 <= ord(c) <= 0xDFFF for c in web_data)):
+                                     or _has_surrogate(web_data)):
             raise ValueError("Invalid synthetic Mini App data.")
         media = _media_kind_list(obj.get("media_types", []), allow_empty=True)
         caption = obj.get("caption")
         if caption is not None and (type(caption) is not str or len(caption) > _MAX_FIXTURE_TEXT
-                                    or any(0xD800 <= ord(c) <= 0xDFFF for c in caption)):
+                                    or _has_surrogate(caption)):
             raise ValueError("Invalid synthetic message caption.")
         return cls(text, _ChatFixture(chat_type), WebAppData(web_data) if web_data is not None else None,
                    media, caption)

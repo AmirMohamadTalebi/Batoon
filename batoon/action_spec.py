@@ -1,5 +1,6 @@
 """Portable action intent for offline preview. No client, transport, renderer or executor."""
 import json
+import re
 from dataclasses import dataclass, field
 from typing import Any, Self
 
@@ -9,6 +10,12 @@ _MAX_JSON_DEPTH = 2  # Document object and action object.
 _MAX_TEXT = 4096
 _REPLY = "reply_text"
 _TARGET = "triggering_chat"
+_SURROGATE = re.compile("[\ud800-\udfff]")
+
+
+def _has_surrogate(text: str) -> bool:
+    """Check already exact native text without constructing a per-scalar iterator."""
+    return not text.isascii() and _SURROGATE.search(text) is not None
 
 
 def _action_palette() -> dict[str, Any]:
@@ -76,7 +83,7 @@ class ActionSpec:
         text = action["text"]
         if type(text) is not str or not 1 <= len(text) <= _MAX_TEXT or not text.strip():
             raise ValueError("Reply text must be a nonblank string of at most 4096 characters.")
-        if any(0xD800 <= ord(ch) <= 0xDFFF for ch in text):
+        if _has_surrogate(text):
             raise ValueError("Reply text must contain valid Unicode.")
         object.__setattr__(self, "_text", text)
 
