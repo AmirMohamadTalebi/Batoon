@@ -1547,3 +1547,10 @@ def use_offline_album_upload(scenario: bt.OfflineBotScenario) -> None:
                                           '{"type": "photo", "media": "other-id"}]'}
     assert_type(scenario.expect_album_upload(fields, files={"media_0": ("photo.jpg", b"synthetic")},
                                              response={"ok": True, "result": []}), bt.OfflineBotScenario)
+
+
+def use_keyboard_relayout(inline: bt.InlineKeyboard, reply: bt.ReplyKeyboardMarkup) -> None:
+    assert_type(inline.relayout((2, 0), (1,)), bt.InlineKeyboard)
+    assert_type(reply.relayout((2, 0), (1,)), bt.ReplyKeyboardMarkup)
+    inline.relayout([0, 1])  # type: ignore[arg-type]
+    reply.relayout(("0", "1"))  # type: ignore[arg-type]

@@ -1,7 +1,7 @@
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from itertools import islice
-from typing import TYPE_CHECKING, ClassVar, Literal, Self
+from typing import TYPE_CHECKING, ClassVar, Literal, Self, TypeVar
 from urllib.parse import urlsplit
 
 from .locale import LocaleCatalog
@@ -280,6 +280,38 @@ def _validate_pagination_namespace(items: tuple[InlineButton, ...], *, namespace
                 raise ValueError("An item callback cannot use the navigation namespace.")
 
 
+_LayoutButton = TypeVar("_LayoutButton")
+_MAX_LAYOUT_ROWS = 64
+_MAX_LAYOUT_BUTTONS = 256
+
+
+def _relayout_rows(
+    flat: list[_LayoutButton], rows: tuple[tuple[int, ...], ...], *, max_columns: int,
+) -> tuple[tuple[_LayoutButton, ...], ...]:
+    """Require a complete, bounded permutation of position indices."""
+    if len(rows) > _MAX_LAYOUT_ROWS:
+        raise ValueError("Keyboard relayout requires at most 64 rows.")
+    selected: set[int] = set()
+    result: list[tuple[_LayoutButton, ...]] = []
+    for row in rows:
+        if type(row) is not tuple:
+            raise TypeError("Keyboard relayout rows must be plain tuples of indices.")
+        if not 1 <= len(row) <= max_columns:
+            raise ValueError("Keyboard relayout row exceeds its button count limits.")
+        buttons: list[_LayoutButton] = []
+        for index in row:
+            if type(index) is not int:
+                raise TypeError("Keyboard relayout indices must be plain integers.")
+            if not 0 <= index < len(flat) or index in selected:
+                raise ValueError("Keyboard relayout requires each original position exactly once.")
+            selected.add(index)
+            buttons.append(flat[index])
+        result.append(tuple(buttons))
+    if len(selected) != len(flat):
+        raise ValueError("Keyboard relayout requires each original position exactly once.")
+    return tuple(result)
+
+
 class InlineKeyboard:
     def __init__(self, *rows: InlineRow) -> None:
         if any(not isinstance(row, InlineRow) for row in rows):
@@ -500,6 +532,36 @@ class InlineKeyboard:
     def copy(self) -> Self:
         """Make an independent row layout for adding per-conversation buttons."""
         return type(self)(*self._rows)
+
+    def relayout(self, *rows: tuple[int, ...]) -> Self:
+        """Reorder existing native buttons by their flattened zero-based positions.
+
+        The plan must include every original position exactly once. For
+        example, relayout((0, 2), (1,)) moves the third button beside the first.
+        The original keyboard, its labels and actions remain unchanged; only
+        the new keyboard's row layout changes. Duplicate button labels or
+        callback values are not ambiguous because indices refer to positions.
+
+        This local helper accepts up to 64 original and output rows, 4
+        buttons per row and 256 total buttons. An empty source requires
+        an empty plan. It neither edits a message nor registers routes.
+        """
+        if len(self._rows) > _MAX_LAYOUT_ROWS:
+            raise ValueError("Keyboard relayout requires at most 64 source rows.")
+        flat: list[InlineButton] = []
+        for row in self._rows:
+            if type(row) is not InlineRow:
+                raise TypeError("Keyboard relayout requires native inline rows.")
+            if not 1 <= len(row.buttons) <= InlineRow.MAX_BUTTONS:
+                raise ValueError("Keyboard relayout source row exceeds its button count limits.")
+            for button in row.buttons:
+                if type(button) is not InlineButton:
+                    raise TypeError("Keyboard relayout requires native inline buttons.")
+                flat.append(button)
+            if len(flat) > _MAX_LAYOUT_BUTTONS:
+                raise ValueError("Keyboard relayout accepts at most 256 source buttons.")
+        plan = _relayout_rows(flat, rows, max_columns=InlineRow.MAX_BUTTONS)
+        return type(self)(*(InlineRow(*row) for row in plan))
 
     def disable_callbacks(self, *data: str) -> Self:
         """Return a new layout with every selected literal callback disabled.
@@ -771,6 +833,33 @@ class ReplyKeyboardMarkup:
     def copy(self) -> Self:
         """Make an independent row layout for adding per-conversation buttons."""
         return type(self)(*self._rows)
+
+    def relayout(self, *rows: tuple[int, ...]) -> Self:
+        """Reorder every existing native button by flattened zero-based position.
+
+        Plain text and typed request buttons retain exactly their original
+        types, labels and actions. Each position must appear once, even
+        if labels are repeated. Both layouts are independent builders.
+
+        This local helper accepts up to 64 original and output rows, 64
+        buttons per row and 256 total buttons. An empty builder can be
+        relaid with an empty plan; it still needs a row before serialization.
+        It does not send, request user information or edit a message.
+        """
+        if len(self._rows) > _MAX_LAYOUT_ROWS:
+            raise ValueError("Keyboard relayout requires at most 64 source rows.")
+        flat: list[_ReplyButton] = []
+        for row in self._rows:
+            if not 1 <= len(row) <= 64:
+                raise ValueError("Keyboard relayout source row exceeds its button count limits.")
+            for button in row:
+                if type(button) is not str and type(button) is not KeyboardButton:
+                    raise TypeError("Keyboard relayout requires native reply buttons or strings.")
+                flat.append(button)
+            if len(flat) > _MAX_LAYOUT_BUTTONS:
+                raise ValueError("Keyboard relayout accepts at most 256 source buttons.")
+        plan = _relayout_rows(flat, rows, max_columns=64)
+        return type(self)(*plan)
 
     def row(self, *buttons: _ReplyButton) -> Self:
         if not buttons:
