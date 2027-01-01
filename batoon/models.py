@@ -6,6 +6,7 @@ from enum import Enum
 from itertools import islice
 import json
 import math
+from operator import attrgetter
 from pathlib import Path
 import re
 from typing import TYPE_CHECKING, Any, Literal, Self, TypeVar, cast, get_args, overload, NoReturn
@@ -306,6 +307,10 @@ class LocationPointDistance:
     distance_meters: float = field(repr=False)
 
 
+# Stable sort retains the append/input order for exact distance ties.
+_LOCATION_DISTANCE_KEY = attrgetter("distance_meters")
+
+
 @dataclass(frozen=True, slots=True)
 class Location:
     """Reported shared point and optional Telegram metadata; no tracking or I/O."""
@@ -380,7 +385,7 @@ class Location:
                 raise TypeError("Point ranking requires plain latitude/longitude pairs.")
             distance = Location.distance_meters_to(self, point[0], point[1])
             ranked.append(LocationPointDistance(index, distance))
-        ranked.sort(key=lambda record: (record.distance_meters, record.index))
+        ranked.sort(key=_LOCATION_DISTANCE_KEY)
         return tuple(ranked[:limit])
 
 
