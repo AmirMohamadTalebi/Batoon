@@ -1593,3 +1593,11 @@ def use_weekly_hours() -> None:
     assert_type(status.minutes_until_change, int | None)
     hours.status(weekday="Monday", clock="10:00")  # type: ignore[arg-type]
     status.is_open = False  # type: ignore[misc]
+
+
+def use_pack_text_blocks() -> None:
+    assert_type(bt.pack_text_blocks(("item A", "item B"), max_chars=32), tuple[str, ...])
+    assert_type(bt.pack_text_blocks(["item A"], max_chars=32, separator=" | ",
+                                    max_utf8_bytes=32), tuple[str, ...])
+    bt.pack_text_blocks("not a block list", max_chars=32)  # type: ignore[arg-type]
+    bt.pack_text_blocks(["item A"], max_chars="32")  # type: ignore[arg-type]

@@ -52,6 +52,7 @@ from .message_revision_tracker import MessageRevisionObservation, MessageRevisio
 from .reply_choice_menu import ReplyChoiceMenu
 from .message_rate_gate import MessageRateBudget, MessageRateDecision, MessageRateGate
 from .text_chunks import split_text
+from .text_block_packing import pack_text_blocks
 from .text_metrics import TextMetrics, measure_text
 from .telegram_markdown import escape_telegram_markdown_v2
 from .text_preview import truncate_text
@@ -95,7 +96,7 @@ __all__ = [
     "MessageRevisionObservation", "MessageRevisionTracker",
     "ReplyChoiceMenu",
     "MessageRateBudget", "MessageRateDecision", "MessageRateGate",
-    "split_text",
+    "split_text", "pack_text_blocks",
     "FormattedText", "TextPart",
     "TextMetrics", "measure_text", "truncate_text",
     "escape_telegram_markdown_v2",
