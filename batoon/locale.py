@@ -159,6 +159,105 @@ class LocaleTemplateIssue:
         raise TypeError("Locale template issues cannot be restored.")
 
 
+def _template_names(template: str) -> dict[str, None] | None:
+    names: dict[str, None] = {}
+    for match in _RENDER_TOKEN.finditer(template):
+        if (name := match[1]) is not None:
+            names[name] = None
+        elif len(match[0]) != 2:
+            return None
+    return names
+
+
+class _LocaleAuditValue:
+    __slots__ = ()
+
+    def __copy__(self) -> Self:
+        return self
+
+    def __deepcopy__(self, memo: object) -> Self:
+        return self
+
+    def __reduce_ex__(self, protocol: object) -> NoReturn:
+        raise TypeError("Locale audit reports cannot be serialized.")
+
+
+
+@dataclass(frozen=True, slots=True, init=False)
+class LocaleAuditMissingKeys(_LocaleAuditValue):
+    """Keys not explicitly translated for one configured locale."""
+
+    locale: str
+    keys: tuple[str, ...] = field(repr=False)
+
+    def __init__(self) -> None:
+        raise TypeError("Use LocaleCatalog.audit to obtain a report.")
+
+    def __setstate__(self, state: object) -> None:
+        raise TypeError("Locale audit reports cannot be restored.")
+
+    @classmethod
+    def _create(cls, locale: str, keys: tuple[str, ...]) -> Self:
+        result = object.__new__(cls)
+        object.__setattr__(result, "locale", locale)
+        object.__setattr__(result, "keys", keys)
+        return result
+
+
+@dataclass(frozen=True, slots=True, init=False)
+class LocaleAuditTemplateIssue(_LocaleAuditValue):
+    """A malformed explicit template or mismatch against its default."""
+
+    locale: str
+    key: str = field(repr=False)
+    reason: Literal["malformed", "placeholder_mismatch"]
+    missing_names: tuple[str, ...] = field(repr=False)
+    unexpected_names: tuple[str, ...] = field(repr=False)
+
+    def __init__(self) -> None:
+        raise TypeError("Use LocaleCatalog.audit to obtain a report.")
+
+    def __setstate__(self, state: object) -> None:
+        raise TypeError("Locale audit reports cannot be restored.")
+
+    @classmethod
+    def _create(
+        cls, locale: str, key: str, reason: Literal["malformed", "placeholder_mismatch"], *,
+        missing_names: tuple[str, ...] = (), unexpected_names: tuple[str, ...] = (),
+    ) -> Self:
+        result = object.__new__(cls)
+        object.__setattr__(result, "locale", locale)
+        object.__setattr__(result, "key", key)
+        object.__setattr__(result, "reason", reason)
+        object.__setattr__(result, "missing_names", missing_names)
+        object.__setattr__(result, "unexpected_names", unexpected_names)
+        return result
+
+
+@dataclass(frozen=True, slots=True, init=False)
+class LocaleAudit(_LocaleAuditValue):
+    """Immutable catalog-wide exact translation coverage and template diagnostics."""
+
+    missing_keys: tuple[LocaleAuditMissingKeys, ...]
+    template_issues: tuple[LocaleAuditTemplateIssue, ...]
+
+    def __init__(self) -> None:
+        raise TypeError("Use LocaleCatalog.audit to obtain a report.")
+
+    def __setstate__(self, state: object) -> None:
+        raise TypeError("Locale audit reports cannot be restored.")
+
+    @classmethod
+    def _create(
+        cls, missing_keys: tuple[LocaleAuditMissingKeys, ...],
+        template_issues: tuple[LocaleAuditTemplateIssue, ...],
+    ) -> Self:
+        result = object.__new__(cls)
+        object.__setattr__(result, "missing_keys", missing_keys)
+        object.__setattr__(result, "template_issues", template_issues)
+        return result
+
+
 @dataclass(frozen=True, slots=True, init=False)
 class LocaleCatalog:
     """Explicit local text selection with per-key exact, primary, then default fallback.
@@ -339,6 +438,48 @@ class LocaleCatalog:
                         missing_names=missing, unexpected_names=unexpected,
                     ))
         return tuple(issues)
+
+    def audit(self) -> LocaleAudit:
+        """Audit developer-owned templates against the configured default.
+
+        List absent exact keys for each configured locale, not failures of
+        fallback. Explicit empty strings are present. Check every explicitly
+        configured template using render()'s literal brace grammar, comparing
+        distinct placeholder names against the default's names for that key.
+        Malformed templates report no partial names; a malformed default
+        prevents mismatch comparisons for that key, but other malformed
+        explicit templates are still reported.
+
+        Reports follow configured locale order, then default key order;
+        missing/unexpected placeholder names follow first occurrence in their
+        respective templates. No text, render values, or inferred user
+        language are returned. This checks structure only, not translation
+        accuracy, render-value count/size limits, markup, or delivery.
+        """
+        defaults = self._translations[self.default]
+        expected = {key: _template_names(text) for key, text in defaults.items()}
+        omissions: list[LocaleAuditMissingKeys] = []
+        issues: list[LocaleAuditTemplateIssue] = []
+        for locale, messages in self._translations.items():
+            missing_keys = tuple(key for key in defaults if key not in messages)
+            if missing_keys:
+                omissions.append(LocaleAuditMissingKeys._create(locale, missing_keys))
+            for key in defaults:
+                if key not in messages:
+                    continue
+                baseline = expected[key]
+                actual = baseline if locale == self.default else _template_names(messages[key])
+                if actual is None:
+                    issues.append(LocaleAuditTemplateIssue._create(locale, key, "malformed"))
+                elif baseline is not None:
+                    missing = tuple(name for name in baseline if name not in actual)
+                    unexpected = tuple(name for name in actual if name not in baseline)
+                    if missing or unexpected:
+                        issues.append(LocaleAuditTemplateIssue._create(
+                            locale, key, "placeholder_mismatch",
+                            missing_names=missing, unexpected_names=unexpected,
+                        ))
+        return LocaleAudit._create(tuple(omissions), tuple(issues))
 
     def coverage(self, *, language_code: object = None) -> LocaleCoverage:
         """Count exact, primary, and default resolutions of all configured keys.

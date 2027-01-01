@@ -1522,3 +1522,21 @@ def use_form_draft_prompt_binding(draft: bt.FormDraft, prompt: bt.Message, messa
     assert_type(step.key, str | None)
     assert_type(step.ok, bool)
     draft.bind_prompt(prompt, user_id="7")  # type: ignore[arg-type]
+
+
+def use_locale_audit(catalog: bt.LocaleCatalog) -> None:
+    from typing import Literal
+    report = assert_type(catalog.audit(), bt.LocaleAudit)
+    assert_type(report.missing_keys, tuple[bt.LocaleAuditMissingKeys, ...])
+    assert_type(report.template_issues, tuple[bt.LocaleAuditTemplateIssue, ...])
+    for missing in report.missing_keys:
+        assert_type(missing.locale, str)
+        assert_type(missing.keys, tuple[str, ...])
+    for issue in report.template_issues:
+        assert_type(issue.locale, str)
+        assert_type(issue.key, str)
+        assert_type(issue.reason, Literal["malformed", "placeholder_mismatch"])
+        assert_type(issue.missing_names, tuple[str, ...])
+        assert_type(issue.unexpected_names, tuple[str, ...])
+    report.missing_keys = ()  # type: ignore[misc]
+    catalog.audit(language_code="fa")  # type: ignore[call-arg]
