@@ -413,12 +413,14 @@ class FormRowIssue:
 
 @dataclass(frozen=True, slots=True, init=False)
 class FormRowsResult:
-    """Immutable complete-row validation report with no partial row values.
+    """Immutable validation report with no partial batch values.
 
     Ordinary row failures report indices and the existing FormIssue records
     only, in input row order and then the native schema issue order. A
-    successful batch holds canonical values in the input row order; values
-    returns fresh dictionaries only when every row passed.
+    successful batch holds canonical supplied values in input row order;
+    values returns fresh dictionaries only when every row passed under the
+    caller's chosen required/optional mode. Success does not imply every
+    schema field is present if the caller explicitly permitted omissions.
     """
 
     row_count: int
@@ -443,12 +445,12 @@ class FormRowsResult:
 
     @property
     def ok(self) -> bool:
-        """True only if every full row passed."""
+        """True only if every row passed under the chosen validation mode."""
         return not self.invalid_rows
 
     @property
     def values(self) -> tuple[dict[str, int | str], ...]:
-        """Fresh canonical dictionaries, available only on whole-batch success."""
+        """Fresh canonical supplied dictionaries, only on whole-batch success."""
         if self._values is None:
             raise ValueError("Every complete form row must validate before accessing row values.")
         return tuple(dict(row) for row in self._values)
@@ -613,12 +615,21 @@ class FormSchema:
         note but still requires quantity and date. Nothing is added to
         the schema, submitted values, defaults or bot state.
         """
+        require_all, names = FormSchema._optional_validation_mode(self, optional)
+        if names:
+            return FormSchema._validate(self, values, require_all=True, optional=names)
+        return FormSchema._validate(self, values, require_all=require_all)
+
+    def _optional_validation_mode(
+        self, optional: tuple[str, ...],
+    ) -> tuple[bool, frozenset[str]]:
+        """Validate the explicit optional names once before processing input."""
         if type(optional) is not tuple:
             raise TypeError("Optional form schema keys must be a plain tuple.")
         if len(optional) > len(self._fields):
             raise ValueError("Optional form schema keys must be distinct configured names.")
         if not optional:
-            return FormSchema._validate(self, values, require_all=True)
+            return True, frozenset()
         configured = {key for key, _ in self._fields}
         names: set[str] = set()
         for raw_key in optional:
@@ -627,8 +638,8 @@ class FormSchema:
                 raise ValueError("Optional form schema keys must be distinct configured names.")
             names.add(key)
         if len(names) == len(configured):
-            return FormSchema._validate(self, values, require_all=False)
-        return FormSchema._validate(self, values, require_all=True, optional=frozenset(names))
+            return False, frozenset()
+        return True, frozenset(names)
 
     def validate_with_defaults(
         self, values: dict[str, _RawT], *, defaults: dict[str, str],
@@ -686,24 +697,33 @@ class FormSchema:
 
     def validate_rows(
         self, rows: list[dict[str, _RawT]] | tuple[dict[str, _RawT], ...],
+        *, optional: tuple[str, ...] = (),
     ) -> FormRowsResult:
-        """Validate 1–32 explicit developer-provided rows using full validation.
+        """Validate 1–32 explicit developer-provided rows.
 
         Accept a plain list or tuple of plain dictionaries, retaining input
-        row order. Every row is independently checked by the same full
-        validate() rules, field order and per-row bounds (at most 64
-        entries and a 128 KiB UTF-8 processing budget). A malformed input
-        container or structural/budget validation error raises as in
-        validate(); ordinary missing, invalid and unknown field issues
-        are gathered for all rows, indexed from 1.
+        row order. By default every field is required, as in validate().
+        The same explicit optional tuple applies to every row, as in
+        validate_with_optional(); validate this configuration once before
+        processing rows. Only absent named optional fields are ignored;
+        all known supplied values and unknown fields still undergo the
+        ordinary checks. Naming every field as optional permits empty rows.
+        Every row retains the same field order and per-row bounds (at most
+        64 entries and a 128 KiB UTF-8 processing budget). A malformed input
+        container or structural/budget error raises as in validate().
+        Ordinary missing, invalid and unknown issues are gathered for all
+        rows, indexed from 1.
 
-        On success, values gives fresh canonical dictionaries in row order.
-        On ordinary failure, the report contains only indices, counts and
-        the ordinary FormIssue records, with no retained valid row values.
-        No partial/default mode, state, storage, cross-row constraints,
-        authorization, actual import or I/O occurs. Existing single-row
-        validation methods are unchanged.
+        On success, values gives fresh canonical supplied dictionaries in
+        row order; every row passed the chosen mode, not necessarily every
+        schema field was supplied. On ordinary failure, the report contains
+        only indices, counts and ordinary FormIssue records, with no retained
+        valid row values. For quantity, date and note, optional=("note",)
+        permits absent notes but requires quantity and date on every row.
+        No defaults, schema mutation, state, storage, cross-row constraints,
+        authorization, actual import or I/O occurs.
         """
+        require_all, names = FormSchema._optional_validation_mode(self, optional)
         if type(rows) is not list and type(rows) is not tuple:
             raise TypeError("Form schema rows must be a plain list or tuple.")
         if not 1 <= len(rows) <= _MAX_ROWS:
@@ -718,7 +738,10 @@ class FormSchema:
         invalid: list[int] = []
         issues: list[FormRowIssue] = []
         for index, row in enumerate(snapshot, 1):
-            result = FormSchema._validate(self, row, require_all=True)
+            if names:
+                result = FormSchema._validate(self, row, require_all=True, optional=names)
+            else:
+                result = FormSchema._validate(self, row, require_all=require_all)
             if not result.ok:
                 invalid.append(index)
                 issues.extend(FormRowIssue(index, issue) for issue in result.issues)
