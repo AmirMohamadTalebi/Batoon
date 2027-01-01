@@ -158,6 +158,43 @@ def regex(
     return Regex(pattern, flags=flags, source=source, max_length=max_length, fullmatch=fullmatch)
 
 
+def _literal_alias_size(value: object) -> int | None:
+    if type(value) is not str or len(value) > 4096:
+        return None
+    try:
+        size = len(value.encode("utf-8"))
+    except UnicodeError:
+        return None
+    return size if size <= 16 * 1024 else None
+
+
+def _literal_alias_matcher(values: tuple[str, ...], ignore_case: bool) -> Callable[[object], bool]:
+    if type(ignore_case) is not bool:
+        raise TypeError("ignore_case must be a boolean.")
+    if not 1 <= len(values) <= 128:
+        raise ValueError("one_of() requires 1 to 128 literals.")
+    total = 0
+    normalized = set()
+    for value in values:
+        if type(value) is not str:
+            raise TypeError("one_of() requires plain string literals.")
+        size = _literal_alias_size(value)
+        if size is None:
+            raise ValueError("one_of() requires bounded, valid UTF-8 literals.")
+        total += size
+        if total > 128 * 1024:
+            raise ValueError("one_of() literals exceed the total UTF-8 size limit.")
+        normalized.add(value.casefold() if ignore_case else value)
+    aliases = frozenset(normalized)
+
+    def matches(value: object) -> bool:
+        if type(value) is not str or _literal_alias_size(value) is None:
+            return False
+        return (value.casefold() if ignore_case else value) in aliases
+
+    return matches
+
+
 class _TextFilter(MessageFilter):
     __slots__ = ("_get_value",)
 
@@ -244,6 +281,17 @@ class _TextFilter(MessageFilter):
 
         return MessageFilter(matches)
 
+    def one_of(self, *values: str, ignore_case: bool = False) -> MessageFilter:
+        """Match any complete literal, optionally using Unicode casefold.
+
+        Accept 1..128 plain strings, each at most 4096 code points and 16 KiB
+        UTF-8, with at most 128 KiB total before folding. Missing, non-plain,
+        malformed or oversized incoming content never matches. Empty strings
+        match only explicitly empty content. No trimming or other normalization.
+        """
+        matches_value = _literal_alias_matcher(values, ignore_case)
+        return MessageFilter(lambda message: matches_value(self._get_value(message)))
+
 
 text = _TextFilter(lambda message: message.text)
 caption = _TextFilter(lambda message: message.caption)
@@ -313,6 +361,14 @@ class _TextOrCaptionFilter(MessageFilter):
             value, contains=contains, starts_with=starts_with, ends_with=ends_with,
             ignore_case=ignore_case,
         )
+
+    def one_of(self, *values: str, ignore_case: bool = False) -> MessageFilter:
+        """Match any complete literal in either field independently.
+
+        Uses the same bounds and literal semantics as text.one_of().
+        """
+        matches_value = _literal_alias_matcher(values, ignore_case)
+        return MessageFilter(lambda message: matches_value(message.text) or matches_value(message.caption))
 
 
 text_or_caption = _TextOrCaptionFilter()
