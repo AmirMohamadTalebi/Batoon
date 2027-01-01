@@ -176,6 +176,56 @@ class ReplyChoiceMenu:
         object.__setattr__(result, "_row_sizes", tuple(sizes))
         return result
 
+    def keep_keys(self, keys: list[str] | tuple[str, ...]) -> "ReplyChoiceMenu":
+        """Capture a nonempty subset of existing developer-configured choices.
+
+        Supply distinct known keys in a plain list or tuple. The original
+        display order (not request order), captured labels and matching
+        options are preserved. Uniform-column layouts reflow with the
+        original column count. Explicit rows keep their surviving members
+        in order and drop empty rows, without moving other choices between
+        rows. Return a fresh native menu, leaving the original unchanged.
+
+        The new snapshot contains and matches only the retained choices
+        under the same local text matching rules. This is not permission,
+        stale-click or freshness validation; no keyboard is sent or changed
+        remotely. No locale lookup, state or persistence occurs.
+        """
+        if type(self) is not ReplyChoiceMenu:
+            raise TypeError("Reply choice subset requires a native ReplyChoiceMenu.")
+        if type(keys) not in (list, tuple):
+            raise TypeError("Reply choice subset keys must be a plain list or tuple.")
+        try:
+            options, columns, sizes, rule = self._options, self._columns, self._row_sizes, self._rule
+        except AttributeError:
+            raise ValueError("Reply choice subset requires an initialized menu.") from None
+        if not 1 <= len(keys) <= len(options):
+            raise ValueError("Reply choice subset requires nonempty distinct configured keys.")
+        snapshot = tuple(keys[:_MAX_OPTIONS + 1])
+        if not 1 <= len(snapshot) <= len(options):
+            raise ValueError("Reply choice subset requires nonempty distinct configured keys.")
+        available = {key for key, _ in options}
+        retained: set[str] = set()
+        for raw_key in snapshot:
+            key, _ = _menu_key(raw_key)
+            if key not in available or key in retained:
+                raise ValueError("Reply choice subset requires nonempty distinct configured keys.")
+            retained.add(key)
+        labels = {key: label for key, label in options if key in retained}
+        result = ReplyChoiceMenu(
+            labels, columns=columns, trim=rule._trim, persian_letters=rule._persian_letters,
+        )
+        if sizes:
+            kept_sizes: list[int] = []
+            start = 0
+            for size in sizes:
+                count = sum(key in retained for key, _ in options[start:start + size])
+                if count:
+                    kept_sizes.append(count)
+                start += size
+            object.__setattr__(result, "_row_sizes", tuple(kept_sizes))
+        return result
+
     def relabel(self, labels: dict[str, str]) -> "ReplyChoiceMenu":
         """Capture replacement display labels without changing this layout.
 

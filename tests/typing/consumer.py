@@ -1832,3 +1832,9 @@ def use_optional_form_rows(schema: bt.FormSchema) -> None:
                          bt.FormRowsResult)
     assert_type(report.values, tuple[dict[str, int | str], ...])
     schema.validate_rows([{}], optional=["note"])  # type: ignore[arg-type]
+
+
+def use_reply_choice_subset(menu: bt.ReplyChoiceMenu) -> None:
+    assert_type(menu.keep_keys(("products", "help")), bt.ReplyChoiceMenu)
+    assert_type(menu.keep_keys(["help"]).keyboard(), bt.ReplyKeyboardMarkup)
+    menu.keep_keys("products")  # type: ignore[arg-type]
