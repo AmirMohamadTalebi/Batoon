@@ -204,12 +204,18 @@ class FormattedText:
                 raise ValueError("Formatted text exceeds its styled span limit.")
             # Native fragments hold scalar-aligned, non-overlapping spans.
             # Validate their immutable structure before copying offsets.
-            boundaries = {0}
-            position = 0
-            if fragment_spans:
+            # Strict _part_units has validated Unicode. When every scalar
+            # occupies one UTF-16 unit, use a compact range of boundaries.
+            # Supplementary text still needs its exact explicit set.
+            boundaries: set[int] | range
+            if fragment_spans and size != len(text):
+                boundaries = {0}
+                position = 0
                 for char in text:
                     position += 2 if ord(char) > 0xFFFF else 1
                     boundaries.add(position)
+            else:
+                boundaries = range(size + 1)
             end = 0
             for span in fragment_spans:
                 if type(span) is not tuple or len(span) != 3:
