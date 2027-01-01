@@ -381,10 +381,12 @@ class FormSchema:
     Keys are exact, case-sensitive nonblank UTF-8 text (up to 128 bytes,
     excluding ASCII control characters). The configuration budget is 512 KiB
     across key and choice text bytes. Use the supported FormField factories;
-    no optional fields, defaults, nested rules or user callbacks.
+    no configured optional fields, stored defaults, nested rules or user
+    callbacks.
 
     Full validation checks completeness; validate_partial explicitly checks
-    supplied fields only. This is local validation, not a workflow, permission
+    supplied fields only. validate_with_defaults accepts explicit one-shot
+    defaults without changing the schema. This is local validation, not a workflow, permission
     check, persistence operation, or guarantee that a message can be sent.
     """
 
@@ -492,6 +494,60 @@ class FormSchema:
         choose if and how to merge a successful patch.
         """
         return FormSchema._validate(self, values, require_all=False)
+
+    def validate_with_defaults(
+        self, values: dict[str, _RawT], *, defaults: dict[str, str],
+    ) -> FormSchemaResult:
+        """Validate a complete form after applying explicit absent-field defaults.
+
+        Supply a plain dictionary of known field names mapped to valid
+        raw text defaults. Every default must independently pass its existing
+        field rule, including defaults overridden by supplied values.
+        Unknown or invalid defaults raise an error before validating the
+        supplied values. Default text uses the same rules and processing
+        bounds as validate_partial(), and is not stored on the schema.
+
+        Only a truly absent key receives its configured default.
+        Explicit None, empty or invalid input still goes through the
+        existing rule; no default replaces it. Unknown submitted keys
+        remain unknown. The effective input, including applied defaults,
+        is subject to the existing full validation entry and byte limits.
+        Return a full FormSchemaResult with native canonical values and
+        issue order. Neither caller dictionary nor the schema is changed.
+
+        For a form with size and quantity fields, values={"size": "medium"}
+        and defaults={"quantity": "1"} validate the complete form using its
+        ordinary rules. No automatic reply, inference, persistence or
+        authorization is performed.
+        """
+        if type(defaults) is not dict:
+            raise TypeError("Form schema defaults must be a plain dictionary.")
+        if len(defaults) > len(self._fields):
+            raise ValueError("Form schema defaults must identify configured fields.")
+        configured = dict(self._fields)
+        copied_defaults: dict[str, str] = {}
+        for raw_key, raw in defaults.items():
+            key, _ = _key(raw_key)
+            if key not in configured:
+                raise ValueError("Form schema defaults must identify configured fields.")
+            if type(raw) is not str:
+                raise TypeError("Form schema defaults must be plain strings.")
+            copied_defaults[key] = raw
+        if not FormSchema._validate(self, copied_defaults, require_all=False).ok:
+            raise ValueError("Form schema defaults must validate under their field rules.")
+
+        if type(values) is not dict:
+            raise TypeError("Form schema values must be a plain dictionary.")
+        if len(values) > _MAX_SUPPLIED:
+            raise ValueError("Form schema input exceeds its entry count limit.")
+        merged: dict[str, object] = {}
+        for raw_key, raw_value in values.items():
+            key, _ = _key(raw_key)
+            merged[key] = raw_value
+        for key, raw in copied_defaults.items():
+            if key not in merged:
+                merged[key] = raw
+        return FormSchema._validate(self, merged, require_all=True)
 
     def _validate(self, values: dict[str, _RawT], *, require_all: bool) -> FormSchemaResult:
         if type(values) is not dict:

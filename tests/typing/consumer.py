@@ -1676,3 +1676,10 @@ def use_offline_callback_update() -> None:
         user_id=7, bot_id=900), dict[str, Any])
     bt.OfflineBotScenario.callback_update("help", update_id=1, callback_id="click", message_id=2,
                                           chat_id=42, user_id=7, bot_id="bot")  # type: ignore[arg-type]
+
+
+def use_form_schema_defaults(schema: bt.FormSchema) -> None:
+    result = assert_type(schema.validate_with_defaults({"size": "medium"}, defaults={"quantity": "1"}),
+                         bt.FormSchemaResult)
+    assert_type(result.values, dict[str, int | str])
+    schema.validate_with_defaults({"size": "medium"}, defaults={"quantity": 1})  # type: ignore[dict-item]
