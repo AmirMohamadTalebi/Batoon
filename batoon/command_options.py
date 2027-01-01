@@ -16,6 +16,7 @@ _DefaultT = TypeVar('_DefaultT', bound=_Value)
 _Reason = Literal['invalid_tokens', 'invalid_option', 'unknown_option', 'duplicate_option',
                   'missing_value', 'missing_option', 'invalid_value', 'unexpected_value']
 _MAX_OPTIONS = 32
+_MAX_ALIASES = 32
 
 
 def _valid_name(name: object) -> bool:
@@ -76,6 +77,11 @@ class CommandOptions:
     values never fall back to a default. Presence-only optional flags are
     configured separately and never consume a following value. Successful
     flags are returned in configured order; absent flags are not included.
+    Optional aliases map alternate long-option names to configured canonical
+    field or flag names, for example {"q": "quantity"} accepts --q. At
+    most 32 aliases may be configured separately from fields and flags.
+    Canonical names, required/default settings and result keys stay unchanged.
+    No alias chains, single-hyphen syntax or shell behavior are added.
     No shell, route, authorization, automatic reply or state mutation occurs.
     """
 
@@ -84,34 +90,40 @@ class CommandOptions:
     _required: tuple[str, ...] = field(repr=False)
     _defaults: tuple[tuple[str, _Value], ...] = field(repr=False)
     _flags: tuple[str, ...] = field(repr=False)
+    _aliases: tuple[tuple[str, str], ...] = field(repr=False)
 
     @overload
     def __init__(
         self, fields: dict[str, _Rule], *, required: tuple[str, ...] = (),
         defaults: dict[str, _Value] | None = None, flags: tuple[str, ...] = (),
+        aliases: dict[str, str] | None = None,
     ) -> None: ...
 
     @overload
     def __init__(
         self, fields: dict[str, _RuleT], *, required: tuple[str, ...] = (),
         defaults: dict[str, _Value] | None = None, flags: tuple[str, ...] = (),
+        aliases: dict[str, str] | None = None,
     ) -> None: ...
 
     @overload
     def __init__(
         self, fields: dict[str, _Rule], *, required: tuple[str, ...] = (),
         defaults: dict[str, _DefaultT], flags: tuple[str, ...] = (),
+        aliases: dict[str, str] | None = None,
     ) -> None: ...
 
     @overload
     def __init__(
         self, fields: dict[str, _RuleT], *, required: tuple[str, ...] = (),
         defaults: dict[str, _DefaultT], flags: tuple[str, ...] = (),
+        aliases: dict[str, str] | None = None,
     ) -> None: ...
 
     def __init__(
         self, fields: dict[str, _RuleT], *, required: tuple[str, ...] = (),
         defaults: Mapping[str, _Value] | None = None, flags: tuple[str, ...] = (),
+        aliases: dict[str, str] | None = None,
     ) -> None:
         if hasattr(self, '_schema'):
             raise TypeError('CommandOptions cannot be initialized more than once.')
@@ -151,11 +163,36 @@ class CommandOptions:
             seen.add(name)
         schema = FormSchema(copied) if copied else None
         canonical = CommandOptions._snapshot_defaults(schema, seen, defaults)
+        names = frozenset(copied) | flag_names
+        alternate = CommandOptions._snapshot_aliases(names, aliases)
         object.__setattr__(self, '_schema', schema)
-        object.__setattr__(self, '_names', frozenset(copied) | flag_names)
+        object.__setattr__(self, '_names', names)
+        object.__setattr__(self, '_aliases', alternate)
         object.__setattr__(self, '_flags', flags)
         object.__setattr__(self, '_required', mandatory)
         object.__setattr__(self, '_defaults', canonical)
+
+    @staticmethod
+    def _snapshot_aliases(
+        names: frozenset[str], aliases: dict[str, str] | None,
+    ) -> tuple[tuple[str, str], ...]:
+        if aliases is None:
+            return ()
+        if type(aliases) is not dict:
+            raise TypeError('Command option aliases must be a plain dictionary.')
+        if len(aliases) > _MAX_ALIASES:
+            raise ValueError('Command option aliases accept at most 32 alternate names.')
+        result: list[tuple[str, str]] = []
+        for alias, target in aliases.items():
+            if type(alias) is not str or type(target) is not str:
+                raise TypeError('Command option aliases and targets must be plain strings.')
+            if (not _valid_name(alias) or not _valid_name(target)
+                    or alias in names or target not in names):
+                raise ValueError('Command option aliases must be distinct alternate names of configured options.')
+            if len(result) >= _MAX_ALIASES:
+                raise ValueError('Command option aliases accept at most 32 alternate names.')
+            result.append((alias, target))
+        return tuple(result)
 
     @staticmethod
     def _snapshot_defaults(
@@ -193,8 +230,10 @@ class CommandOptions:
         return tuple(canonical)
 
     def to_dict(self) -> dict[str, _JSONValue]:
-        """Return fresh version-1 JSON-compatible developer configuration.
+        """Return fresh versioned JSON-compatible developer configuration.
 
+        The original version-1 shape is retained when no aliases are
+        configured; a nonempty alias mapping uses version 2.
         Preserve the configured field, required-name and flag order, the
         supported FormSchema rule definitions, and explicit canonical default
         values. A flag-only configuration uses a null schema. This explicit
@@ -204,17 +243,20 @@ class CommandOptions:
         required: list[_JSONValue] = list(self._required)
         flags: list[_JSONValue] = list(self._flags)
         defaults: dict[str, _JSONValue] = {name: value for name, value in self._defaults}
-        return {
-            'schema_version': 1,
+        result: dict[str, _JSONValue] = {
+            'schema_version': 2 if self._aliases else 1,
             'schema': None if self._schema is None else self._schema.to_dict(),
             'required': required,
             'flags': flags,
             'defaults': defaults,
         }
+        if self._aliases:
+            result['aliases'] = {alias: target for alias, target in self._aliases}
+        return result
 
     @classmethod
     def from_dict(cls, payload: object) -> 'CommandOptions':
-        """Restore only the exact version-1 supported configuration shape.
+        """Restore only the exact supported version-1 or version-2 shape.
 
         Rebuild the existing FormSchema factories and call the normal
         CommandOptions constructor, which applies all option-name, count,
@@ -225,6 +267,8 @@ class CommandOptions:
         if type(payload) is not dict:
             raise TypeError('Command options snapshot must be a plain dictionary.')
         allowed = {'schema_version', 'schema', 'required', 'flags', 'defaults'}
+        if len(payload) == len(allowed) + 1:
+            allowed.add('aliases')
         if len(payload) != len(allowed):
             raise ValueError('Command options snapshot requires exactly its supported fields.')
         record: dict[str, object] = {}
@@ -239,7 +283,7 @@ class CommandOptions:
         version = record['schema_version']
         if type(version) is not int:
             raise TypeError('Command options snapshot version must be a plain integer.')
-        if version != 1:
+        if version != (2 if 'aliases' in record else 1):
             raise ValueError('Unsupported command options snapshot version.')
 
         def names(raw: object) -> tuple[str, ...]:
@@ -272,7 +316,21 @@ class CommandOptions:
 
         schema = record['schema']
         fields: dict[str, _Rule] = {} if schema is None else dict(FormSchema.from_dict(schema)._fields)
-        return cls(fields, required=required, defaults=defaults, flags=flags)
+        if version == 1:
+            return cls(fields, required=required, defaults=defaults, flags=flags)
+        raw_aliases = record['aliases']
+        if type(raw_aliases) is not dict:
+            raise TypeError('Command options snapshot aliases must be a plain dictionary.')
+        if not 1 <= len(raw_aliases) <= _MAX_ALIASES:
+            raise ValueError('Command options version-2 snapshot requires 1 to 32 aliases.')
+        aliases: dict[str, str] = {}
+        for alias, target in raw_aliases.items():
+            if type(alias) is not str or type(target) is not str:
+                raise TypeError('Command options snapshot aliases and targets must be plain strings.')
+            if len(aliases) >= _MAX_ALIASES or not _valid_name(alias) or not _valid_name(target):
+                raise ValueError('Command options snapshot has invalid aliases.')
+            aliases[alias] = target
+        return cls(fields, required=required, defaults=defaults, flags=flags, aliases=aliases)
 
     def __setstate__(self, state: object) -> None:
         raise TypeError('CommandOptions cannot restore serialized state.')
@@ -287,7 +345,10 @@ class CommandOptions:
         as an option value. A following --token is not a separate value;
         use --name=--literal instead. Explicitly supplied values are validated
         before filling omitted optional defaults, and the result retains
-        configured field order. No partial values are returned.
+        configured field order. Alternate long-option names are resolved to
+        canonical names before duplicate, flag, required and value checks;
+        successful values, flags and known option errors use canonical names.
+        No partial values are returned.
         """
         def rejected(reason: _Reason, *, option: str | None = None,
                      field_reason: FormReason | None = None) -> CommandOptionsResult:
@@ -304,6 +365,7 @@ class CommandOptions:
             return rejected('invalid_tokens')
         raw: dict[str, str] = {}
         present_flags: set[str] = set()
+        aliases = dict(self._aliases) if self._aliases else None
         positionals: list[str] = []
         index = 0
         while index < len(parts):
@@ -318,6 +380,8 @@ class CommandOptions:
             name, equals, value = token[2:].partition('=')
             if not _valid_name(name):
                 return rejected('invalid_option')
+            if aliases is not None:
+                name = aliases.get(name, name)
             if name not in self._names:
                 return rejected('unknown_option')
             if name in raw or name in present_flags:

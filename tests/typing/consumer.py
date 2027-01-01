@@ -1701,3 +1701,12 @@ def use_bound_reply_text_blocks(message: bt.Message, handle: bt.MessageHandle,
                                                  max_utf8_bytes=80, max_utf16_units=50),
                 bt.TextSendBatch)
     message.prepare_reply_text_blocks("record", max_chars=50)  # type: ignore[arg-type]
+
+
+def use_command_option_aliases() -> None:
+    options = assert_type(bt.CommandOptions({"quantity": bt.FormField.integer(minimum=1, maximum=5)},
+                                           flags=("brief",), aliases={"q": "quantity", "b": "brief"}),
+                          bt.CommandOptions)
+    restored = assert_type(bt.CommandOptions.from_dict(options.to_dict()), bt.CommandOptions)
+    assert_type(restored.parse(bt.CommandTokens(("--q=2", "--b"), None)), bt.CommandOptionsResult)
+    bt.CommandOptions({}, flags=("brief",), aliases={"b": 1})  # type: ignore[dict-item]
