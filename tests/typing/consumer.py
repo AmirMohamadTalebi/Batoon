@@ -1741,3 +1741,12 @@ def use_form_schema_rows(schema: bt.FormSchema) -> None:
         assert_type(item.row_index, int)
         assert_type(item.issue, bt.FormIssue)
     schema.validate_rows({"quantity": "2"})  # type: ignore[arg-type]
+
+
+def use_form_duration_minutes() -> None:
+    field = assert_type(bt.FormField.duration_minutes(minimum=0, maximum=3000), bt.FormField[int])
+    result = assert_type(field.parse("25:30"), bt.FormResult[int])
+    assert_type(result.value, int | None)
+    assert_type(bt.FormSchema({"duration": field}).validate({"duration": "1530"}), bt.FormSchemaResult)
+    assert_type(bt.CommandOptions({"duration": field}, defaults={"duration": 90}), bt.CommandOptions)
+    bt.FormField.duration_minutes(minimum="0", maximum=3000)  # type: ignore[arg-type]

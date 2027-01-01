@@ -7,16 +7,16 @@ from ._persian_letters import _fold_persian_letters
 from ._phone_text import _MAX_PHONE_DIGITS, _MAX_PHONE_TEXT_CHARS, _normalize_phone_number
 
 _ValueT = TypeVar("_ValueT", int, str)
-_Kind = Literal["integer", "text", "choice", "iso_date", "fixed_decimal", "phone_number", "clock_time", "email_address"]
+_Kind = Literal["integer", "text", "choice", "iso_date", "fixed_decimal", "phone_number", "clock_time", "email_address", "duration_minutes"]
 FormReason = Literal[
     "missing", "not_text", "invalid_unicode", "input_too_large", "invalid_integer",
     "out_of_range", "too_short", "too_long", "not_a_choice", "invalid_date", "invalid_decimal",
-    "invalid_phone_number", "invalid_time", "invalid_email_address",
+    "invalid_phone_number", "invalid_time", "invalid_email_address", "invalid_duration",
 ]
 _REASONS = (
     "missing", "not_text", "invalid_unicode", "input_too_large", "invalid_integer",
     "out_of_range", "too_short", "too_long", "not_a_choice", "invalid_date", "invalid_decimal",
-    "invalid_phone_number", "invalid_time", "invalid_email_address",
+    "invalid_phone_number", "invalid_time", "invalid_email_address", "invalid_duration",
 )
 _MAX_INPUT_CHARS = 4096
 _MAX_INPUT_BYTES = 16 * 1024
@@ -24,6 +24,7 @@ _MAX_INTEGER_DIGITS = 64
 _MAX_INTEGER = 10**_MAX_INTEGER_DIGITS - 1
 _MAX_DECIMAL_SCALE = 6
 _MAX_CLOCK_MINUTE = 24 * 60 - 1
+_MAX_DURATION_MINUTES = 9999 * 60 + 59
 _MAX_EMAIL_LENGTH = 254
 _EMAIL_ATEXT = frozenset("!#$%&'*+-/=?^_`{|}~")
 _MAX_CHOICES = 128
@@ -120,6 +121,22 @@ def _parse_clock_time(text: str) -> int | None:
     return hours * 60 + minutes
 
 
+def _parse_duration_minutes(text: str) -> int | None:
+    """Parse explicit decimal minutes or 1–4 hour digits and two minute digits."""
+    if not 1 <= len(text) <= 7:
+        return None
+    hours, separator, minutes = text.partition(":")
+    if not separator:
+        return int(hours) if len(hours) <= 6 and hours.isdecimal() else None
+    if (not 1 <= len(hours) <= 4 or not hours.isdecimal()
+            or len(minutes) != 2 or not minutes.isdecimal()):
+        return None
+    minute = int(minutes)
+    if minute > 59:
+        return None
+    return int(hours) * 60 + minute
+
+
 def _format_clock_time(minutes: int) -> str:
     hour, minute = divmod(minutes, 60)
     return f"{hour:02d}:{minute:02d}"
@@ -212,7 +229,7 @@ class FormField(Generic[_ValueT]):
         raise TypeError(
             "Use FormField.integer(), FormField.text(), FormField.choice(), "
             "FormField.iso_date(), FormField.clock_time(), FormField.fixed_decimal(), "
-            "FormField.phone_number(), or FormField.email_address()."
+            "FormField.phone_number(), FormField.email_address(), or FormField.duration_minutes()."
         )
 
     @staticmethod
@@ -399,6 +416,33 @@ class FormField(Generic[_ValueT]):
         ))
 
     @staticmethod
+    def duration_minutes(*, minimum: int, maximum: int, trim: bool = False) -> "FormField[int]":
+        """Validate a nominal nonnegative duration and return integer minutes.
+
+        Accept either 1–6 Unicode decimal digits (literal minutes), or
+        1–4 Unicode decimal hour digits, an ASCII colon, and exactly two
+        Unicode decimal minute digits from 00 to 59. For example, "۲۵:۳۰"
+        and "1530" both yield 1530 minutes. Leading zeroes and mixed decimal
+        scripts are accepted. Signs, fractions, seconds, suffixes and
+        alternate separators are not accepted. trim=True explicitly strips
+        surrounding whitespace only from submitted text.
+
+        Both bounds are inclusive plain integers in minutes, ordered within
+        0..599999 (9999 hours and 59 minutes). A syntactically valid duration
+        outside the bounds returns out_of_range; unsupported syntax returns
+        invalid_duration. This is nominal elapsed duration only, not a clock
+        time, timer, scheduling decision or actual elapsed-time measurement.
+        """
+        _check_trim(trim)
+        if type(minimum) is not int or type(maximum) is not int:
+            raise TypeError("Form duration minute bounds must be plain integers.")
+        if not 0 <= minimum <= maximum <= _MAX_DURATION_MINUTES:
+            raise ValueError("Form duration minute bounds must be ordered in 0 to 599999.")
+        return cast("FormField[int]", FormField._create(
+            "duration_minutes", minimum=minimum, maximum=maximum, trim=trim,
+        ))
+
+    @staticmethod
     def fixed_decimal(
         *, scale: int, minimum: str, maximum: str, trim: bool = False,
     ) -> "FormField[str]":
@@ -459,6 +503,13 @@ class FormField(Generic[_ValueT]):
             if not self._minimum <= minutes <= self._maximum:
                 return FormResult(value=None, reason="out_of_range")
             return FormResult(value=cast(_ValueT, _format_clock_time(minutes)), reason=None)
+        if self._kind == "duration_minutes":
+            duration = _parse_duration_minutes(text)
+            if duration is None:
+                return FormResult(value=None, reason="invalid_duration")
+            if not self._minimum <= duration <= self._maximum:
+                return FormResult(value=None, reason="out_of_range")
+            return FormResult(value=cast(_ValueT, duration), reason=None)
         if self._kind == "fixed_decimal":
             units = _parse_fixed_decimal(text, self._scale)
             if units is None:

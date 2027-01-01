@@ -62,6 +62,8 @@ def _copy_rule(rule: _Rule, *, budget: int) -> tuple[_Rule, int]:
         raise ValueError("Form schema rule has invalid configuration.")
     if kind == "integer" and not choices:
         return FormField.integer(minimum=minimum, maximum=maximum, trim=trim), 0
+    if kind == "duration_minutes" and not choices:
+        return FormField.duration_minutes(minimum=minimum, maximum=maximum, trim=trim), 0
     if kind == "text" and not choices:
         return FormField.text(min_length=minimum, max_length=maximum, trim=trim), 0
     if kind == "phone_number" and not choices:
@@ -117,6 +119,7 @@ def _copy_rule(rule: _Rule, *, budget: int) -> tuple[_Rule, int]:
 # below are restored, never Python names, imports, or callbacks.
 _SNAPSHOT_FIELDS = {
     "integer": {"minimum", "maximum", "trim"},
+    "duration_minutes": {"minimum", "maximum", "trim"},
     "text": {"min_length", "max_length", "trim"},
     "choice": {"choices", "trim", "persian_letters"},
     "iso_date": {"minimum", "maximum", "trim"},
@@ -134,7 +137,7 @@ def _snapshot_rule(key: str, rule: _Rule) -> dict[str, _JSONValue]:
         result.update(min_digits=rule._minimum, max_digits=rule._maximum)
         return result
     result["trim"] = rule._trim
-    if kind == "integer":
+    if kind in ("integer", "duration_minutes"):
         result.update(minimum=rule._minimum, maximum=rule._maximum)
     elif kind == "text":
         result.update(min_length=rule._minimum, max_length=rule._maximum)
@@ -206,6 +209,9 @@ def _restore_rule(record: dict[str, object], *, key: str, kind: str, budget: int
         if kind == "integer":
             rule = FormField.integer(minimum=_snapshot_int(record, "minimum"),
                                      maximum=_snapshot_int(record, "maximum"), trim=trim)
+        elif kind == "duration_minutes":
+            rule = FormField.duration_minutes(minimum=_snapshot_int(record, "minimum"),
+                                              maximum=_snapshot_int(record, "maximum"), trim=trim)
         elif kind == "text":
             rule = FormField.text(min_length=_snapshot_int(record, "min_length"),
                                   max_length=_snapshot_int(record, "max_length"), trim=trim)
