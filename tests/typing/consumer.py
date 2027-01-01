@@ -1799,3 +1799,8 @@ def use_form_schema_optional(schema: bt.FormSchema) -> None:
     assert_type(result.values, dict[str, int | str])
     assert_type(result.is_partial, bool)
     schema.validate_with_optional({}, optional=["note"])  # type: ignore[arg-type]
+
+
+def use_date_range_subtraction(base: bt.DateRangeResult, excluded: bt.DateRangeResult) -> None:
+    assert_type(bt.subtract_date_ranges((base,), [excluded]), tuple[bt.DateRangeResult, ...])
+    bt.subtract_date_ranges((base,), ["2027-01-01"])  # type: ignore[list-item]

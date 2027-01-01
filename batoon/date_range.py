@@ -197,3 +197,52 @@ def intersect_date_ranges(
         if right_end <= left_end:
             j += 1
     return tuple(overlaps)
+
+
+def subtract_date_ranges(
+    base: list[DateRangeResult] | tuple[DateRangeResult, ...],
+    excluded: list[DateRangeResult] | tuple[DateRangeResult, ...],
+) -> tuple[DateRangeResult, ...]:
+    """Subtract explicit half-open Gregorian date ranges from a base union.
+
+    Each side accepts 0–128 native successful DateRangeResult objects from
+    a plain list or tuple. Validate and merge base first, then excluded,
+    using merge_date_ranges(), even when either side is empty. Overlapping
+    and repeated exclusions count only once; equal-date ranges are empty.
+
+    Return fresh nonempty native ranges in chronological order, including
+    starts and excluding ends, with at most 256 result ranges. Merely
+    touching intervals do not remove any dates. Endpoints remain within
+    the original canonical range bounds, with no day adjustment. For
+    example [2027-01-01, 2027-01-10) minus [2027-01-03, 2027-01-05)
+    leaves [2027-01-01, 2027-01-03) and [2027-01-05, 2027-01-10).
+
+    This is local algebra on caller-defined nominal Gregorian dates,
+    not a real calendar, availability, booking, time or timezone operation.
+    No storage or I/O occurs.
+    """
+    retained = merge_date_ranges(base)
+    removed = merge_date_ranges(excluded)
+    result: list[DateRangeResult] = []
+    index = 0  # First exclusion not yet exhausted across base intervals.
+    for interval in retained:
+        cursor, end = interval.start, interval.end
+        assert cursor is not None and end is not None
+        while index < len(removed):
+            exclusion_start, exclusion_end = removed[index].start, removed[index].end
+            assert exclusion_start is not None and exclusion_end is not None
+            if exclusion_end <= cursor:
+                index += 1
+                continue
+            if exclusion_start >= end:
+                break
+            if cursor < exclusion_start:
+                result.append(validate_date_range(cursor, exclusion_start))
+            cursor = exclusion_end
+            if cursor >= end:
+                # This exclusion may still cover a later base interval.
+                break
+            index += 1
+        if cursor < end:
+            result.append(validate_date_range(cursor, end))
+    return tuple(result)
