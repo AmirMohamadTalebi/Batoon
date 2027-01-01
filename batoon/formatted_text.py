@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 from typing import Literal, NoReturn, Self
 
 from .text_chunks import _MAX_NONBLANK_PARTS, _nonblank_partition, split_text
+from .text_preview import truncate_text
 
 _TextStyle = Literal["bold", "italic", "underline", "strikethrough", "code"]
 _STYLES = ("bold", "italic", "underline", "strikethrough", "code")
@@ -308,6 +309,58 @@ class FormattedText:
             results.append(result)
             chunk_start = chunk_end
         return tuple(results)
+
+    def truncate(
+        self, *, max_utf16_units: int, max_chars: int | None = None,
+        max_utf8_bytes: int | None = None, suffix: str = "…",
+    ) -> "FormattedText":
+        """Return a shorter literal formatted preview under explicit budgets.
+
+        Use the longest scalar-aligned prefix that fits with the entire
+        literal suffix, according to truncate_text(). Preserve style spans
+        wholly inside the retained prefix, clipping only spans that cross
+        its end. The suffix is always unstyled. If the original fits,
+        return a fresh unchanged native snapshot without appending a suffix
+        (the explicit suffix is still validated).
+
+        max_utf16_units is a plain integer in 1..4096. Optional code-point
+        and UTF-8 byte limits have the same meaning as truncate_text()
+        (None means no extra limit). The suffix is valid literal text of
+        at most 4096 UTF-16 units, possibly empty. An empty/whitespace-only
+        result is rejected because a native FormattedText must be nonblank;
+        a nonblank suffix alone is allowed if no prefix can fit.
+        Existing native style limits apply. No grapheme preservation,
+        markup interpretation, provider limit inference or send occurs.
+        """
+        if type(max_utf16_units) is not int:
+            raise TypeError("Formatted text limit must be a plain integer.")
+        if not 1 <= max_utf16_units <= _MAX_UTF16_UNITS:
+            raise ValueError("Formatted text limit must be between 1 and 4096 UTF-16 units.")
+        source = FormattedText.join([self], separator="")
+        suffix_units = _part_units(suffix, None)
+        chars = _MAX_UTF16_UNITS if max_chars is None else max_chars
+        preview = truncate_text(
+            source.text, max_chars=chars, max_utf8_bytes=max_utf8_bytes,
+            max_utf16_units=max_utf16_units, suffix=suffix,
+        )
+        if preview == source.text:
+            return source
+        if not preview.strip():
+            raise ValueError("Formatted text preview must not be empty or whitespace only.")
+        # truncate_text retains the exact complete suffix whenever a cut is
+        # needed. Only the retained source prefix may carry old styles.
+        prefix = preview[:-len(suffix)] if suffix else preview
+        prefix_units = _part_units(prefix, None)
+        spans: list[tuple[_TextStyle, int, int]] = []
+        for style, offset, length in source._spans:
+            if offset >= prefix_units:
+                break
+            spans.append((style, offset, min(length, prefix_units - offset)))
+        result = object.__new__(FormattedText)
+        object.__setattr__(result, "text", preview)
+        object.__setattr__(result, "utf16_units", prefix_units + suffix_units)
+        object.__setattr__(result, "_spans", tuple(spans))
+        return result
 
     @property
     def entities(self) -> list[dict[str, str | int]]:

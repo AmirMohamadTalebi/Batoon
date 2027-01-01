@@ -522,6 +522,10 @@ def use_formatted_text_join() -> None:
     assert_type(title.split(max_utf16_units=3), tuple[bt.FormattedText, ...])
     assert_type(content.split(max_chars=3, max_utf8_bytes=10), tuple[bt.FormattedText, ...])
     title.split(max_utf16_units="3")  # type: ignore[arg-type]
+    assert_type(title.truncate(max_utf16_units=3, suffix="."), bt.FormattedText)
+    assert_type(content.truncate(max_utf16_units=10, max_chars=4, max_utf8_bytes=8), bt.FormattedText)
+    title.truncate(max_utf16_units="3")  # type: ignore[arg-type]
+    title.truncate(max_utf16_units=3, suffix=1)  # type: ignore[arg-type]
 
 
 async def use_formatted_text(bot: bt.Bot) -> None:
