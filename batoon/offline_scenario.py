@@ -411,6 +411,63 @@ class OfflineBotScenario:
         inspect_update_payload(payload)
         return payload
 
+    @staticmethod
+    def callback_update(
+        data: str, *, update_id: int, callback_id: str, message_id: int,
+        chat_id: int, user_id: int, bot_id: int,
+    ) -> dict[str, Any]:
+        """Build a fresh synthetic ordinary private-chat menu-click update.
+
+        Supply explicit synthetic identifiers: update ID nonnegative and
+        message ID positive (both below 2**63); private chat, clicking
+        user and message-author bot IDs positive and below 2**52, with
+        distinct user and bot IDs. No ID is inferred from another. Data
+        is literal plain text of 1–64 UTF-8 bytes; callback ID is nonblank
+        plain text of at most 256 UTF-8 bytes. The attached message uses
+        fixed date 1 and carries no original text, markup or username.
+        The clicking sender and message-author bot are separate synthetic
+        users with the fixed labels "Synthetic" and "Synthetic Bot".
+
+        Example: callback_update("help", update_id=1, callback_id="click-1",
+        message_id=2, chat_id=42, user_id=7, bot_id=900) builds the click
+        fixture for an ordinary offline Help menu test. This only builds
+        a dictionary; the caller chooses whether to dispatch it with an
+        offline scenario. It does not register or consume expectations,
+        authenticate a click, prove a button exists, read a clock or do I/O.
+        """
+        from .inline_article import _plain_text
+        from .keyboard import _check_callback_data
+        from .update_payload import inspect_update_payload
+
+        if type(data) is not str:
+            raise TypeError("Offline callback update requires plain callback data.")
+        _check_callback_data(data)
+        _plain_text(callback_id, "Offline callback update ID", 256, max_bytes=256)
+
+        ids = (update_id, message_id, chat_id, user_id, bot_id)
+        if any(type(value) is not int for value in ids):
+            raise TypeError("Offline callback update numeric IDs must be plain integers.")
+        if (not 0 <= update_id < 2**63 or not 0 < message_id < 2**63
+                or not 0 < chat_id < 2**52 or not 0 < user_id < 2**52
+                or not 0 < bot_id < 2**52):
+            raise ValueError("Offline callback update numeric IDs are outside their fixture ranges.")
+        if user_id == bot_id:
+            raise ValueError("Offline callback update requires distinct synthetic user and bot IDs.")
+        payload = {
+            "update_id": update_id,
+            "callback_query": {
+                "id": callback_id, "data": data,
+                "from": {"id": user_id, "first_name": "Synthetic", "is_bot": False},
+                "message": {
+                    "message_id": message_id, "date": 1,
+                    "chat": {"id": chat_id, "type": "private"},
+                    "from": {"id": bot_id, "first_name": "Synthetic Bot", "is_bot": True},
+                },
+            },
+        }
+        inspect_update_payload(payload)
+        return payload
+
     def expect(self, method: str, params: dict[str, Any], *, result: Any) -> Self:
         """Expect one JSON POST and a synthetic successful Bot API result."""
         return self.expect_response(method, params, response={"ok": True, "result": result})

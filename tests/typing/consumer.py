@@ -1658,3 +1658,12 @@ def use_photo_display_choice(first: bt.PhotoSize, second: bt.PhotoSize) -> None:
     assert_type(bt.PhotoSize.choose_for_display([first], min_width=320, min_height=240, max_size=1000),
                 bt.PhotoSize | None)
     bt.PhotoSize.choose_for_display((first,), min_width="320", min_height=240)  # type: ignore[arg-type]
+
+
+def use_offline_callback_update() -> None:
+    from typing import Any
+    assert_type(bt.OfflineBotScenario.callback_update(
+        "help", update_id=1, callback_id="click", message_id=2, chat_id=42,
+        user_id=7, bot_id=900), dict[str, Any])
+    bt.OfflineBotScenario.callback_update("help", update_id=1, callback_id="click", message_id=2,
+                                          chat_id=42, user_id=7, bot_id="bot")  # type: ignore[arg-type]
