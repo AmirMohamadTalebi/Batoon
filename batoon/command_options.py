@@ -229,6 +229,58 @@ class CommandOptions:
         CommandTokens(tuple(str(value) for _, value in canonical), None)
         return tuple(canonical)
 
+    def usage(self) -> str:
+        """Render literal option help from this developer-owned configuration.
+
+        Fields appear in configured order, then flags. Square brackets
+        indicate optional options; required options and optional options
+        with defaults have explicit annotations. Alternate long names
+        appear in their configured order beside the canonical option.
+        Metavariables are broad input type hints, not complete validation
+        rules or executable syntax. Neither default values nor choice
+        literals are included. No positional arguments are inferred.
+        The caller chooses the command label, locale and display method.
+
+        Example:
+            --quantity <INTEGER> (required; aliases: --q)
+            [--size <CHOICE>] (default configured)
+            [--brief]
+        """
+        labels = {
+            'integer': 'INTEGER', 'text': 'TEXT', 'choice': 'CHOICE',
+            'iso_date': 'YYYY-MM-DD', 'fixed_decimal': 'DECIMAL',
+            'phone_number': 'PHONE', 'clock_time': 'HH:MM',
+            'email_address': 'EMAIL', 'duration_minutes': 'MINUTES|H:MM',
+        }
+        required = set(self._required)
+        defaulted = {name for name, _ in self._defaults}
+        aliases: dict[str, list[str]] = {}
+        for alias, target in self._aliases:
+            aliases.setdefault(target, []).append('--' + alias)
+        lines: list[str] = []
+
+        def add(name: str, value_hint: str) -> None:
+            syntax = '--' + name + value_hint
+            notes: list[str] = []
+            if name in required:
+                notes.append('required')
+            else:
+                syntax = '[' + syntax + ']'
+                if name in defaulted:
+                    notes.append('default configured')
+            if name in aliases:
+                notes.append('aliases: ' + ', '.join(aliases[name]))
+            if notes:
+                syntax += ' (' + '; '.join(notes) + ')'
+            lines.append(syntax)
+
+        if self._schema is not None:
+            for name, rule in self._schema._fields:
+                add(name, ' <' + labels[rule._kind] + '>')
+        for name in self._flags:
+            add(name, '')
+        return '\n'.join(lines)
+
     def to_dict(self) -> dict[str, _JSONValue]:
         """Return fresh versioned JSON-compatible developer configuration.
 

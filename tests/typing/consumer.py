@@ -1754,3 +1754,9 @@ def use_form_duration_minutes() -> None:
     assert_type(bt.FormSchema({"duration": field}).validate({"duration": "1530"}), bt.FormSchemaResult)
     assert_type(bt.CommandOptions({"duration": field}, defaults={"duration": 90}), bt.CommandOptions)
     bt.FormField.duration_minutes(minimum="0", maximum=3000)  # type: ignore[arg-type]
+
+
+def use_command_option_usage(options: bt.CommandOptions) -> None:
+    assert_type(options.usage(), str)
+    assert_type(bt.CommandOptions.from_dict(options.to_dict()).usage(), str)
+    options.usage('order')  # type: ignore[call-arg]
