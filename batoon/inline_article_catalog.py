@@ -114,8 +114,25 @@ class InlineArticleCatalog:
 
         terms = query.casefold().split()
         matches: list[InlineArticle] = []
+        if type(self) is not InlineArticleCatalog:
+            # Preserve the inherited lookup/evaluation path for subclasses.
+            for article, fields in self._entries:
+                if all(any(term in value for value in fields) for term in terms):
+                    matches.append(article)
+                    if len(matches) == limit:
+                        break
+            return tuple(matches)
+        # The native configuration contains only plain strings and tuples.
+        # Short-circuit in the original term/field order without creating a
+        # generator per article and term. Empty terms match every article.
         for article, fields in self._entries:
-            if all(any(term in value for value in fields) for term in terms):
+            for term in terms:
+                for value in fields:
+                    if term in value:
+                        break
+                else:
+                    break
+            else:
                 matches.append(article)
                 if len(matches) == limit:
                     break
