@@ -1542,6 +1542,15 @@ async def use_telegram_delete_messages(bot: bt.Bot) -> None:
     await bot.delete_messages(-43, "123")  # type: ignore[arg-type]
 
 
+def use_offline_text_revision_updates() -> None:
+    scene = bt.OfflineBotScenario()
+    updates = assert_type(scene.text_revision_updates("initial", update_id=1, message_id=2,
+        chat_id=42, user_id=7, edits=[(2, 2, "revised")]), tuple[dict[str, Any], ...])
+    assert_type(updates[0], dict[str, Any])
+    scene.text_revision_updates("initial", update_id=1, message_id=2, chat_id=42,
+                                user_id=7, edits=[(2, "2", "revised")])  # type: ignore[list-item]
+
+
 def use_offline_text_update() -> None:
     scene = bt.OfflineBotScenario()
     assert_type(scene.text_update("/start", update_id=1, message_id=2, chat_id=42, user_id=7), dict[str, Any])

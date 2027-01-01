@@ -414,6 +414,69 @@ class OfflineBotScenario:
         return payload
 
     @staticmethod
+    def text_revision_updates(
+        original_text: str, *, update_id: int, message_id: int, chat_id: int,
+        user_id: int, edits: list[tuple[int, int, str]] | tuple[tuple[int, int, str], ...],
+        reply_to_message_id: int | None = None,
+    ) -> tuple[dict[str, Any], ...]:
+        """Build a synthetic original private text message and its local edit sequence.
+
+        Supply 1–16 plain tuples of (edited update ID, reported edit date,
+        revised text). All update IDs must be explicit, strictly increasing
+        within the fixture and in the same nonnegative signed 64-bit range
+        as text_update(). Edit dates must be plain integers from 2 through
+        2**63-1 in nondecreasing order (the original fixed date is 1;
+        same-second edits are allowed). All text and coordinates follow
+        text_update()'s existing bounds.
+
+        The first payload is a message; each later payload is an
+        edited_message with the same explicit message, chat, sender and
+        optional same-chat reply coordinates and an edit_date. Every
+        nested dictionary is fresh. Repeated literal text is allowed.
+        These are developer-chosen nominal fixture coordinates, not a clock
+        lookup, real provider chronology, proof of editing or authorization.
+        Nothing is dispatched, registered, sent, stored or fetched.
+        """
+        from .update_payload import inspect_update_payload
+
+        if type(edits) is not list and type(edits) is not tuple:
+            raise TypeError("Offline text revisions require a plain list or tuple of edits.")
+        if not 1 <= len(edits) <= 16:
+            raise ValueError("Offline text revisions require 1 to 16 edits.")
+        snapshot = tuple(edits[:17])
+        if not 1 <= len(snapshot) <= 16:
+            raise ValueError("Offline text revisions require 1 to 16 edits.")
+        original = OfflineBotScenario.text_update(
+            original_text, update_id=update_id, message_id=message_id,
+            chat_id=chat_id, user_id=user_id, reply_to_message_id=reply_to_message_id,
+        )
+        previous_id, previous_date = update_id, 1
+        payloads = [original]
+        for edit in snapshot:
+            if type(edit) is not tuple:
+                raise TypeError("Offline text revision edits must be plain tuples.")
+            if len(edit) != 3:
+                raise ValueError("Offline text revision edits require an update ID, date and text.")
+            revised_id, revised_date, revised_text = edit
+            if type(revised_id) is not int or type(revised_date) is not int:
+                raise TypeError("Offline text revision IDs and dates must be plain integers.")
+            if not previous_id < revised_id < 2**63:
+                raise ValueError("Offline text revision update IDs must increase within their fixture ranges.")
+            if not 2 <= revised_date < 2**63 or revised_date < previous_date:
+                raise ValueError("Offline text revision dates must be nondecreasing within their fixture ranges.")
+            payload = OfflineBotScenario.text_update(
+                revised_text, update_id=revised_id, message_id=message_id,
+                chat_id=chat_id, user_id=user_id, reply_to_message_id=reply_to_message_id,
+            )
+            message = payload.pop("message")
+            message["edit_date"] = revised_date
+            payload["edited_message"] = message
+            inspect_update_payload(payload)
+            payloads.append(payload)
+            previous_id, previous_date = revised_id, revised_date
+        return tuple(payloads)
+
+    @staticmethod
     def callback_update(
         data: str, *, update_id: int, callback_id: str, message_id: int,
         chat_id: int, user_id: int, bot_id: int,
