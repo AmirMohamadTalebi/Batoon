@@ -11,6 +11,7 @@ from .command_tokens import CommandTokens
 from .form_draft import _canonical
 from .form_schema import FormSchema, _key
 from .forms import FormField, FormReason
+from .state import _JSONValue
 
 _Rule = FormField[int] | FormField[str]
 _RuleT = TypeVar("_RuleT", bound=_Rule)
@@ -122,6 +123,65 @@ class CommandArguments:
         # configured value as a quoted command or allowing arbitrary adapters.
         CommandTokens(tuple(str(value) for _, value in validated), None)
         return tuple(validated)
+
+    def to_dict(self) -> dict[str, _JSONValue]:
+        """Return fresh version-1 JSON-compatible developer configuration.
+
+        The nested FormSchema preserves field order and native rule
+        definitions. Defaults are explicit canonical values in trailing
+        field order. No submitted tokens, parsed answers, code or file
+        operations are included.
+        """
+        defaults: dict[str, _JSONValue] = dict(self._defaults)
+        return {
+            "schema_version": 1,
+            "schema": self._schema.to_dict(),
+            "defaults": defaults,
+        }
+
+    @classmethod
+    def from_dict(cls, payload: object) -> Self:
+        """Restore exact version-1 developer configuration.
+
+        Rebuild the existing bounded FormSchema via its native factories,
+        then use the ordinary constructor for canonical trailing-default
+        validation and aggregate token limits. Unknown keys, incompatible
+        versions and unsupported rules or default values are rejected.
+        This does not read files, interpret source or restore bot state.
+        """
+        if type(payload) is not dict:
+            raise TypeError("Command arguments snapshot must be a plain dictionary.")
+        allowed = {"schema_version", "schema", "defaults"}
+        if len(payload) != len(allowed):
+            raise ValueError("Command arguments snapshot requires exactly its supported fields.")
+        record: dict[str, object] = {}
+        for key, value in payload.items():
+            if type(key) is not str:
+                raise TypeError("Command arguments snapshot keys must be plain strings.")
+            if len(key) > 32 or key not in allowed or len(record) >= len(allowed):
+                raise ValueError("Command arguments snapshot requires exactly its supported fields.")
+            record[key] = value
+        if record.keys() != allowed:
+            raise ValueError("Command arguments snapshot requires exactly its supported fields.")
+        version = record["schema_version"]
+        if type(version) is not int:
+            raise TypeError("Command arguments snapshot version must be a plain integer.")
+        if version != 1:
+            raise ValueError("Unsupported command arguments snapshot version.")
+
+        schema = FormSchema.from_dict(record["schema"])
+        raw_defaults = record["defaults"]
+        if type(raw_defaults) is not dict:
+            raise TypeError("Command arguments snapshot defaults must be a plain dictionary.")
+        if len(raw_defaults) > len(schema._fields):
+            raise ValueError("Command argument defaults must match trailing fields.")
+        defaults: dict[str, _Value] = {}
+        for raw_key, value in raw_defaults.items():
+            key, _ = _key(raw_key)
+            if type(value) not in (str, int):
+                raise TypeError("Command argument defaults must be plain strings or integers.")
+            defaults[key] = value
+        return cls(dict(schema._fields), defaults=defaults)
 
     def __setstate__(self, state: object) -> None:
         raise TypeError("CommandArguments cannot restore serialized state.")

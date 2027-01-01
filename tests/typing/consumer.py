@@ -1760,3 +1760,10 @@ def use_command_option_usage(options: bt.CommandOptions) -> None:
     assert_type(options.usage(), str)
     assert_type(bt.CommandOptions.from_dict(options.to_dict()).usage(), str)
     options.usage('order')  # type: ignore[call-arg]
+
+
+def use_command_argument_snapshot(arguments: bt.CommandArguments) -> None:
+    snapshot = arguments.to_dict()
+    assert_type(bt.CommandArguments.from_dict(snapshot), bt.CommandArguments)
+    assert_type(bt.CommandArguments.from_dict(snapshot).parse(bt.CommandTokens(("lesson",), None)),
+                bt.CommandArgumentsResult)
