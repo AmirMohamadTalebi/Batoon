@@ -153,6 +153,81 @@ class FormattedText:
         object.__setattr__(self, "utf16_units", offset)
         object.__setattr__(self, "_spans", tuple(spans))
 
+    @staticmethod
+    def join(
+        fragments: list["FormattedText"] | tuple["FormattedText", ...], *,
+        separator: str = "\n", max_utf16_units: int = _MAX_UTF16_UNITS,
+    ) -> "FormattedText":
+        """Combine existing native formatted sections with a plain literal separator.
+
+        Preserve each fragment's text and spans exactly; shift its offsets by
+        preceding text and separators in UTF-16 units. Separators are never
+        styled. Adjacent spans remain distinct even with an empty separator.
+        Accept 1–256 native fragments and enforce the existing total UTF-16
+        and styled-span limits. Return a fresh immutable result without
+        parsing markup or sending anything.
+        """
+        if type(max_utf16_units) is not int:
+            raise TypeError("Formatted text limit must be a plain integer.")
+        if not 1 <= max_utf16_units <= _MAX_UTF16_UNITS:
+            raise ValueError("Formatted text limit must be between 1 and 4096 UTF-16 units.")
+        if type(fragments) not in (list, tuple):
+            raise TypeError("Formatted text join requires a plain list or tuple.")
+        if not 1 <= len(fragments) <= _MAX_PARTS:
+            raise ValueError("Formatted text join requires between 1 and 256 fragments.")
+        snapshot = tuple(fragments[:_MAX_PARTS + 1])
+        if not 1 <= len(snapshot) <= _MAX_PARTS:
+            raise ValueError("Formatted text join requires between 1 and 256 fragments.")
+        separator_units = _part_units(separator, None)
+        chunks: list[str] = []
+        spans: list[tuple[_TextStyle, int, int]] = []
+        offset = 0
+        for index, fragment in enumerate(snapshot):
+            if type(fragment) is not FormattedText:
+                raise TypeError("Formatted text join requires native FormattedText fragments.")
+            try:
+                text, units, fragment_spans = fragment.text, fragment.utf16_units, fragment._spans
+            except AttributeError:
+                raise ValueError("Formatted text join requires initialized fragments.") from None
+            size = _part_units(text, None)
+            if type(units) is not int or units != size or not text.strip():
+                raise ValueError("Formatted text join requires valid nonblank fragment text.")
+            if index:
+                offset += separator_units
+            if offset + size > max_utf16_units:
+                raise ValueError("Formatted text exceeds its UTF-16 unit limit.")
+            if type(fragment_spans) is not tuple:
+                raise TypeError("Formatted text join requires native fragment spans.")
+            if len(spans) + len(fragment_spans) > _MAX_ENTITIES:
+                raise ValueError("Formatted text exceeds its styled span limit.")
+            # Native fragments hold scalar-aligned, non-overlapping spans.
+            # Validate their immutable structure before copying offsets.
+            boundaries = {0}
+            position = 0
+            if fragment_spans:
+                for char in text:
+                    position += 2 if ord(char) > 0xFFFF else 1
+                    boundaries.add(position)
+            end = 0
+            for span in fragment_spans:
+                if type(span) is not tuple or len(span) != 3:
+                    raise TypeError("Formatted text join requires native fragment spans.")
+                style, start, length = span
+                if (type(style) is not str or style not in _STYLES
+                        or type(start) is not int or type(length) is not int
+                        or start < end or length <= 0 or start + length > size
+                        or start not in boundaries or start + length not in boundaries):
+                    raise ValueError("Formatted text join requires valid non-overlapping fragment spans.")
+                spans.append((style, offset + start, length))
+                end = start + length
+            chunks.append(text)
+            offset += size
+        result = object.__new__(FormattedText)
+        object.__setattr__(result, "text", separator.join(chunks))
+        object.__setattr__(result, "utf16_units", offset)
+        object.__setattr__(result, "_spans", tuple(spans))
+        return result
+
     @property
     def entities(self) -> list[dict[str, str | int]]:
         """Fresh native-shaped formatting spans; every call is detached."""

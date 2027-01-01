@@ -513,6 +513,14 @@ def use_immutable_helper_constructor_signatures() -> None:
     assert_type(codec.decode(codec.encode(0)), bt.CallbackRevisionResult)
 
 
+def use_formatted_text_join() -> None:
+    title = bt.FormattedText(bt.TextPart.bold("عنوان"))
+    content = bt.FormattedText(bt.TextPart.code("شماره"))
+    assert_type(bt.FormattedText.join([title, content], separator="\n"), bt.FormattedText)
+    assert_type(bt.FormattedText.join((title, content), separator=""), bt.FormattedText)
+    bt.FormattedText.join(["text"])  # type: ignore[list-item]
+
+
 async def use_formatted_text(bot: bt.Bot) -> None:
     segment = assert_type(bt.TextPart.bold("Synthetic"), bt.TextPart)
     formatted = assert_type(bt.FormattedText("Hello ", segment, bt.TextPart.code("x*y")), bt.FormattedText)
