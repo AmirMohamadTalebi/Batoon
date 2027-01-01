@@ -1642,3 +1642,11 @@ def use_inline_article_catalog(article: bt.InlineArticle) -> None:
     assert_type(catalog.search("alias", limit=5), tuple[bt.InlineArticle, ...])
     catalog.search(1)  # type: ignore[arg-type]
     bt.InlineArticleCatalog((article,), keywords={"id": ["alias"]})  # type: ignore[dict-item]
+
+
+def use_photo_display_choice(first: bt.PhotoSize, second: bt.PhotoSize) -> None:
+    assert_type(bt.PhotoSize.choose_for_display((first, second), min_width=320, min_height=240),
+                bt.PhotoSize | None)
+    assert_type(bt.PhotoSize.choose_for_display([first], min_width=320, min_height=240, max_size=1000),
+                bt.PhotoSize | None)
+    bt.PhotoSize.choose_for_display((first,), min_width="320", min_height=240)  # type: ignore[arg-type]

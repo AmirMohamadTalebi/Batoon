@@ -1553,6 +1553,74 @@ class PhotoSize:
     height: int
     file_size: int | None = None
 
+    @staticmethod
+    def choose_for_display(
+        variants: list[PhotoSize] | tuple[PhotoSize, ...], *,
+        min_width: int, min_height: int, max_size: int | None = None,
+    ) -> PhotoSize | None:
+        """Choose the least-resolution supplied variant meeting display minimums.
+
+        Use at most 256 native detached PhotoSize objects. Minimum width
+        and height must be positive plain integers. The optional byte cap
+        is a nonnegative plain integer; when provided, variants without a
+        reported file size cannot qualify.
+
+        Prefer the smallest reported pixel area satisfying both minimum
+        dimensions and the optional cap; for equal areas prefer smaller
+        known byte sizes (known before unknown), then original input order.
+        Return the original native variant, or None when nothing fits.
+        All the supplied dimension and size metadata is validated before
+        returning: dimensions are nonnegative plain integers and file sizes
+        are nonnegative plain integers or None.
+
+        For synthetic 320x240, 640x480 and 1920x1080 variants, minimum
+        400x300 selects 640x480 unless a byte cap excludes it. This is an
+        explicit local metadata selection, not a resize, quality guarantee,
+        identifier/availability verification or actual file-byte guarantee.
+        No file is accessed or downloaded.
+        """
+        for minimum in (min_width, min_height):
+            if type(minimum) is not int:
+                raise TypeError("Display minimum dimensions must be plain integers.")
+            if minimum <= 0:
+                raise ValueError("Display minimum dimensions must be positive.")
+        if max_size is not None:
+            if type(max_size) is not int:
+                raise TypeError("Display max_size must be a plain integer or None.")
+            if max_size < 0:
+                raise ValueError("Display max_size must be nonnegative.")
+        if type(variants) is not list and type(variants) is not tuple:
+            raise TypeError("Display photo variants must be a plain list or tuple.")
+        if len(variants) > 256:
+            raise ValueError("Display photo selection accepts at most 256 variants.")
+        snapshot = tuple(variants[:257])
+        if len(snapshot) > 256:
+            raise ValueError("Display photo selection accepts at most 256 variants.")
+
+        best: PhotoSize | None = None
+        best_key: tuple[int, bool, int] | None = None
+        for variant in snapshot:
+            if type(variant) is not PhotoSize:
+                raise TypeError("Display photo selection requires native PhotoSize variants.")
+            width, height, size = variant.width, variant.height, variant.file_size
+            if type(width) is not int or type(height) is not int:
+                raise TypeError("Display photo dimensions must be plain integers.")
+            if width < 0 or height < 0:
+                raise ValueError("Display photo dimensions must be nonnegative.")
+            if size is not None:
+                if type(size) is not int:
+                    raise TypeError("Display photo size must be a plain integer or None.")
+                if size < 0:
+                    raise ValueError("Display photo size must be nonnegative.")
+            if width < min_width or height < min_height:
+                continue
+            if max_size is not None and (size is None or size > max_size):
+                continue
+            key = (width * height, size is None, 0 if size is None else size)
+            if best_key is None or key < best_key:
+                best, best_key = variant, key
+        return best
+
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> Self:
         return cls(
