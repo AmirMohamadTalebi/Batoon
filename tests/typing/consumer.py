@@ -309,6 +309,10 @@ def use_time_range(message: bt.Message) -> None:
     assert_type(result.end, str | None)
     assert_type(result.minutes, int | None)
     assert_type(result.overnight, bool | None)
+    booked = bt.validate_time_range("09:00", "11:30")
+    assert_type(bt.clock_ranges_overlap(booked, result), bool)
+    bt.clock_ranges_overlap(booked, "11:30")  # type: ignore[arg-type]
+    bt.clock_ranges_overlap(None, result)  # type: ignore[arg-type]
     bt.validate_time_range("09:00", "12:30", minimum_minutes="1")  # type: ignore[arg-type]
     bt.validate_time_range("09:00", "12:30", maximum_minutes="2")  # type: ignore[arg-type]
     bt.validate_time_range("22:00", "02:00", allow_overnight=1)  # type: ignore[arg-type]

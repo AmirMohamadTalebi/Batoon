@@ -103,3 +103,38 @@ def validate_time_range(
         None, start=_format_clock_time(first), end=_format_clock_time(last),
         minutes=minutes, overnight=overnight,
     )
+
+
+def _clock_segments(result: TimeRangeResult) -> tuple[tuple[int, int], ...]:
+    if type(result) is not TimeRangeResult:
+        raise TypeError("Clock overlap requires TimeRangeResult objects.")
+    if not result.ok or result.start is None or result.end is None:
+        raise ValueError("Clock overlap requires accepted time ranges.")
+    start = _parse_clock_time(result.start)
+    end = _parse_clock_time(result.end)
+    if start is None or end is None:
+        raise ValueError("Clock overlap requires accepted time ranges.")
+    if start == end:
+        return ()
+    if result.overnight:
+        return ((start, 1440), (0, end)) if end else ((start, 1440),)
+    return ((start, end),)
+
+
+def clock_ranges_overlap(first: TimeRangeResult, second: TimeRangeResult) -> bool:
+    """Compare two accepted recurring nominal clock-day ranges.
+
+    Intervals are half-open: the start minute is included, the end minute
+    is excluded. Equal clock times give an empty interval. For a range
+    explicitly validated with an overnight wrap, compare its portions on
+    both sides of midnight in the same repeating 24-hour clock day.
+
+    An invalid result raises ValueError, even if the other range is empty.
+    Non-TimeRangeResult inputs raise TypeError. This is a pure local
+    comparison of caller-selected ranges, not an availability check for
+    dated appointments. It does not account for dates, time zones, daylight
+    saving, current bookings or capacity; no I/O or state changes occur.
+    """
+    left = _clock_segments(first)
+    right = _clock_segments(second)
+    return any(a < d and c < b for a, b in left for c, d in right)
