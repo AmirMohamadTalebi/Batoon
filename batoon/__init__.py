@@ -32,7 +32,7 @@ from .keyboard import (
 )
 from .models import (
     BotCommand, BotSetupField, BotSetupReport, CallbackQuery, Chat, ChatFullInfo, ChatJoinRequest, ChatMember, ChatMemberChange, ChatPermissionName, ChatPermissionReport, ChatPhoto, Document, File,
-    Animation, Audio, Sticker, Voice,
+    Animation, Audio, Sticker, Voice, TelegramStickerSet,
     ForwardOrigin, MessageEntity, ReplyQuoteInfo,
     Invoice, PreCheckoutQuery, SuccessfulPayment, Transaction,
     Contact, Location, Dice, Poll, PollOption, PollAnswer, InlineQuery, ChosenInlineResult, ReactionType, MessageReactionChange, ReactionCount, MessageReactionCounts, MessageGenerationStopped, WebAppData,
@@ -104,7 +104,7 @@ __all__ = [
     "ChatFullInfo", "ChatJoinRequest", "ChatMember", "ChatMemberChange", "ChatPermissionName", "ChatPermissionReport", "ChatPhoto", "Document", "InlineButton",
     "File", "FileTooLargeError", "FileUnavailableError", "ForumTopic", "ForumTopicCreated", "MediaAttachmentInfo", "InlineKeyboard",
     "InlineRow", "KeyboardButton", "Message", "MessageRoute", "MessageRouteExplanation", "NetworkError", "AdvancingOffsetStore", "OffsetCheckpoint", "OffsetStore",
-    "Animation", "Audio", "Sticker", "Voice",
+    "Animation", "Audio", "Sticker", "Voice", "TelegramStickerSet",
     "ForwardOrigin", "MessageEntity", "ReplyQuoteInfo",
     "Invoice", "PreCheckoutQuery", "SuccessfulPayment", "Transaction",
     "BoundState", "ConversationState", "InspectingStateStore", "ConditionalClearStateStore", "MergingTransitionStateStore", "MatchingTransitionStateStore", "MatchingUpdateStateStore", "MatchingClearStateStore", "RevisionedDraft", "RevisionedDraftStateStore", "RevisingDraftStateStore", "PruningTransitionStateStore", "RemovingStateStore", "UpdatingStateStore", "MemoryStateStore", "SQLiteStateStore", "StateStore", "TakenStateData", "TakingTransitionStateStore", "TransitionStateStore",

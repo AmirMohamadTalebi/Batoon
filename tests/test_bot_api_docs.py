@@ -32,6 +32,7 @@ HELPERS = {
     "get_me_user": "bot.get_me_user",
     "get_my_profile_snapshot": "bot.get_my_profile_snapshot",  # Three ordered reads.
     "upload_sticker_file_info": "bot.upload_sticker_file_info",
+    "get_sticker_set": "bot.get_sticker_set",  # Telegram-only.
     "send_text": "bot.send_text",
     "send_message_draft": "bot.send_message_draft",  # Telegram-only; not a Bale API name.
     "forward_messages": "bot.forward_messages",  # Telegram-only.

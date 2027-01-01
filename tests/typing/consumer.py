@@ -1391,6 +1391,16 @@ async def use_typed_sticker_receipt(bot: bt.Bot, path: Path) -> None:
     await bot.upload_sticker_file_info(42, "path")  # type: ignore[arg-type]
 
 
+async def use_telegram_sticker_set(bot: bt.Bot) -> None:
+    pack = assert_type(await bot.get_sticker_set("sample_pack"), bt.TelegramStickerSet)
+    assert_type(pack.name, str)
+    assert_type(pack.title, str)
+    assert_type(pack.sticker_type, str)
+    assert_type(pack.stickers, tuple[bt.Sticker, ...])
+    assert_type(pack.thumbnail, bt.PhotoSize | None)
+    await bot.get_sticker_set(42)  # type: ignore[arg-type]
+
+
 async def use_telegram_user_profile_photos(bot: bt.Bot) -> None:
     page = assert_type(await bot.get_user_profile_photos(42, offset=0, limit=10), bt.UserProfilePhotos)
     assert_type(page.total_count, int)

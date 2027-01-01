@@ -1640,6 +1640,17 @@ class Sticker:
 
 
 @dataclass(frozen=True, slots=True)
+class TelegramStickerSet:
+    """Detached reported Telegram sticker-set display metadata."""
+
+    name: str = field(repr=False)
+    title: str = field(repr=False)
+    sticker_type: str
+    stickers: tuple[Sticker, ...] = field(repr=False)
+    thumbnail: PhotoSize | None = field(default=None, repr=False)
+
+
+@dataclass(frozen=True, slots=True)
 class ReplyQuoteInfo:
     """Reported ordinary Telegram selected text and its approximate UTF-16 position.
 

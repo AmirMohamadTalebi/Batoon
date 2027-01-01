@@ -26,9 +26,9 @@ from .chat_menu_button import ChatMenuButton
 from .bot_profile_snapshot import BotProfileSnapshot
 from .chat_default_permissions import TelegramChatDefaultPermissions
 from .models import (
-    BotCommand, ChatFullInfo, ChatMember, ChatPhoto, File, ForumTopic, Message, Poll, ReactionType, Transaction, Update, User, UserProfilePhotos, WalletBalance, WalletTransaction, WebhookInfo, PhotoSize,
+    BotCommand, ChatFullInfo, ChatMember, ChatPhoto, File, ForumTopic, Message, Poll, ReactionType, Transaction, Update, User, UserProfilePhotos, WalletBalance, WalletTransaction, WebhookInfo, PhotoSize, Sticker, TelegramStickerSet,
     _TELEGRAM_DICE_MAX, _TELEGRAM_REACTION_EMOJI, _check_bound_telegram_context_params,
-    _is_http_file_url, _ordinary_telegram_context, _raw_update_problem,
+    _is_http_file_url, _media_item, _ordinary_telegram_context, _raw_update_problem,
 )
 from .album import AlbumPhoto, AlbumVideo, AlbumDocument, AlbumAudio, _extended_album_kind, _prepare_album
 from .invoices import LabeledPrice, _invoice_fields, _text
@@ -3469,6 +3469,37 @@ class Bot:
         ):
             raise TypeError("reply_markup must be a supported keyboard or dictionary.")
         return await self._send_media("sendSticker", "sticker", chat_id, sticker, params)
+
+    async def get_sticker_set(self, name: str) -> TelegramStickerSet:
+        """Read reported Telegram sticker-pack metadata by an explicit name.
+
+        Returns detached typed stickers, in provider order, and an optional
+        thumbnail. No file is downloaded; this does not verify ownership,
+        current permissions, identity, or whether a reported ID is reusable.
+        """
+        if _webhook_platform(self) != "telegram":
+            raise ValueError("get_sticker_set is available only for Telegram.")
+        # The lookup API takes a name, not the narrower new-pack grammar.
+        _check_admin_text(name, "name", 256, empty=False, nonblank=True)
+        raw = await self._private_request("getStickerSet", {"name": name})
+        if type(raw) is not dict:
+            raise ResponseError("getStickerSet did not return a valid sticker set.")
+        reported_name, title, sticker_type = raw.get("name"), raw.get("title"), raw.get("sticker_type")
+        stickers = raw.get("stickers")
+        if (not all(type(value) is str and value.strip() and _wire_unicode(value)
+                    for value in (reported_name, title, sticker_type))
+                or type(stickers) is not list):
+            raise ResponseError("getStickerSet did not return a valid sticker set.")
+        assert isinstance(reported_name, str) and isinstance(title, str) and isinstance(sticker_type, str)
+        parsed = []
+        for item in stickers:
+            data = _media_item(item, ints=("width", "height"), strings=("type",))
+            if data is None or not data["type"].strip() or not _wire_unicode(data["type"]):
+                raise ResponseError("getStickerSet returned an invalid sticker.")
+            parsed.append(Sticker.from_dict(data))
+        thumb = _media_item(raw.get("thumbnail"), ints=("width", "height"))
+        thumbnail = PhotoSize.from_dict(thumb) if thumb is not None else None
+        return TelegramStickerSet(reported_name, title, sticker_type, tuple(parsed), thumbnail)
 
     async def upload_sticker_file(self, user_id: int, sticker: Path) -> Any:
         """Upload a local sticker for a pack; return the provider's raw result."""
