@@ -358,7 +358,7 @@ class MessageHandle:
     def prepare_reply_text_blocks(
         self, blocks: list[str] | tuple[str, ...], *, max_chars: int,
         separator: str = "\n\n", max_utf8_bytes: int | None = None,
-        max_utf16_units: int | None = None,
+        max_utf16_units: int | None = None, prefix: str = "", suffix: str = "",
         final_inline_keyboard: InlineKeyboard | None = None,
     ) -> TextSendBatch:
         """Prepare a saved-message reply from complete developer-owned text blocks.
@@ -366,6 +366,7 @@ class MessageHandle:
         Pack consecutive whole blocks with pack_text_blocks() under the
         explicit budgets; never split a block to make it fit. Separators
         appear within packed parts, not between separately sent messages.
+        Literal prefix/suffix surround every part and count against its budgets.
         The native batch requires 1..64 parts; an empty, invalid, unfit or
         over-cap plan raises rather than clipping or splitting records.
 
@@ -381,6 +382,7 @@ class MessageHandle:
         parts = pack_text_blocks(
             blocks, max_chars=max_chars, separator=separator,
             max_utf8_bytes=max_utf8_bytes, max_utf16_units=max_utf16_units,
+            prefix=prefix, suffix=suffix,
         )
         return TextSendBatch(
             self._bot, chat_id=self.chat_id, texts=parts,

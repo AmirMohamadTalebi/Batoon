@@ -3536,7 +3536,7 @@ class Message:
     def prepare_reply_text_blocks(
         self, blocks: list[str] | tuple[str, ...], *, max_chars: int,
         separator: str = "\n\n", max_utf8_bytes: int | None = None,
-        max_utf16_units: int | None = None,
+        max_utf16_units: int | None = None, prefix: str = "", suffix: str = "",
         final_inline_keyboard: InlineKeyboard | None = None,
     ) -> TextSendBatch:
         """Prepare a local whole-block reply to this native message.
@@ -3549,6 +3549,7 @@ class Message:
 
         The resulting native batch requires 1..64 nonblank parts.
         No block is split; separators are present only within packed parts.
+        Literal prefix/suffix surround every part and count against its budgets.
         Preview the prepared parts before choosing whether to send explicitly.
         No network access, remote lookup, authorization or delivery occurs
         during preparation.
@@ -3560,6 +3561,7 @@ class Message:
         return MessageHandle.from_message(self).prepare_reply_text_blocks(
             blocks, max_chars=max_chars, separator=separator,
             max_utf8_bytes=max_utf8_bytes, max_utf16_units=max_utf16_units,
+            prefix=prefix, suffix=suffix,
             final_inline_keyboard=final_inline_keyboard,
         )
 

@@ -8,7 +8,7 @@ _MAX_BLOCKS = 4096
 def pack_text_blocks(
     blocks: list[str] | tuple[str, ...], *, max_chars: int,
     separator: str = "\n\n", max_utf8_bytes: int | None = None,
-    max_utf16_units: int | None = None,
+    max_utf16_units: int | None = None, prefix: str = "", suffix: str = "",
 ) -> tuple[str, ...]:
     """Greedily pack complete consecutive blocks into bounded text chunks.
 
@@ -16,15 +16,21 @@ def pack_text_blocks(
     budget, with the literal separator inserted between blocks in that
     chunk. This minimizes the number of consecutive chunks without
     splitting or reordering blocks. No extra leading or trailing separator
-    is added. Joining the chunks with the same separator reproduces the
-    conceptual joined input exactly. If chunks are sent separately, the
-    separator between chunks is not part of either sent text.
+    is added. Optional literal prefix/suffix surround every chunk,
+    counting against all supplied budgets; no extra delimiter is inserted.
+    After removing those exact decorations from each chunk, joining the
+    remaining chunks reproduces the conceptual joined input exactly. If
+    chunks are sent separately, the separator between chunks is not part
+    of either sent text.
 
     The input is a plain list or tuple of at most 4096 nonblank plain
     strings. Empty input returns (). The separator is a plain string,
     possibly empty. The conceptual joined input, including every
-    separator, must fit 65536 code points and 256 KiB UTF-8; each block and
-    separator must be individually valid text within these bounds.
+    separator, must fit 65536 code points and 256 KiB UTF-8; each block,
+    separator, prefix and suffix must be individually valid text within
+    these bounds. The total emitted text including repeated prefix/suffix
+    must also stay within 65536 code points and 256 KiB UTF-8. Empty input
+    emits nothing, even with decorations; all strings are still validated.
     max_chars must be a plain integer in 1..65536; optional byte and
     UTF-16 unit limits must be positive plain integers or None. Those
     budgets count exact code points, UTF-8 bytes and UTF-16 code units of
@@ -56,15 +62,39 @@ def pack_text_blocks(
     delimiter = measure_text(separator)
     sep_chars, sep_bytes, sep_units = delimiter.codepoints, delimiter.utf8_bytes, delimiter.utf16_units
 
+    fixed_chars = fixed_bytes = fixed_units = 0
+    # Keep the usual empty-decoration route allocation-free here, while
+    # still rejecting non-native types and invalid explicit decorations.
+    if type(prefix) is not str or prefix:
+        beginning = measure_text(prefix)
+        fixed_chars, fixed_bytes, fixed_units = beginning.codepoints, beginning.utf8_bytes, beginning.utf16_units
+    if type(suffix) is not str or suffix:
+        ending = measure_text(suffix)
+        fixed_chars += ending.codepoints
+        fixed_bytes += ending.utf8_bytes
+        fixed_units += ending.utf16_units
+
     chunks: list[str] = []
     current: list[str] = []
     total_chars = total_bytes = 0
     chars = size = units = 0
+    emitted_chars = emitted_bytes = 0
 
     def fits(c: int, b: int, u: int) -> bool:
         return (c <= max_chars
                 and (max_utf8_bytes is None or b <= max_utf8_bytes)
                 and (max_utf16_units is None or u <= max_utf16_units))
+
+    def finish() -> None:
+        nonlocal emitted_chars, emitted_bytes
+        if not fixed_chars:
+            chunks.append(separator.join(current))
+            return
+        emitted_chars += chars
+        emitted_bytes += size
+        if emitted_chars > _MAX_TEXT_CODEPOINTS or emitted_bytes > _MAX_TEXT_BYTES:
+            raise ValueError("Text block packing exceeds its total emitted text size limits.")
+        chunks.append(prefix + separator.join(current) + suffix)
 
     for index, block in enumerate(snapshot):
         metrics = measure_text(block)
@@ -75,7 +105,7 @@ def pack_text_blocks(
         total_bytes += block_bytes + (sep_bytes if index else 0)
         if total_chars > _MAX_TEXT_CODEPOINTS or total_bytes > _MAX_TEXT_BYTES:
             raise ValueError("Text block packing exceeds its total text size limits.")
-        if not fits(block_chars, block_bytes, block_units):
+        if not fits(fixed_chars + block_chars, fixed_bytes + block_bytes, fixed_units + block_units):
             raise ValueError("A complete text block cannot fit the supplied chunk limits.")
 
         if current:
@@ -86,10 +116,11 @@ def pack_text_blocks(
                 current.append(block)
                 chars, size, units = candidate
                 continue
-            chunks.append(separator.join(current))
+            finish()
         current = [block]
-        chars, size, units = block_chars, block_bytes, block_units
+        chars, size, units = (fixed_chars + block_chars, fixed_bytes + block_bytes,
+                              fixed_units + block_units)
 
     if current:
-        chunks.append(separator.join(current))
+        finish()
     return tuple(chunks)

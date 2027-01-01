@@ -1649,6 +1649,9 @@ def use_pack_text_blocks() -> None:
                                     max_utf8_bytes=32), tuple[str, ...])
     bt.pack_text_blocks("not a block list", max_chars=32)  # type: ignore[arg-type]
     bt.pack_text_blocks(["item A"], max_chars="32")  # type: ignore[arg-type]
+    assert_type(bt.pack_text_blocks(["item A"], max_chars=32,
+                                    prefix="List: ", suffix="!"), tuple[str, ...])
+    bt.pack_text_blocks(["item A"], max_chars=32, prefix=3)  # type: ignore[arg-type]
 
 
 def use_router_check_composition(first: bt.Router, second: bt.Router) -> None:
@@ -1701,6 +1704,11 @@ def use_bound_reply_text_blocks(message: bt.Message, handle: bt.MessageHandle,
                                                  max_utf8_bytes=80, max_utf16_units=50),
                 bt.TextSendBatch)
     message.prepare_reply_text_blocks("record", max_chars=50)  # type: ignore[arg-type]
+    assert_type(message.prepare_reply_text_blocks(("record A",), max_chars=50,
+                                                   prefix="Title: "), bt.TextSendBatch)
+    assert_type(handle.prepare_reply_text_blocks(["record A"], max_chars=50,
+                                                 suffix="!"), bt.TextSendBatch)
+    handle.prepare_reply_text_blocks(["record"], max_chars=50, suffix=1)  # type: ignore[arg-type]
 
 
 def use_command_option_aliases() -> None:
