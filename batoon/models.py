@@ -468,8 +468,13 @@ def _display_name_part(value: object) -> str | None:
 
 
 def _join_name_parts(first: object, last: object) -> str | None:
-    parts = (_display_name_part(first), _display_name_part(last))
-    return " ".join(part for part in parts if part is not None) or None
+    first_part = _display_name_part(first)
+    last_part = _display_name_part(last)
+    if first_part is None:
+        return last_part
+    if last_part is None:
+        return first_part
+    return f"{first_part} {last_part}"
 
 
 def _wire_bool(value: object) -> bool | None:
